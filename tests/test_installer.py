@@ -30,6 +30,23 @@ class InstallerTests(unittest.TestCase):
                 """)
                 self.assertEqual(expected, result)
 
+    def test_webcam_tools_are_opt_in(self):
+        self.assertEqual(script("""
+            manager=apt-get
+            audio=0
+            has_command() { [[ $1 != v4l2-ctl && $1 != v4l2loopback-ctl ]]; }
+            pkg-config() { return 0; }
+            rust_ready() { return 0; }
+            python_ready() { return 0; }
+            scrcpy_ready() { return 0; }
+            webcam=0
+            probe_dependencies
+            echo "${#packages[@]}"
+            webcam=1
+            probe_dependencies
+            echo "${packages[*]}"
+        """), "0\nv4l-utils v4l2loopback-utils")
+
     def test_only_missing_tools_trigger_packages(self):
         result = script("""
             manager=dnf

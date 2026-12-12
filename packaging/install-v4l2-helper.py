@@ -25,6 +25,12 @@ def main():
     core = (packaging / 'helpers/cpyshare-control-v4l2').read_bytes()
     launcher = (packaging / 'helpers/cpyshare-control-v4l2-launcher').read_bytes()
     policy = (packaging / 'polkit/org.cpyshare.control.v4l2.ensure.policy').read_bytes()
+    install_allocator(core, launcher, policy)
+
+
+def install_allocator(core, launcher, policy):
+    if os.geteuid() != 0:
+        raise SystemExit("Installing the webcam helper requires root.")
     ast.parse(core)
     if b'check_pkexec_caller(args.uid, os.environ)' not in core:
         raise SystemExit('Allocator caller verification is missing')

@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout pairing, controls;
     private EditText code;
-    private TextView transport, title, summary, message, audioStatus, streamStatus, serverStatus, networkWarning;
+    private TextView webcamHint, transport, title, summary, message, audioStatus, streamStatus, serverStatus, networkWarning;
     private String launchTransport = "";
     private Button pair, paste, recover, custom, forget, installAudio;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
@@ -375,6 +375,7 @@ public final class MainActivity extends Activity {
         label(capture, "The mirror stays open. Camera settings restart an active webcam.", 14, muted, false);
         new Toggle(capture, "Microphone", "mic");
         new Toggle(capture, "Webcam", "webcam");
+        webcamHint = label(capture, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.", 14, muted, false);
         new Toggle(capture, "PC preview · 20 s", "preview");
         LinearLayout camera = box(capture, false);
         fold(capture, "Camera settings", camera);
@@ -623,11 +624,14 @@ public final class MainActivity extends Activity {
             title.setText(state.optString("name"));
             if (online) summary.setText(state.optString("status"));
             boolean enabled = online && !busy;
+            boolean cameraReady = state.optBoolean("webcamReady") || state.optBoolean("webcam");
+            webcamHint.setVisibility(cameraReady ? View.GONE : View.VISIBLE);
             for (Map.Entry<String, Toggle> item : switches.entrySet()) {
                 String key = item.getKey();
                 if (key.equals("audio")) continue;
                 boolean allowed = enabled;
                 if (key.equals("borderless")) allowed &= !state.optBoolean("fullscreen");
+                if (key.equals("webcam")) allowed &= cameraReady;
                 if (key.equals("preview")) allowed &= state.optBoolean("webcam");
                 if (key.equals("share")) allowed &= state.optBoolean("server") || state.optBoolean("share");
                 item.getValue().show(allowed, state.optBoolean(key));

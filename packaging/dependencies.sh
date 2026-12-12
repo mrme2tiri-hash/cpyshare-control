@@ -89,13 +89,14 @@ probe_dependencies() {
     need_python=0
     local tool
     for tool in cc pkg-config adb python3 systemctl systemd-run jq awk timeout openssl \
-            curl tar gzip sha256sum install update-desktop-database pactl parec pkexec v4l2-ctl wmctrl; do
+            curl tar gzip sha256sum install update-desktop-database pactl parec pkexec wmctrl; do
         has_command "$tool" || need_package "$tool"
     done
     for tool in gtk4 libadwaita-1; do
         pkg-config --exists "$tool" 2>/dev/null || need_package "$tool"
     done
     if ((audio)) && ! has_command pavucontrol; then need_package pavucontrol; fi
+    if ((webcam)) && ! has_command v4l2-ctl; then need_package v4l2-ctl; fi
     if ((webcam)) && ! has_command v4l2loopback-ctl; then need_package v4l2loopback-ctl; fi
     python_ready || need_python=1
     rust_ready || need_rust=1

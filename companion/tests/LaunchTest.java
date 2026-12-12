@@ -100,6 +100,11 @@ public class LaunchTest {
             assertTrue(find(root, "Duplicate audio").isShown());
             assertTrue(find(root, "Device → PC").isShown());
             assertTrue(find(root, "Volume").isShown());
+            View webcamHint = find(root, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.");
+            assertTrue(webcamHint.isShown());
+            state.put("webcamReady", true);
+            render.invoke(activity);
+            assertFalse(webcamHint.isShown());
             state.put("installing", true);
             render.invoke(activity);
             assertFalse(button.isEnabled());

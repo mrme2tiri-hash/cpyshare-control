@@ -52,6 +52,12 @@ The installer checks commands, GTK development files, Rust, scrcpy and support f
 
 The installer supports recent **systemd desktops** using APT (Debian, Ubuntu, Zorin OS and Mint), DNF (Fedora family), pacman (Arch family) and Zypper (openSUSE). Package availability varies by distribution. It needs Bash, Python 3.10+, a working systemd user session, GTK 4 and libadwaita. It uses Rust 1.92+ and can install a stable toolchain through rustup. If a current scrcpy is missing on x86_64, it installs a verified upstream build in the application directory. Other architectures use distribution scrcpy packages. Immutable systems, containers and desktops without systemd may need manual setup.
 
+## Optional webcam setup
+
+The standard install leaves Webcam greyed out on an unconfigured PC. To use it, click **Install Webcam** on the Linux main screen. Review the missing packages, driver and helper. **Root access is required. Use at your own risk.** Only approve the system prompt on your own PC. Use USB or Android Wireless debugging on a trusted private network.
+
+Installation leaves capture off. Turn **Webcam ON** on the PC once for the selected device to authorize its virtual camera. The paired Android companion can then control it. If the driver needs signing, a reboot or an additional repository, see [webcam setup](packaging/portable-capture.md).
+
 ## Uninstall
 
 Close the control panel. In a desktop terminal, preview removal and then run the uninstaller as your regular user.

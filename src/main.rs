@@ -19,6 +19,7 @@ mod profiles;
 mod sessions;
 mod webcam_controls;
 mod webcam_outputs;
+mod webcam_setup;
 mod webcams;
 
 const UNIT: &str = "cpyshare-scrcpy.service";
