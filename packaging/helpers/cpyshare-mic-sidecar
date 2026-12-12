@@ -67,16 +67,7 @@ for _ in {1..40}; do
         exit 1
     fi
 
-    new_index="$(
-        pactl -f json list sink-inputs |
-        jq -r --arg app "cpyshareMic:$SINK" '
-            .[]
-            | select(
-                .properties["application.name"] == $app
-              )
-            | .index
-        ' | head -n 1
-    )"
+    new_index="$("$HOME/.local/bin/cpyshare-audio-share" mic-index "$SINK")"
 
     if [[ -n "$new_index" ]]; then
         pactl move-sink-input "$new_index" "$SINK"

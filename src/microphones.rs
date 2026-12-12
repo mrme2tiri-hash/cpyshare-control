@@ -71,36 +71,23 @@ fn description(name: &str) -> String {
         .unwrap_or_else(|_| id.into())
 }
 
-fn pactl(kind: &str) -> io::Result<serde_json::Value> {
-    let output = Command::new("pactl")
-        .args(["-f", "json", "list", kind])
+fn routed(id: &str) -> io::Result<bool> {
+    let helper = glib::home_dir().join(".local/bin/cpyshare-audio-share");
+    let output = Command::new(helper)
+        .arg("mic-routed")
+        .arg(format!("cpyshare_mic_sink_{id}"))
         .output()?;
     if !output.status.success() {
         return Err(io::Error::other(
-            String::from_utf8_lossy(&output.stderr).into_owned(),
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
         ));
     }
-    serde_json::from_slice(&output.stdout).map_err(io::Error::other)
-}
-
-fn routed(id: &str) -> io::Result<bool> {
-    let sink = format!("cpyshare_mic_sink_{id}");
-    let app = format!("cpyshareMic:{sink}");
-    let sinks = pactl("sinks")?;
-    let streams = pactl("sink-inputs")?;
-    let Some(index) = sinks
-        .as_array()
-        .and_then(|items| items.iter().find(|s| s["name"].as_str() == Some(&sink)))
-        .and_then(|s| s["index"].as_u64())
-    else {
+    let index = String::from_utf8_lossy(&output.stdout);
+    if index.trim().is_empty() {
         return Ok(false);
-    };
-    Ok(streams.as_array().is_some_and(|items| {
-        items.iter().any(|s| {
-            s["properties"]["application.name"].as_str() == Some(&app)
-                && s["sink"].as_u64() == Some(index)
-        })
-    }))
+    }
+    index.trim().parse::<u32>().map_err(io::Error::other)?;
+    Ok(true)
 }
 
 fn apply(id: &str, enable: bool, replace: &[String]) -> io::Result<()> {

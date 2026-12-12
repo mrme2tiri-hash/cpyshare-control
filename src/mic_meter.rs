@@ -45,9 +45,8 @@ fn selected_source() -> Result<(String, String, bool), String> {
             "--kill-after=1s",
             "3s",
             "/usr/bin/pactl",
-            "-f",
-            "json",
             "list",
+            "short",
             "sources",
         ])
         .output()
@@ -55,14 +54,13 @@ fn selected_source() -> Result<(String, String, bool), String> {
     if !result.status.success() {
         return Err("Cannot inspect microphone sources".into());
     }
-    let sources: serde_json::Value =
-        serde_json::from_slice(&result.stdout).map_err(|error| error.to_string())?;
-    let present = sources.as_array().is_some_and(|items| {
-        items
-            .iter()
-            .any(|item| item["name"].as_str() == Some(source.as_str()))
-    });
+    let present = source_present(&String::from_utf8_lossy(&result.stdout), &source);
     Ok((source, device.name, present))
+}
+
+fn source_present(list: &str, source: &str) -> bool {
+    list.lines()
+        .any(|line| line.split_ascii_whitespace().nth(1) == Some(source))
 }
 
 struct Meter {
@@ -299,6 +297,13 @@ pub fn row() -> gtk::Box {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_name_matches_exactly() {
+        let listing = "2\tcpyshare_Mic_demo.monitor\tPipeWire\n3\tcpyshare_Mic_other\tPipeWire";
+        assert!(source_present(listing, "cpyshare_Mic_other"));
+        assert!(!source_present(listing, "cpyshare_Mic_demo"));
+        assert!(!source_present("", "cpyshare_Mic_demo"));
+    }
     #[test]
     fn silence_is_zero() {
         assert_eq!(pcm_levels(&[0, 0, 0, 0], &mut None), Some((0.0, 0.0)));

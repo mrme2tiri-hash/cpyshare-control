@@ -61,3 +61,31 @@ class AudioCompatibilityTests(unittest.TestCase):
             mixer.discover()
             self.assertEqual(set(mixer.targets), {"share"})
             self.assertEqual(mixer.targets["share"][0]["index"], 34)
+
+    def test_microphone_routing_with_malformed_json(self):
+        sink = "cpyshare_mic_sink_demo"
+        stream = STREAM.replace("application.process.binary", "application.name").replace(
+            "scrcpy", "cpyshareMic:" + sink)
+        listings = {"sinks": SINK.replace("cpyshare_control_share", sink), "sink-inputs": stream}
+
+        def pactl(*args):
+            return "[{]" if args[0] == "--format=json" else listings[args[-1]]
+
+        mic = audio["microphone"]
+        with patch.dict(mic.__globals__, pactl=pactl):
+            self.assertEqual(mic(sink, False), "123")
+            self.assertEqual(mic(sink, True), "123")
+            self.assertEqual(mic(sink + "_other", False), "")
+            listings["sink-inputs"] = stream.replace("Sink: 34", "Sink: 35")
+            self.assertEqual(mic(sink, True), "")
+            listings["sink-inputs"] += stream
+            with self.assertRaisesRegex(RuntimeError, "Multiple microphone"):
+                mic(sink, False)
+
+    def test_microphone_zero_index_is_valid(self):
+        mic = audio["microphone"]
+        items = {"sinks": [{"name": "demo", "index": 0}],
+                 "sink-inputs": [{"index": 0, "sink": 0,
+                                  "properties": {"application.name": "cpyshareMic:demo"}}]}
+        with patch.dict(mic.__globals__, pactl=lambda *args: json.dumps(items[args[-1]])):
+            self.assertEqual(mic("demo", True), "0")

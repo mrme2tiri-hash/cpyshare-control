@@ -78,6 +78,24 @@ def objects(kind):
     return text_objects(kind)
 
 
+def microphone(sink, verify):
+    # This helper ships with the base installation. No Audio Share server needed.
+    matches = [item for item in objects("sink-inputs")
+               if item.get("properties", {}).get("application.name") == "cpyshareMic:" + sink]
+    if not matches:
+        return ""
+    if len(matches) != 1:
+        raise RuntimeError("Multiple microphone streams found for this device.")
+    stream = matches[0]
+    index = stream.get("index")
+    if type(index) is not int or index < 0:
+        raise RuntimeError("Invalid microphone stream index.")
+    if verify and not any(item.get("name") == sink and type(item.get("index")) is int
+                          and item["index"] == stream.get("sink") for item in objects("sinks")):
+        return ""
+    return str(index)
+
+
 def owned_sink(module):
     return next((s for s in objects("sinks")
                  if s["name"] == SINK and str(s.get("owner_module")) == module), None)
@@ -202,6 +220,8 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "list" and sys.argv[2] in HEADERS:
             print(json.dumps(text_objects(sys.argv[2])))
+        elif len(sys.argv) == 3 and sys.argv[1] in ("mic-index", "mic-routed"):
+            print(microphone(sys.argv[2], sys.argv[1] == "mic-routed"))
         elif len(sys.argv) == 1:
             serve()
         else:
