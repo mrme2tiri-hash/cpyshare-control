@@ -124,7 +124,7 @@ For local diagnostics, run the following.
 journalctl --user -u cpyshare-companion.service -u cpyshare-audio-share.service -n 60 --no-pager
 ```
 
-To stop only the optional services from a terminal, run `systemctl --user stop cpyshare-audio-share.service cpyshare-companion.service`. To remove the Android app, uninstall **cpyshare control** in Android Settings.
+To stop only the optional services from a terminal, run `systemctl --user stop cpyshare-audio-share.service cpyshare-companion.service`. To remove the Android app, uninstall **cpyshare control** in Android Settings. The [removal guide](uninstall.md) covers uninstalling the Linux app and removing a verified Android companion over ADB.
 
 ## Android build and verification
 

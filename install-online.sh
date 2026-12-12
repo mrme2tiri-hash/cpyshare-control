@@ -61,7 +61,7 @@ case $method in
         ;;
 esac
 
-for item in install.sh bootstrap.sh packaging/dependencies.sh Cargo.lock companion/cpyshare-companion.apk; do
+for item in install.sh uninstall.py bootstrap.sh packaging/dependencies.sh Cargo.lock companion/cpyshare-companion.apk; do
     if [[ ! -f "$src/$item" || ! -s "$src/$item" || -L "$src/$item" ]]; then
         echo "Incomplete cpyshare control source. Missing or invalid $item." >&2
         exit 1

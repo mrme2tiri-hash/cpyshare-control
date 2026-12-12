@@ -65,7 +65,7 @@ if ((${#packages[@]})); then
     if ! has_command "$manager"; then
         echo "Package manager unavailable. Install the packages on the host and retry." >&2; exit 1
     fi
-    install_packages
+    install_and_record_packages
     hash -r
 fi
 if ! systemctl --user show-environment >/dev/null 2>&1; then

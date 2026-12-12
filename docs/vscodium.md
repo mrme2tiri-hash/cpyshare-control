@@ -50,6 +50,10 @@ git pull --ff-only origin master
 4. Start **cpyshare control** from the app menu or run `~/.local/bin/cpyshare-control`.
 5. If you use the companion, connect over USB or authorized Wi-Fi and select **Preferences → Share → Update companion**. For a new installation, select **Install companion**. Then pair again.
 
+## Uninstall
+
+Close the app and use a host terminal. From this checkout run `./uninstall.py --dry-run` to preview changes, then `./uninstall.py` to uninstall. If the checkout is gone, use `~/.local/bin/cpyshare-uninstall` or follow the [standalone removal instructions](../README.md#uninstall). See [full cleanup options](uninstall.md) before deleting profiles or shared dependencies.
+
 ## Development
 
 For a toolchain installed by the bootstrap script, add the Rust tools to the current terminal with `export PATH="$HOME/.cargo/bin:$PATH"`. Use `cargo test --locked` and `python3 -B -m unittest discover -s tests` for the unit tests. Run `cargo build --release --locked` for a desktop binary. The installer deploys its associated helpers, APK and user units.

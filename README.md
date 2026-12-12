@@ -52,6 +52,28 @@ The installer checks commands, GTK development files, Rust and scrcpy capabiliti
 
 The installer supports recent **systemd desktops** using APT (Debian, Ubuntu and Mint), DNF (Fedora family), pacman (Arch family) and Zypper (openSUSE). Package availability varies by distribution. It needs Bash, Python 3.10+, a working systemd user session, GTK 4 and libadwaita. It uses Rust 1.92+ and can install a stable toolchain through rustup. If a current scrcpy is missing on x86_64, it installs a verified upstream build in the application directory. Other architectures use distribution scrcpy packages. Immutable systems, containers and desktops without systemd may need manual setup.
 
+## Uninstall
+
+Close the control panel. In a desktop terminal, preview removal and then run the uninstaller as your regular user.
+
+```bash
+~/.local/bin/cpyshare-uninstall --dry-run
+~/.local/bin/cpyshare-uninstall
+```
+
+The uninstaller stops the app’s user services, disables automatic startup and removes the launcher, app, helpers, bundled APK, and app-local copies of scrcpy and Audio Share. It asks for confirmation and keeps your profiles by default.
+
+**Installed an earlier version?** Run `./uninstall.py` from the current source checkout, or download [the standalone script](uninstall.py) into an empty folder and review it first.
+
+```bash
+curl -qfsSL --proto '=https' --proto-redir '=https' \
+  https://raw.githubusercontent.com/mrme2tiri-hash/cpyshare-control/master/uninstall.py \
+  -o uninstall.py
+python3 -I uninstall.py --dry-run
+```
+
+Run `python3 -I uninstall.py` to remove the app. Add `--purge` to **permanently erase profiles, settings and installation backups**. The [complete removal guide](docs/uninstall.md) covers the Android companion, system-wide webcam support, and optional Linux package removal.
+
 ## First connection
 
 1. Authorize USB debugging with a data cable or enable **Wireless debugging** on Android 11 or later.

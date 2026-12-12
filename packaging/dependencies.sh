@@ -121,6 +121,42 @@ install_packages() {
     esac
 }
 
+# A missing command does not prove that the package is missing. Compare the
+# installed package names on both sides of the transaction. Only record direct
+# requests, never pre-existing packages or the package manager's dependencies.
+installed_package_names() {
+    case "$manager" in
+        apt-get) dpkg-query -W -f='${Package} ${db:Status-Status}\n' | awk '$2 == "installed" {print $1}' ;;
+        dnf|zypper) rpm -qa --qf '%{NAME}\n' ;;
+        pacman) pacman -Qq ;;
+        *) return 1 ;;
+    esac
+}
+
+install_and_record_packages() {
+    local before after pkg state="$HOME/.local/state/cpyshare-control"
+    local -a added=()
+    before=$(installed_package_names) || before=
+    install_packages
+    after=$(installed_package_names) || after=
+    if [[ -z $before || -z $after ]]; then
+        echo "Package inventory unavailable. Skipping package removal records." >&2
+        return 0
+    fi
+    for pkg in "${packages[@]}"; do
+        if ! grep -Fxq -- "$pkg" <<<"$before" && grep -Fxq -- "$pkg" <<<"$after"; then
+            added+=("$pkg")
+        fi
+    done
+    if ((${#added[@]})); then
+        ( umask 077
+          mkdir -p "$state"
+          [[ ! -L "$state/packages.$manager" ]] || exit 1
+          printf '%s\n' "${added[@]}" >> "$state/packages.$manager"
+        ) || echo "Could not save package removal records." >&2
+    fi
+}
+
 download_file() {
     curl --fail --location --show-error --proto '=https' --proto-redir '=https' \
         --retry 2 --connect-timeout 15 --max-time 240 --output "$2" "$1"

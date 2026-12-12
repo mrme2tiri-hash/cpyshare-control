@@ -14,8 +14,7 @@ Check the new authorization action and user installation with the following comm
 
     pkaction --action-id org.cpyshare.control.v4l2.ensure --verbose
 
-The root installer currently refuses overwriting existing destinations. A managed
-upgrade/uninstall path and module-loading authorization are still pending.
+The root installer refuses to overwrite an existing helper. To remove the system-wide helper and policy, see [webcam removal](../docs/uninstall.md#system-wide-webcam-support). Loading the kernel module remains an administrator task.
 
 Open **cpyshare control** and authorize the device you want to use. Enable microphone and webcam capture explicitly. Fresh profiles receive neutral settings without a hardcoded video node.
 

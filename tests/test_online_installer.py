@@ -19,7 +19,7 @@ class OnlineInstallerTests(unittest.TestCase):
         self.tmp = self.home / "temp"
         self.tmp.mkdir()
         self.src = self.home / "fixture"
-        for item in ("bootstrap.sh", "packaging/dependencies.sh", "Cargo.lock",
+        for item in ("bootstrap.sh", "uninstall.py", "packaging/dependencies.sh", "Cargo.lock",
                      "companion/cpyshare-companion.apk"):
             path = self.src / item
             path.parent.mkdir(parents=True, exist_ok=True)

@@ -26,7 +26,7 @@ for unit in "${units[@]}"; do
     [[ -f "packaging/$unit" ]] || { echo "Missing packaged unit: $unit" >&2; exit 1; }
 done
 
-python3 -c 'import ast; ast.parse(open("companion/connect.py").read())'
+python3 -c 'import ast,sys; [ast.parse(open(p).read()) for p in sys.argv[1:]]' companion/connect.py uninstall.py
 [[ -s companion/cpyshare-companion.apk ]] || { echo "Missing companion APK" >&2; exit 1; }
 python3 -B -m unittest discover -s tests -p 'test_*.py' -v
 cargo test --locked
@@ -52,6 +52,7 @@ install_atomic() {
 mkdir -p "$HOME/.local/share/cpyshare-control"
 install_atomic 644 companion/cpyshare-companion.apk "$HOME/.local/share/cpyshare-control/cpyshare-companion.apk" companion
 install_atomic 755 companion/connect.py "$HOME/.local/bin/cpyshare-companion" bin
+install_atomic 755 uninstall.py "$HOME/.local/bin/cpyshare-uninstall" bin
 install_atomic 755 "${CARGO_TARGET_DIR:-target}/release/cpyshare-control" "$HOME/.local/bin/cpyshare-control" bin
 for helper in "${helpers[@]}"; do
     install_atomic 755 "packaging/helpers/$helper" "$HOME/.local/bin/$helper" bin
@@ -110,3 +111,4 @@ fi
 echo "Installed cpyshare control, the companion APK and per-user services."
 [[ ! -d "$backup" ]] || echo "Previous files backed up in $backup"
 echo "Use ~/.local/bin/cpyshare-control-doctor to check capture support."
+echo "Preview removal with ~/.local/bin/cpyshare-uninstall --dry-run"
