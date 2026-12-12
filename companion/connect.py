@@ -400,7 +400,14 @@ class Mixer:
 
     def discover(self):
         def objects(kind):
-            return json.loads(run("pactl", "-f", "json", "list", kind, timeout=2))
+            try:
+                items = json.loads(run("pactl", "-f", "json", "list", kind, timeout=2))
+                if isinstance(items, list):
+                    return items
+            except (ValueError, RuntimeError):
+                pass
+            helper = CPYSHARE_CONTROL.with_name("cpyshare-audio-share")
+            return json.loads(run(helper, "list", kind, timeout=4))
         sinks = {str(s["index"]): s for s in objects("sinks")}
         inputs = playback_inputs(objects("sink-inputs"), self.device, objects)
         targets = {}

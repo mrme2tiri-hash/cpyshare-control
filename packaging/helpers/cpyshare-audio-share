@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import subprocess
@@ -18,19 +19,68 @@ FORMAT = bytes.fromhex("01000000 08000000 080310021880f702")
 
 
 def pactl(*args):
-    result = subprocess.run(["pactl", *args], text=True, capture_output=True, timeout=3)
+    result = subprocess.run(["pactl", *args], text=True, errors="replace", capture_output=True,
+                            env=dict(os.environ, LC_ALL="C"), timeout=3)
     if result.returncode:
         raise RuntimeError(result.stderr.strip() or "Cannot access PipeWire through pactl.")
     return result.stdout.strip()
 
 
+HEADERS = {"sinks": "Sink", "sink-inputs": "Sink Input", "clients": "Client"}
+
+
+def text_objects(kind):
+    # Some pactl versions emit malformed JSON. Read only the fields needed
+    # for ownership, routing, feedback prevention and the scoped mixer.
+    header = HEADERS[kind]
+    data = pactl("list", kind)
+    items = []
+    for line in data.splitlines():
+        if not line.strip():
+            continue
+        if not line[0].isspace():
+            match = re.fullmatch(header + r" #(\d+)", line)
+            if not match:
+                raise RuntimeError(f"Unexpected pactl {kind} listing.")
+            item = dict(index=int(match[1]), properties={}, volume={}, mute=False)
+            items.append(item)
+            continue
+        if not items:
+            raise RuntimeError(f"Missing pactl {kind} header.")
+        prop = re.fullmatch(r'\s+([\w.-]+) = "(.*)"', line)
+        if prop:
+            item["properties"][prop[1]] = prop[2]
+            continue
+        key, _, value = line.strip().partition(": ")
+        if key in ("Name", "Monitor Source", "Owner Module", "Client"):
+            item[key.lower().replace(" ", "_")] = value
+        elif key == "Sink" and value.isdecimal():
+            item["sink"] = int(value)
+        elif key == "Mute":
+            item["mute"] = value == "yes"
+        elif key == "Volume":
+            item["volume"] = {str(i): {"value": int(v)} for i, v in
+                              enumerate(re.findall(r"(\d+)\s*/\s*\d+%", value))}
+    for item in items:
+        if ((kind == "sinks" and not item.get("name")) or
+                (kind == "sink-inputs" and ("sink" not in item or not item["properties"]))):
+            raise RuntimeError(f"Incomplete pactl {kind} listing. Check pipewire-pulse.")
+    return items
+
+
 def objects(kind):
-    return json.loads(pactl("--format=json", "list", kind))
+    try:
+        items = json.loads(pactl("--format=json", "list", kind))
+        if isinstance(items, list):
+            return items
+    except (ValueError, RuntimeError):
+        pass
+    return text_objects(kind)
 
 
 def owned_sink(module):
     return next((s for s in objects("sinks")
-                 if s["name"] == SINK and str(s["owner_module"]) == module), None)
+                 if s["name"] == SINK and str(s.get("owner_module")) == module), None)
 
 
 def check_route(sink):
@@ -150,7 +200,12 @@ def serve():
 
 if __name__ == "__main__":
     try:
-        serve()
+        if len(sys.argv) == 3 and sys.argv[1] == "list" and sys.argv[2] in HEADERS:
+            print(json.dumps(text_objects(sys.argv[2])))
+        elif len(sys.argv) == 1:
+            serve()
+        else:
+            raise SystemExit("Invalid Audio Share arguments")
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         print(error, file=sys.stderr)
         notify("STATUS=" + str(error).splitlines()[0][:180])
