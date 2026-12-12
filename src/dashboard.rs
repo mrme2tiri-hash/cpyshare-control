@@ -355,6 +355,14 @@ fn preferences(status: &gtk::Label, devices: &DeviceControls, advanced: &gtk::Bo
         borderless_row.set_sensitive(!crate::on_off::active(action));
     });
     stream.append(&window);
+    let sound = group();
+    item(
+        &sound,
+        "",
+        &crate::flag_row("Duplicate audio", "AUDIO_DUP", status),
+    );
+    stream.append(&sound);
+    stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+ and some apps may block capture. Changing this restarts the mirror."));
     let heading = label("Streaming settings");
     heading.add_css_class("heading");
     stream.append(&heading);

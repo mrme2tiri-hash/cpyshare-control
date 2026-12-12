@@ -94,7 +94,7 @@ public final class MainActivity extends Activity {
     private EditText code;
     private TextView transport, title, summary, message, audioStatus, streamStatus, serverStatus, networkWarning;
     private String launchTransport = "";
-    private Button pair, paste, recover, custom, forget;
+    private Button pair, paste, recover, custom, forget, installAudio;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
     private final Map<String, Button> choices = new LinkedHashMap<>();
     private int port, generation;
@@ -268,6 +268,7 @@ public final class MainActivity extends Activity {
         LinearLayout sound = box(controls, true);
         label(sound, "Audio Share", 19, ink, true);
         serverStatus = label(sound, "", 14, muted, false);
+        installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
         new Toggle(sound, "Share on PC", "share");
         new Toggle(sound, "PC → device", "audio");
         audioStatus = label(sound, "", 14, muted, false);
@@ -290,6 +291,8 @@ public final class MainActivity extends Activity {
         label(stream, "These shared PC settings restart a running scrcpy session. Changes while stopped apply on the next start.", 14, muted, false);
         new Toggle(stream, "Video and input", "video");
         new Toggle(stream, "Play device audio on PC", "playback");
+        new Toggle(stream, "Duplicate audio", "duplicate");
+        label(stream, "With playback on, OFF sends sound to the PC only. ON also plays here (Android 13+). Some apps block duplication.", 14, muted, false);
         optionRow(stream, "preset", "Latency", "Quality");
         streamStatus = label(stream, "", 14, muted, false);
         custom = button(stream, "Edit stream settings", v -> editStream());
@@ -544,8 +547,15 @@ public final class MainActivity extends Activity {
             if (stream != null) streamStatus.setText(stream.optString(0) + " px · " + stream.optString(1)
                     + " FPS · " + stream.optString(2) + " video · " + stream.optString(3)
                     + " audio · " + stream.optString(4) + " ms");
-            serverStatus.setText(state.optBoolean("server") ? "Choose cpyshare Speakers for the app on the PC. Both controls work while mirroring."
-                    : "Run ./install-audio-share.sh on the PC to enable playback.");
+            boolean installed = state.optBoolean("server");
+            boolean installing = state.optBoolean("installing");
+            installAudio.setVisibility(installed ? View.GONE : View.VISIBLE);
+            installAudio.setEnabled(enabled && !installing);
+            installAudio.setText(installing ? "Installing on PC…" : "Install Audio Share on PC");
+            String error = state.optString("installError");
+            serverStatus.setText(installed ? "Choose cpyshare Speakers for the app on the PC. Both controls work while mirroring."
+                    : installing ? "Downloading and verifying Audio Share on the PC."
+                    : error.isEmpty() ? "Install the server on the paired Linux PC to enable playback." : error);
             custom.setEnabled(enabled);
             recover.setEnabled(enabled && state.optBoolean("mirror"));
             recover.setAlpha(recover.isEnabled() ? 1f : .45f);

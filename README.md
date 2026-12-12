@@ -90,13 +90,13 @@ To forget a device, choose **Preferences → Device → Remove selected device**
 - **Cursor ON** captures the mouse and shows the Android pointer. Tap **Alt** or **Super** to release it. **OFF** keeps the pointer on Linux and allows clicks and drags in the mirror.
 - **Fullscreen** takes precedence over Borderless. On mixed desktops the video window prefers XWayland for fullscreen unless an SDL driver is explicitly selected. A single startup correction targets only that video's process. Native Wayland uses SDL fullscreen. Later manual fullscreen changes are left alone.
 - **Latency**, **Quality** and custom stream values are shared PC settings. Window, cursor and device screen choices are saved per device.
-- **Play audio** sends Android audio to the PC. Microphone and webcam use separate services. Playback recovery keeps the video window open.
+- **Play audio** sends Android audio to the PC. **Preferences → Stream → Duplicate audio** defaults to OFF for PC-only sound. Turn it ON for simultaneous playback on Android 13+. Microphone and webcam use separate services. Playback recovery keeps the video window open.
 
 ## Android companion
 
 In **Preferences → Share**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
-For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear.
+For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear.
 
 [Companion, Audio Share and troubleshooting guide](docs/audio-share.md)
 

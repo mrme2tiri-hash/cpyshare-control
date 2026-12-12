@@ -50,6 +50,8 @@ fn stream_change(command: &str) -> io::Result<Option<Vec<(&'static str, &str)>>>
     Ok(Some(match command {
         "video.on" => vec![("ENABLE_VIDEO", "1")],
         "video.off" => vec![("ENABLE_VIDEO", "0")],
+        "duplicate.on" => vec![("AUDIO_DUP", "1")],
+        "duplicate.off" => vec![("AUDIO_DUP", "0")],
         "playback.on" => vec![("ENABLE_AUDIO", "1")],
         "playback.off" => vec![("ENABLE_AUDIO", "0")],
         "preset.latency" => LATENCY.to_vec(),
@@ -122,6 +124,7 @@ fn status(id: &str) -> io::Result<Value> {
         "cursor":flag("MOUSE_FREE"), "fullscreen":flag("WINDOW_FULLSCREEN"),
         "borderless":flag("WINDOW_BORDERLESS"), "screen":flag("DEVICE_SCREEN_ON"),
         "video":env_get("ENABLE_VIDEO").as_deref()!=Some("0"),
+        "duplicate":env_get("AUDIO_DUP").as_deref()==Some("1"),
         "playback":env_get("ENABLE_AUDIO").as_deref()!=Some("0"),
         "preset":preset, "stream":crate::stream_values(),
         "mic":microphones::companion_active(id).unwrap_or(false),
@@ -191,6 +194,15 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
     }
     let confirmed = raw.starts_with("confirm.");
     let command = raw.strip_prefix("confirm.").unwrap_or(raw);
+    if command == "share.install" {
+        if !confirmed {
+            return warning(
+                "Download and install the verified Audio Share server on the paired Linux PC? Playback will stay off.",
+            );
+        }
+        crate::audio_share::install_audio_share().map_err(io::Error::other)?;
+        return Ok(json!({"installed":true}));
+    }
     if command == "status" {
         return status(id);
     }

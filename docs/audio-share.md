@@ -8,6 +8,15 @@ The companion controls the active Linux profile and plays audio from selected PC
 | PC → device in Preferences → Share | PC → Android | Use the device’s speakers for a PC app |
 | Microphone | Android → PC | Use the device’s microphone on Linux |
 
+## Hear Android audio on the PC
+
+This direction uses scrcpy on Android 11 or later. Audio Share is only needed for the opposite direction. Unlock Android 11 before starting.
+
+1. Enable **Play audio** on Linux or **Play device audio on PC** in the companion. Choose **Preferences → Stream → Duplicate audio** on Linux or **Streaming → Duplicate audio** on Android. Changing this shared setting restarts the running session.
+2. Leave duplication **OFF** (the new default, including upgrades) for PC-only output. scrcpy uses Android output capture and silences the device speakers while forwarding. For simultaneous playback use **ON** on Android 13 or later. Some apps block this capture mode.
+3. Start with low PC volume. Play a local music file. In **pavucontrol → Playback**, check the scrcpy volume, mute button, signal meter and output. Select your normal speakers or headphones. Routing scrcpy to cpyshare Speakers can send audio back to Android.
+4. To check a specific device, compare the PC meter and sound with Android media volume above zero and then at zero. If both go silent only at zero, restore some media volume with duplication OFF. Android volume processing varies by device. The app never changes the media volume itself.
+
 ## 1. Install or update
 
 Disconnect any previous companion, stop the mirror and close the old control panel. From the project folder, run `./install.sh` for the remote or `./install.sh --with-audio-share` to include PC playback. An existing optional server is reused. The bundled Android package can update the earlier app in place if its signing certificate matches.
@@ -23,7 +32,7 @@ Then update the Android app over USB or Wi-Fi using **Update companion** in step
 
 ## 2. Check the optional audio server
 
-On Linux, open **Preferences → Share → Install Audio Share**. The button disappears after installation. Playback stays off until you enable it. If you need a per-app mixer, install `pavucontrol` from your distribution.
+On Linux, open **Preferences → Share → Install Audio Share**. Alternatively, in the paired Android companion select **Audio Share → Install Audio Share on PC** and confirm. The PC downloads and verifies the same pinned release. Keep the companion connected until the download finishes. The button disappears after installation. Playback stays off until you enable it. If you need a per-app mixer, install `pavucontrol` from your distribution.
 
 Audio Share currently uses the upstream x86_64 Linux build. Use a working PipeWire desktop with PulseAudio compatibility. The installer verifies the release checksum and installs the server in `~/.local/lib/cpyshare-control/audio-share/`. If `pactl info` fails, check `systemctl --user status pipewire pipewire-pulse wireplumber`.
 
@@ -74,7 +83,7 @@ Reopen the app and request a fresh Android pairing code. Use the temporary pairi
 
 ![Share tab with the Install companion button and locked audio control](share.png)
 
-1. Open **Preferences → Share**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.4.0 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
+1. Open **Preferences → Share**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.4.1 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
 2. Wait for **Installed**. The PC checks the installed package on the selected device and compares the SHA-256 of its base APK with the bundled file. A missing, different or unreadable APK keeps audio locked.
 3. Click **Pair device**. cpyshare control opens on the device. This step uses its own eight-digit code, separate from Android’s six-digit ADB code. Click **Copy code** on Linux. Focus the pairing field inside the scrcpy window and press **Ctrl+V**. If the keyboard is in UHID mode, try **Alt+V** or **Super+V** (scrcpy’s paste shortcut). On the device, **Paste code** uses the Android clipboard when it already contains the digits. You can also type the eight digits. Press **Enter**, **Done** or **Pair** within 90 seconds. The keyboard should close. After five incorrect attempts, disconnect and pair again.
 4. Wait for the paired status to show the active connection. The desktop control unlocks when verification, pairing and the optional server are all ready. Pairing alone never starts audio.

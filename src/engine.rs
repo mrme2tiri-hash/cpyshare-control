@@ -174,7 +174,11 @@ fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> V
         format!("--window-title={name} Audio"),
         format!("--audio-bit-rate={bitrate}"),
         format!("--audio-buffer={buffer}"),
-        "--audio-dup".into(),
+        if env.get("AUDIO_DUP").is_some_and(|v| v == "1") {
+            "--audio-dup".into()
+        } else {
+            "--audio-source=output".into()
+        },
     ]
 }
 
@@ -586,6 +590,22 @@ mod transport_tests {
     }
 
     #[test]
+    fn duplication_is_explicit_and_never_combined_with_output_capture() {
+        for value in ["0", "1"] {
+            let args = audio_arguments(
+                "test",
+                "demo",
+                &HashMap::from([("AUDIO_DUP".into(), value.into())]),
+            );
+            assert_eq!(args.iter().any(|a| a == "--audio-dup"), value == "1");
+            assert_eq!(
+                args.iter().any(|a| a == "--audio-source=output"),
+                value == "0"
+            );
+        }
+    }
+
+    #[test]
     fn audio_process_uses_selected_transport_and_preset() {
         let env = HashMap::from([
             ("AUDIO_BUF".into(), "40".into()),
@@ -599,7 +619,7 @@ mod transport_tests {
             "--no-control",
             "--audio-buffer=40",
             "--audio-bit-rate=128K",
-            "--audio-dup",
+            "--audio-source=output",
         ] {
             assert!(args.iter().any(|arg| arg == expected));
         }

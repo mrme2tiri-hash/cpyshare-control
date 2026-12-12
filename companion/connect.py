@@ -25,10 +25,10 @@ import threading
 import time
 
 CONTROLS = frozenset(
-    {"status", "recover", "preset.latency", "preset.quality",
+    {"status", "recover", "share.install", "preset.latency", "preset.quality",
      "camera.front", "camera.back", "rotate.0", "rotate.90", "rotate.180", "rotate.270"}
     | {f"{control}.{value}" for control in
-       ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback",
+       ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback", "duplicate",
         "mic", "webcam", "flip", "reflect", "preview", "share") for value in ("on", "off")}
 )
 CUSTOM = re.compile(r"stream[.][0-9]{1,5},[0-9]{1,3},[0-9]{1,8}[KkMm]?,[0-9]{1,8}[KkMm]?,[0-9]{1,4}")
@@ -306,6 +306,32 @@ def stream_audio(client, closed):
                 last_pcm = time.monotonic()
 
 
+class AudioInstall:
+    """Keep downloads off the control socket and out of the status polling lock."""
+    def __init__(self):
+        self.worker = None
+        self.error = ""
+
+    def active(self):
+        return self.worker is not None and self.worker.is_alive()
+
+    def start(self, device, binding):
+        # Caller holds the bridge action lock. Rust rechecks the profile binding.
+        if self.active() or os.access(SERVER, os.X_OK):
+            return
+        self.error = ""
+        def install():
+            try:
+                result = json.loads(run(CPYSHARE_CONTROL, "--companion", device, binding,
+                                        "confirm.share.install", timeout=150))
+                if not result.get("installed"):
+                    self.error = result.get("error") or "Installation failed. Try again."
+            except (ValueError, *TRANSIENT):
+                self.error = "Installation failed. Check the PC connection and try again."
+        self.worker = threading.Thread(target=install, daemon=True)
+        self.worker.start()
+
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         srv = self.server
@@ -339,10 +365,15 @@ class Handler(socketserver.StreamRequestHandler):
                         control("start" if command == "share.on" else "stop", srv.device)
                         verb = "status"
                     binding = srv.usb or srv.target.device_id
+                    if verb == "confirm.share.install":
+                        srv.audio_install.start(srv.device, binding)
+                        verb = "status"
                     result = json.loads(run(CPYSHARE_CONTROL, "--companion", srv.device, binding, verb, timeout=45))
                     if "mirror" in result:
                         result["transport"] = srv.transport
                         result["server"] = os.access(SERVER, os.X_OK)
+                        result["installing"] = srv.audio_install.active()
+                        result["installError"] = srv.audio_install.error
                         result["share"] = False
                         with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
                             result["share"] = properties(AUDIO_UNIT).get("ActiveState") == "active"
@@ -386,6 +417,7 @@ class Bridge(socketserver.ThreadingTCPServer):
         self.listening = threading.Lock()
         self.listener = None
         self.action = threading.Lock()
+        self.audio_install = AudioInstall()
         super().__init__(("127.0.0.1", 0), Handler)
 
     def pair_allowed(self):

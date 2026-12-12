@@ -195,12 +195,13 @@ fn watch_stream(widget: &gtk::Box, refresh: impl Fn() + 'static) {
 }
 
 fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
-    let (buttons, action) = on_off::new(title, env_get(key).as_deref() != Some("0"));
+    let enabled = move || env_get(key).map_or(key != "AUDIO_DUP", |value| value == "1");
+    let (buttons, action) = on_off::new(title, enabled());
     let st = status.clone();
     let weak = action.downgrade();
     watch_stream(&buttons, move || {
         if let Some(action) = weak.upgrade() {
-            on_off::set(&action, env_get(key).as_deref() != Some("0"));
+            on_off::set(&action, enabled());
         }
     });
     on_off::connect(&action, move |action, state| {

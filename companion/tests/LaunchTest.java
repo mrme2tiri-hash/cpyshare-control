@@ -81,6 +81,32 @@ public class LaunchTest {
         }
     }
 
+    @Test public void audioControlsTrackPcInstallation() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            checkScreen(activity, null, "System");
+            org.json.JSONObject state = new org.json.JSONObject().put("playback", true);
+            for (String key : new String[]{"token", "online", "state"}) {
+                java.lang.reflect.Field field = MainActivity.class.getDeclaredField(key);
+                field.setAccessible(true);
+                field.set(activity, key.equals("token") ? "demo" : key.equals("online") ? Boolean.TRUE : state);
+            }
+            java.lang.reflect.Method render = MainActivity.class.getDeclaredMethod("render");
+            render.setAccessible(true);
+            render.invoke(activity);
+            View root = activity.findViewById(android.R.id.content);
+            View button = find(root, "Install Audio Share on PC");
+            assertTrue(button.isShown() && button.isEnabled());
+            assertTrue(find(root, "Duplicate audio").isShown());
+            state.put("installing", true);
+            render.invoke(activity);
+            assertFalse(button.isEnabled());
+            state.put("server", true).put("installing", false);
+            render.invoke(activity);
+            assertFalse(button.isShown());
+        }
+    }
+
     @Test public void appIcon() throws Exception { launch(false, 0, "System"); }
     @Test public void usbPairing() throws Exception { launch(true, 0, "System"); }
     @Test public void savedLightMode() throws Exception { launch(true, 1, "Light"); }

@@ -32,7 +32,7 @@ class CompanionTests(unittest.TestCase):
         self.assertIsNone(pair.pair(pair.code))
 
     def test_paired_commands_are_limited(self):
-        for name in ("cursor", "screen", "mirror", "borderless", "video", "playback",
+        for name in ("cursor", "screen", "mirror", "borderless", "video", "playback", "duplicate",
                      "fullscreen", "mic", "webcam", "preview", "flip", "reflect", "share"):
             for action in (".on", ".off"):
                 self.assertIn(name + action, bridge.CONTROLS)
@@ -155,6 +155,43 @@ class CompanionTests(unittest.TestCase):
             self.assertIn("confirm", request(token + " cursor.off"))
             run.assert_called_once_with(bridge.CPYSHARE_CONTROL, "--companion", "pad", "chosen",
                                         "cursor.off", timeout=45)
+
+    def test_install_is_authenticated_and_uses_fixed_pc_command(self):
+        srv = MagicMock(device="demo", usb="chosen", route="chosen")
+        srv.auth = bridge.Pairing()
+        token = srv.auth.pair(srv.auth.code)
+        srv.closed.is_set.return_value = False
+        def ask(key, verb):
+            handler = bridge.Handler.__new__(bridge.Handler)
+            handler.server = srv
+            handler.request = MagicMock()
+            handler.rfile = io.BytesIO(f"{key} {verb}\n".encode())
+            handler.handle()
+            return json.loads(handler.request.sendall.call_args.args[0])
+        with patch.object(bridge, "run", return_value='{"confirm":"Install?"}'):
+            self.assertTrue(ask("bad", "confirm.share.install")["expired"])
+            self.assertIn("error", ask(token, "confirm.share.install.other"))
+            self.assertIn("confirm", ask(token, "share.install"))
+            srv.audio_install.start.assert_not_called()
+            ask(token, "confirm.share.install")
+            srv.audio_install.start.assert_called_once_with("demo", "chosen")
+
+    def test_install_retry_and_existing_server(self):
+        job = bridge.AudioInstall()
+        with patch.object(bridge.os, "access", return_value=False) as access, patch.object(
+            bridge, "run", side_effect=['{"error":"Download failed"}', '{"installed":true}']
+        ) as run:
+            job.start("demo", "chosen")
+            job.worker.join()
+            self.assertEqual(job.error, "Download failed")
+            run.assert_called_once_with(bridge.CPYSHARE_CONTROL, "--companion", "demo", "chosen",
+                                        "confirm.share.install", timeout=150)
+            job.start("demo", "chosen")
+            job.worker.join()
+            self.assertEqual(job.error, "")
+            access.return_value = True
+            job.start("demo", "chosen")
+            self.assertEqual(run.call_count, 2)
 
     def test_audio_gate_checks_current_wifi_route_and_apk(self):
         wifi = "192.0.2.4:5555"

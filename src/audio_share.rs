@@ -96,7 +96,22 @@ impl State {
 
 // Keep the desktop and command-line installers on the same pinned release.
 // Online installs discard the checkout, so embed the script in the binary.
-fn install_audio_share() -> Result<(), String> {
+pub(crate) fn install_audio_share() -> Result<(), String> {
+    // Desktop and paired companion may request the same download together.
+    let directory = PathBuf::from(std::env::var_os("HOME").ok_or("Missing home folder.")?)
+        .join(".local/lib/cpyshare-control");
+    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+    let lock = std::fs::File::open(&directory).map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|_| "Audio Share installation is already in progress.")?;
+    if directory.join("audio-share/as-cmd").is_file() {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(directory.join("audio-share/as-cmd"))
+            .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+        {
+            return Ok(());
+        }
+    }
     let output = Command::new("bash")
         .args(["-c", include_str!("../install-audio-share.sh")])
         .output()
