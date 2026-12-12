@@ -113,7 +113,7 @@ fn run(plan: Option<&str>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-async fn setup(button: &gtk::Button, status: &gtk::Label) -> Result<(), String> {
+async fn setup(button: &gtk::Button, status: &gtk::Label, remote: bool) -> Result<(), String> {
     status.set_text("Checking webcam support…");
     let raw = gio::spawn_blocking(|| run(None))
         .await
@@ -138,7 +138,11 @@ async fn setup(button: &gtk::Button, status: &gtk::Label) -> Result<(), String> 
         .transient_for(&parent)
         .modal(true)
         .destroy_with_parent(true)
-        .text("Install webcam support?")
+        .text(if remote {
+            "Companion request: install webcam support on this PC?"
+        } else {
+            "Install webcam support?"
+        })
         .secondary_text(text)
         .build();
     dialog.add_button("Cancel", gtk::ResponseType::Cancel);
@@ -161,7 +165,61 @@ async fn setup(button: &gtk::Button, status: &gtk::Label) -> Result<(), String> 
     Ok(())
 }
 
+// The authenticated bridge can only ask the desktop to display a review.
+// It never calls pkexec and cannot send an approval response.
+pub fn request_review(id: &str) -> std::io::Result<()> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)
+        .map_err(|_| std::io::Error::other("Open cpyshare control on the PC and try again."))?;
+    let args = (
+        "review-webcam",
+        vec![id.to_variant()],
+        std::collections::HashMap::<String, glib::Variant>::new(),
+    )
+        .to_variant();
+    bus.call_sync(
+        Some("local.cpyshare.control"),
+        "/local/cpyshare/control",
+        "org.freedesktop.Application",
+        "ActivateAction",
+        Some(&args),
+        None,
+        gio::DBusCallFlags::NONE,
+        5000,
+        None::<&gio::Cancellable>,
+    )
+    .map_err(|_| std::io::Error::other("Open cpyshare control on the PC and try again."))?;
+    Ok(())
+}
+
+pub fn register(app: &adw::Application) {
+    let review = gio::SimpleAction::new("review-webcam", Some(glib::VariantTy::STRING));
+    let weak = app.downgrade();
+    review.connect_activate(move |_, parameter| {
+        let Some(app) = weak.upgrade() else { return };
+        let Some(id) = parameter.and_then(|v| v.str()) else {
+            return;
+        };
+        if ready() || !crate::profiles::active_profile().is_ok_and(|d| d.id == id) {
+            return;
+        }
+        if app.windows().is_empty() {
+            app.activate();
+        }
+        for window in app.windows() {
+            if let Some(win) = window.downcast_ref::<adw::ApplicationWindow>()
+                && let Some(prompt) = win.lookup_action("webcam-request")
+            {
+                prompt.activate(parameter);
+                break;
+            }
+        }
+    });
+    app.add_action(&review);
+}
+
 pub fn button(
+    window: &adw::ApplicationWindow,
+    id: &str,
     action: &gio::SimpleAction,
     status: &gtk::Label,
     busy: Rc<Cell<bool>>,
@@ -169,6 +227,26 @@ pub fn button(
     let install = gtk::Button::with_label("Install Webcam");
     install.add_css_class("suggested-action");
     install.set_visible(!ready());
+    let remote = Rc::new(Cell::new(false));
+    let prompt = gio::SimpleAction::new("webcam-request", Some(glib::VariantTy::STRING));
+    let (weak, requested, profile) = (install.downgrade(), remote.clone(), id.to_owned());
+    prompt.connect_activate(move |_, parameter| {
+        if parameter.and_then(|v| v.str()) != Some(profile.as_str()) {
+            return;
+        }
+        if let Some(button) = weak.upgrade()
+            && button.is_sensitive()
+            && !ready()
+        {
+            if let Some(parent) = button.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
+                parent.present();
+            }
+            requested.set(true);
+            button.emit_clicked();
+            requested.set(false);
+        }
+    });
+    window.add_action(&prompt);
     let (action, status) = (action.clone(), status.clone());
     install.connect_clicked(move |button| {
         if busy.replace(true) {
@@ -176,9 +254,10 @@ pub fn button(
         }
         button.set_sensitive(false);
         action.set_enabled(false);
+        let from_companion = remote.get();
         let (button, status, busy) = (button.clone(), status.clone(), busy.clone());
         glib::spawn_future_local(async move {
-            match setup(&button, &status).await {
+            match setup(&button, &status, from_companion).await {
                 Ok(()) => {
                     status.set_text("Webcam support is ready. Turn Webcam ON to start capture.")
                 }

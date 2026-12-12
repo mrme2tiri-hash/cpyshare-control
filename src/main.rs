@@ -1572,6 +1572,7 @@ fn main() -> glib::ExitCode {
         .application_id("local.cpyshare.control")
         .build();
     app.connect_startup(|_| dashboard::install_style());
+    app.connect_startup(webcam_setup::register);
     app.connect_activate(dashboard::show);
     app.run()
 }

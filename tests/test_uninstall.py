@@ -33,7 +33,8 @@ case "$*" in
   *' stop '*) exit "${STOP_RESULT:-0}" ;;
 esac
 """)
-        self.stub("sudo", "exit 0")
+        self.stub("sudo", 'touch "$HOME/transaction"')
+        self.stub("rpm", 'if [[ ! -f "$HOME/transaction" ]]; then echo wmctrl; fi')
         self.stub("update-desktop-database", "exit 0")
         self.stub("adb", """
 case "$*" in
@@ -143,6 +144,38 @@ esac
         commands = [s for s in self.log.read_text().splitlines() if s.startswith("sudo ")]
         self.assertEqual(commands, ["sudo dnf --setopt=clean_requirements_on_remove=False remove wmctrl"])
         self.assertFalse(path.exists())
+
+    def test_tracked_mixer_and_stale_entries(self):
+        record = self.file(".local/state/cpyshare-control/packages.apt-get", "pavucontrol\nwmctrl\n")
+        self.stub("dpkg-query", 'if [[ ! -f "$HOME/transaction" ]]; then echo "pavucontrol installed"; fi')
+        self.invoke("--remove-packages", "--yes")
+        self.assertIn("sudo apt-get --no-auto-remove remove pavucontrol", self.log.read_text())
+        self.assertNotIn("wmctrl", self.log.read_text())
+        self.assertFalse(record.exists())
+
+    def test_untracked_mixer_needs_separate_opt_in(self):
+        self.stub("apt-get", "exit 0")
+        self.stub("dpkg-query", 'if [[ ! -f "$HOME/transaction" ]]; then echo "pavucontrol installed"; fi')
+        self.invoke("--remove-packages", "--dry-run")
+        self.assertNotIn("sudo ", self.log.read_text())
+        self.invoke("--remove-pavucontrol", "--yes")
+        self.assertIn("sudo apt-get --no-auto-remove remove pavucontrol", self.log.read_text())
+
+    def test_declined_package_removal_keeps_records(self):
+        record = self.file(".local/state/cpyshare-control/packages.apt-get", "pavucontrol\n")
+        self.stub("dpkg-query", 'echo "pavucontrol installed"')
+        with self.assertRaisesRegex(RuntimeError, "Still installed: pavucontrol"):
+            self.invoke("--remove-packages", "--yes", "--purge")
+        self.assertTrue(record.exists() and self.app.exists())
+
+    def test_desktop_activation_and_profile_backup_cleanup(self):
+        service = self.file(".local/share/dbus-1/services/local.cpyshare.control.service")
+        backup = self.file(".config/cpyshare-control/devices.before-remove.json")
+        self.invoke("--yes")
+        self.assertFalse(service.exists())
+        self.assertTrue(backup.exists())
+        self.invoke("--yes", "--purge")
+        self.assertFalse(backup.exists())
 
     def test_webcam_checksums_match_privileged_installer_files(self):
         for name, checksum in uninstall.WEBCAM.items():

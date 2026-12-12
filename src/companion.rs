@@ -128,6 +128,7 @@ fn status(id: &str) -> io::Result<Value> {
         "playback":env_get("ENABLE_AUDIO").as_deref()!=Some("0"),
         "preset":preset, "stream":crate::stream_values(),
         "mic":microphones::companion_active(id).unwrap_or(false),
+        "webcamInstalled":crate::webcam_setup::ready(),
         "webcamReady":webcams::companion_ready(id, &device.name),
         "webcam":webcams::companion_active(id).unwrap_or(false),
         "camera":config["facing"].as_str().unwrap_or("front"),
@@ -195,6 +196,14 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
     }
     let confirmed = raw.starts_with("confirm.");
     let command = raw.strip_prefix("confirm.").unwrap_or(raw);
+    if raw == "webcam.install" {
+        if !crate::webcam_setup::ready() {
+            crate::webcam_setup::request_review(id)?;
+        }
+        let mut result = status(id)?;
+        result["webcamRequested"] = json!(true);
+        return Ok(result);
+    }
     if command == "share.install" {
         if !confirmed {
             return warning(

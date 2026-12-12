@@ -2,6 +2,8 @@
 import io
 import json
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from companion import connect as bridge
@@ -30,6 +32,29 @@ class MixerTests(unittest.TestCase):
     def sample(self, command):
         with patch.object(bridge, "run", self.pactl), patch.object(bridge, "link_info", return_value=self.link):
             return self.mixer.sample(command)
+
+    def test_pipewire_client_pid_must_belong_to_selected_audio_child(self):
+        streams = [{"index": 10, "client": "51", "properties": {}}]
+        clients = [{"index": 51, "properties": {"application.process.id": "99"}}]
+        with tempfile.TemporaryDirectory() as folder:
+            proc = Path(folder)
+            (proc / "99").mkdir()
+            (proc / "77").mkdir()
+            (proc / "99/status").write_text("PPid:\t77\n")
+            (proc / "99/cmdline").write_bytes(b"scrcpy\0--no-video\0--no-control\0--no-window\0")
+            (proc / "77/cmdline").write_bytes(b"/bin/cpyshare-control\0--supervise\0--device\0demo\0")
+            check = bridge.profile_audio_process
+            with patch.object(bridge, "profile_audio_process", lambda pid, device: check(pid, device, proc)):
+                self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), streams)
+                self.assertEqual(bridge.playback_inputs(streams, "other", lambda _: clients), [])
+                (proc / "99/cmdline").write_bytes(b"scrcpy\0--no-audio\0")
+                self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), [])
+
+    def test_missing_meter_does_not_disable_playback_volume(self):
+        with patch.object(bridge.Meter, "level", side_effect=FileNotFoundError):
+            data = self.sample("device.30")
+        self.assertIsNone(data["device"]["level"])
+        self.assertEqual(self.writes, [("set-sink-input-volume", "8", "30%")])
 
     def test_scoped_volume(self):
         self.streams[1]["mute"] = True

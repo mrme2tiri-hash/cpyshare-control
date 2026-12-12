@@ -97,7 +97,7 @@ public final class MainActivity extends Activity {
     private EditText code;
     private TextView webcamHint, transport, title, summary, message, audioStatus, streamStatus, serverStatus, networkWarning;
     private String launchTransport = "";
-    private Button pair, paste, recover, custom, forget, installAudio;
+    private Button pair, paste, recover, custom, forget, installAudio, installWebcam;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
     private final Map<String, Button> choices = new LinkedHashMap<>();
     private int port, generation;
@@ -376,6 +376,7 @@ public final class MainActivity extends Activity {
         new Toggle(capture, "Microphone", "mic");
         new Toggle(capture, "Webcam", "webcam");
         webcamHint = label(capture, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.", 14, muted, false);
+        installWebcam = button(capture, "Install Webcam on PC", v -> command("webcam.install"));
         new Toggle(capture, "PC preview · 20 s", "preview");
         LinearLayout camera = box(capture, false);
         fold(capture, "Camera settings", camera);
@@ -625,7 +626,13 @@ public final class MainActivity extends Activity {
             if (online) summary.setText(state.optString("status"));
             boolean enabled = online && !busy;
             boolean cameraReady = state.optBoolean("webcamReady") || state.optBoolean("webcam");
+            boolean installedCamera = cameraReady || state.optBoolean("webcamInstalled");
             webcamHint.setVisibility(cameraReady ? View.GONE : View.VISIBLE);
+            webcamHint.setText(installedCamera
+                    ? "Turn Webcam on once on the PC to authorize this device."
+                    : "Review installation and approve root access on the PC only. Use at your own risk. Prefer USB or secure Wireless debugging.");
+            installWebcam.setVisibility(installedCamera ? View.GONE : View.VISIBLE);
+            installWebcam.setEnabled(enabled && !installedCamera);
             for (Map.Entry<String, Toggle> item : switches.entrySet()) {
                 String key = item.getKey();
                 if (key.equals("audio")) continue;
@@ -705,6 +712,9 @@ public final class MainActivity extends Activity {
                         confirm(cmd, data.optString("confirm"));
                     } else {
                         state = data;
+                        if (data.optBoolean("webcamRequested")) {
+                            Toast.makeText(this, "Check the PC to review webcam setup.", Toast.LENGTH_LONG).show();
+                        }
                     }
                     render();
                 });

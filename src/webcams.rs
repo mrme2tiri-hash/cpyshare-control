@@ -223,7 +223,7 @@ fn finish(
     });
 }
 
-pub fn row(status: &gtk::Label) -> gtk::Box {
+pub fn row(window: &adw::ApplicationWindow, id: &str, status: &gtk::Label) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let label = gtk::Label::new(Some("Webcam"));
     let (buttons, action) = on_off::new("Webcam", false);
@@ -365,7 +365,7 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
         });
     }
 
-    let install = crate::webcam_setup::button(&action, status, busy.clone());
+    let install = crate::webcam_setup::button(window, id, &action, status, busy.clone());
     row.append(&label);
     row.append(&buttons);
     row.append(&install);

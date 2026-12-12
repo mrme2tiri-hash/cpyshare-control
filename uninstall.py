@@ -67,6 +67,7 @@ def user_files(home, runtime, purge):
     paths.extend(units / name for name in UNITS)
     paths.extend([share / "cpyshare-companion.apk",
                   home / ".local/share/applications/local.cpyshare.control.desktop",
+                  home / ".local/share/dbus-1/services/local.cpyshare.control.service",
                   lib / "audio-share/as-cmd", lib / "audio-share/LICENSE"])
     dirs = [share, lib / "audio-share", lib / "bin", lib, state]
     for folder in lib.glob("scrcpy-linux-x86_64-v*"):
@@ -93,7 +94,7 @@ def user_files(home, runtime, purge):
         dirs.extend([runtime / "cpyshare-control", runtime / "cpyshare-control-companion"])
     if purge:
         paths.extend(config / name for name in
-                     ("env", "devices.json", "devices.lock", "webcams.json", "webcams.lock"))
+                     ("env", "devices.json", "devices.before-remove.json", "devices.lock", "webcams.json", "webcams.lock"))
         paths.extend(state / f"packages.{name}" for name in MANAGERS)
         paths.append(state / "install-backups")
         dirs.append(config)
@@ -146,19 +147,59 @@ def webcam_files():
     return files
 
 
-def package_plan(state):
+def installed_packages(manager):
+    query = {
+        "apt-get": ["dpkg-query", "-W", "-f=${Package} ${db:Status-Status}\n"],
+        "pacman": ["pacman", "-Qq"],
+    }.get(manager, ["rpm", "-qa", "--qf", "%{NAME}\n"])
+    result = subprocess.run(query, capture_output=True, text=True, timeout=60, check=True)
+    if manager == "apt-get":
+        return {line.split()[0] for line in result.stdout.splitlines() if line.endswith(" installed")}
+    return set(result.stdout.splitlines())
+
+
+def package_plan(state, tracked=True, include_pavucontrol=False):
+    # A missing receipt is never evidence that this app installed a system package.
+    mixer = "pavucontrol"
+    found = False
     for manager, command in MANAGERS.items():
         receipt = state / f"packages.{manager}"
-        if not exists(receipt):
+        names = set()
+        if tracked and exists(receipt):
+            if receipt.resolve() != receipt or not receipt.is_file() or receipt.stat().st_uid != os.getuid():
+                raise RuntimeError(f"Unsafe package record: {receipt}")
+            names = set(receipt.read_text().splitlines())
+            if names - OPTIONAL_PACKAGES:
+                print("Keeping unrecognized or core packages from the installation record.")
+        if not names and (not include_pavucontrol or found or not shutil.which(manager)):
             continue
-        if receipt.resolve() != receipt or not receipt.is_file() or receipt.stat().st_uid != os.getuid():
-            raise RuntimeError(f"Unsafe package record: {receipt}")
-        names = set(receipt.read_text().splitlines())
-        if names - OPTIONAL_PACKAGES:
-            print("Keeping unrecognized or core packages from the installation record.")
-        candidates = sorted(names & OPTIONAL_PACKAGES)
+        installed = installed_packages(manager)
+        candidates = names & OPTIONAL_PACKAGES & installed
+        if include_pavucontrol and not found and mixer in installed:
+            if mixer not in names:
+                print("Explicitly including pavucontrol. It may have been installed independently.")
+            candidates.add(mixer)
+        if mixer in candidates:
+            found = True
         if candidates:
-            yield receipt, [*command, *candidates]
+            yield receipt if names else None, [*command, *sorted(candidates)]
+    if include_pavucontrol and not found:
+        print("No installed pavucontrol package found through the supported package managers.")
+    elif tracked and not found and shutil.which(mixer):
+        print("Keeping untracked pavucontrol. Add --remove-pavucontrol only if you want to remove it.")
+
+
+def remove_packages(admin, receipt, command):
+    manager = command[0]
+    requested = set(command[len(MANAGERS[manager]):])
+    subprocess.run([admin, *command], check=True)
+    # Some package managers return success even when the user declines.
+    remaining = requested & installed_packages(manager)
+    if remaining:
+        raise RuntimeError("Still installed: " + ", ".join(sorted(remaining)) +
+                           ". Keeping the uninstall script and package records for retry.")
+    if receipt is not None:
+        receipt.unlink(missing_ok=True)
 
 
 def remove_companion(serial, apk):
@@ -202,6 +243,7 @@ def main():
     parser.add_argument("--with-webcam", action="store_true", help="remove the system-wide webcam helper and policy")
     parser.add_argument("--android", metavar="SERIAL", help="also uninstall the matching APK for the current user on this ADB device")
     parser.add_argument("--remove-packages", action="store_true", help="review removal of tracked optional Linux packages")
+    parser.add_argument("--remove-pavucontrol", action="store_true", help="explicitly include pavucontrol even without an installation record")
     parser.add_argument("--yes", "-y", action="store_true", help="skip the app confirmation only")
     args = parser.parse_args()
     if os.geteuid() == 0 or Path("/.flatpak-info").exists():
@@ -213,7 +255,9 @@ def main():
     state = home / ".local/state/cpyshare-control"
     files, dirs = user_files(home, runtime, args.purge)
     system = webcam_files() if args.with_webcam else []
-    packages = list(package_plan(state)) if args.remove_packages else []
+    packages = list(package_plan(state, args.remove_packages, args.remove_pavucontrol))
+    if not args.remove_packages and any(exists(state / f"packages.{m}") for m in MANAGERS):
+        print("Keeping other tracked packages. Add --remove-packages to review them before uninstalling.")
     if args.remove_packages and not packages:
         print("No recorded optional packages. Earlier versions did not track system installs.")
     if not args.with_webcam and any(exists(Path(p)) for p in WEBCAM):
@@ -268,8 +312,7 @@ def main():
             print("Reboot to clear remaining temporary webcam outputs.")
         for receipt, command in packages:
             # Always allow the native transaction review, even with --yes.
-            subprocess.run([admin, *command], check=True)
-            receipt.unlink(missing_ok=True)
+            remove_packages(admin, receipt, command)
     for path in files:
         if path.parent.resolve() != path.parent:
             raise RuntimeError(f"Directory changed during removal: {path.parent}")

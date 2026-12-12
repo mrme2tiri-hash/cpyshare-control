@@ -82,6 +82,14 @@ python3 - "$apps" <<'PY'
 from pathlib import Path
 import sys
 exe = str(Path.home() / ".local/bin/cpyshare-control")
+# Let the session bus open the local review dialog if the desktop window is closed.
+import shlex
+services = Path.home() / ".local/share/dbus-1/services"
+services.mkdir(parents=True, exist_ok=True)
+if any(c in exe for c in ("\n", "\r")):
+    raise SystemExit("Unsupported launcher path")
+service = "[D-BUS Service]\nName=local.cpyshare.control\nExec=" + shlex.quote(exe) + " --gapplication-service\n"
+(services / "local.cpyshare.control.service").write_text(service)
 # Escape the Desktop Entry Exec field, including field codes.
 exe = exe.replace('%', '%%')
 for char in ('\\', '"', '$', chr(96)):

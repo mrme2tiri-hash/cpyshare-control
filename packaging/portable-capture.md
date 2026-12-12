@@ -10,7 +10,7 @@ Run `~/.local/bin/cpyshare-control-doctor` to inspect prerequisites. A working o
 
 The normal installer leaves the webcam driver and system helper optional. The **Install Webcam** button appears below the disabled Linux Webcam controls if prerequisites are missing.
 
-1. Click **Install Webcam** to see a read-only check. Cancel to leave the system unchanged.
+1. Click **Install Webcam** on Linux or **Capture on PC → Install Webcam on PC** in the paired companion. The companion requests the same Linux review dialog over the desktop session bus. If desktop activation is unavailable, open cpyshare control on the PC and retry. Only the local dialog can proceed to authentication. Cancel to leave the system unchanged.
 2. **Root access is required. Use at your own risk.** The listed packages and their dependencies affect the whole PC. Confirm on the PC and authenticate through the desktop Polkit prompt. The application never asks for your password directly. Only use USB or Android Wireless debugging on a trusted private network.
 3. Setup uses your configured package sources and the bundled helper. It checks the running kernel, requests missing tools and driver packages, and loads v4l2loopback when needed. It leaves boot settings and Secure Boot unchanged. It does not enable another repository. Fedora may need a configured source for akmod-v4l2loopback. Some distributions require manual module signing or a reboot.
 4. Turn **Webcam ON** on the PC when ready. Approve creation of the selected device’s virtual output. The companion can use that output once authorized. After reboot, use the button again if the driver needs loading and authorize the first output locally.

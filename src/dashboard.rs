@@ -312,10 +312,62 @@ fn diagnostics(status: &gtk::Label) -> gtk::Box {
     body.append(&details);
     body.append(&crate::log_box());
     body.append(&stop);
+    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let heading = label("Uninstall cpyshare control");
+    heading.add_css_class("heading");
+    body.append(&heading);
+    body.append(&label("Copy and paste this command into a terminal. Close the app before pressing Enter. Review the removal list before confirming. Profiles and the Android app are kept."));
+    let packages = gtk::CheckButton::with_label("Review packages installed by cpyshare");
+    packages.set_active(true);
+    let mixer = gtk::CheckButton::with_label("Include pavucontrol even without a record");
+    mixer.set_tooltip_text(Some(
+        "Only select this if you want to remove pavucontrol even if it was already installed.",
+    ));
+    let preview = gtk::CheckButton::with_label("Preview only");
+    let command = label("");
+    command.set_selectable(true);
+    let copy = gtk::Button::with_label("Copy uninstall command");
+    let options = [packages, mixer, preview];
+    let refresh = {
+        let options = options.clone().map(|o| o.downgrade());
+        let command = command.clone();
+        let copy = copy.clone();
+        move || {
+            let mut text = String::from("~/.local/bin/cpyshare-uninstall");
+            for (option, flag) in
+                options
+                    .iter()
+                    .zip([" --remove-packages", " --remove-pavucontrol", " --dry-run"])
+            {
+                if option.upgrade().is_some_and(|o| o.is_active()) {
+                    text.push_str(flag)
+                }
+            }
+            command.set_text(&text);
+            copy.set_label("Copy uninstall command");
+        }
+    };
+    refresh();
+    for option in options {
+        let update = refresh.clone();
+        option.connect_toggled(move |_| update());
+        body.append(&option);
+    }
+    body.append(&command);
+    copy.connect_clicked(move |b| {
+        b.clipboard().set_text(&command.text());
+        b.set_label("Copied");
+    });
+    body.append(&copy);
     body
 }
 
-fn preferences(status: &gtk::Label, devices: &DeviceControls, advanced: &gtk::Box) -> gtk::Box {
+fn preferences(
+    id: &str,
+    status: &gtk::Label,
+    devices: &DeviceControls,
+    advanced: &gtk::Box,
+) -> gtk::Box {
     let body = column(6);
     let tabs = gtk::Stack::new();
     tabs.set_vhomogeneous(false);
@@ -355,6 +407,10 @@ fn preferences(status: &gtk::Label, devices: &DeviceControls, advanced: &gtk::Bo
         borderless_row.set_sensitive(!crate::on_off::active(action));
     });
     stream.append(&window);
+    let volumes = label("Audio volume and levels");
+    volumes.add_css_class("heading");
+    stream.append(&volumes);
+    stream.append(&crate::mixer::panel(id.to_owned()));
     let sound = group();
     item(
         &sound,
@@ -496,13 +552,12 @@ pub fn show(app: &adw::Application) {
     let (cursor, _) = crate::window_preference_row("Cursor", "MOUSE_FREE", &status);
     item(&list, "input-mouse-symbolic", &cursor);
     body.append(&list);
-    body.append(&crate::mixer::panel(device.id.clone()));
 
     let capture = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     capture.set_homogeneous(true);
     for control in [
         crate::microphones::row(&status),
-        crate::webcams::row(&status),
+        crate::webcams::row(&win, &device.id, &status),
     ] {
         control.add_css_class("card");
         control.add_css_class("cpyshare-capture");
@@ -510,7 +565,7 @@ pub fn show(app: &adw::Application) {
     }
     body.append(&capture);
     pages.add_named(
-        &preferences(&status, &devices, &advanced),
+        &preferences(&device.id, &status, &devices, &advanced),
         Some("preferences"),
     );
 

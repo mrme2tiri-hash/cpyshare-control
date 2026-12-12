@@ -57,10 +57,13 @@ impl Channel {
         level.set_tooltip_text(Some("Signal level · −60 to 0 dBFS"));
         value.set_width_chars(8);
         value.set_xalign(1.);
-        row.append(&gtk::Label::new(Some(title)));
-        row.append(&scale);
+        let heading = gtk::Label::new(Some(title));
+        heading.set_hexpand(true);
+        heading.set_xalign(0.);
+        row.append(&heading);
         row.append(&value);
         parent.append(&row);
+        parent.append(&scale);
         parent.append(&level);
         let pending = Rc::new(Cell::new(None));
         let updating = Rc::new(Cell::new(false));
@@ -93,19 +96,22 @@ impl Channel {
         self.updating.set(true);
         self.scale.set_value(volume.unwrap_or(0) as f64);
         self.updating.set(false);
-        self.value.set_text(
-            &volume
-                .map(|v| format!("{v}%"))
-                .unwrap_or_else(|| "Inactive".into()),
-        );
+        self.value
+            .set_text(&volume.map(|v| format!("{v}%")).unwrap_or_else(|| {
+                if data.is_null() || data["unavailable"] == true {
+                    "Unavailable".into()
+                } else {
+                    "Inactive".into()
+                }
+            }));
     }
 }
 
 pub fn panel(id: String) -> gtk::Box {
     let area = gtk::Box::new(gtk::Orientation::Vertical, 5);
     let channels = [
-        Channel::new(&area, "device", "Device → PC"),
-        Channel::new(&area, "share", "PC → device"),
+        Channel::new(&area, "device", "Device → PC · Playback volume"),
+        Channel::new(&area, "share", "PC → device · Audio Share volume"),
     ];
     let weak = area.downgrade();
     glib::spawn_future_local(async move {

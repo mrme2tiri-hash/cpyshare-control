@@ -26,7 +26,7 @@ import threading
 import time
 
 CONTROLS = frozenset(
-    {"status", "recover", "share.install", "preset.latency", "preset.quality",
+    {"status", "recover", "share.install", "webcam.install", "preset.latency", "preset.quality",
      "camera.front", "camera.back", "rotate.0", "rotate.90", "rotate.180", "rotate.270"}
     | {f"{control}.{value}" for control in
        ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback", "duplicate",
@@ -349,6 +349,44 @@ class Meter:
         return max(0, min(100, round(100 + 100 / 60 * 20 * math.log10(max(1, peak) / 32768))))
 
 
+def profile_audio_process(pid, device, proc=Path("/proc")):
+    """Only accept the audio child of the selected profile's supervisor."""
+    if not re.fullmatch(r"[1-9][0-9]*", str(pid)):
+        return False
+    try:
+        process = proc / str(pid)
+        args = (process / "cmdline").read_bytes().split(b"\0")
+        if (os.path.basename(args[0]) != b"scrcpy"
+                or not {b"--no-video", b"--no-window", b"--no-control"}.issubset(args)):
+            return False
+        parent = re.search(r"^PPid:\s*([0-9]+)$", (process / "status").read_text(), re.M)
+        if not parent:
+            return False
+        supervisor = (proc / parent[1] / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+        return (os.path.basename(supervisor[0]) == b"cpyshare-control"
+                and supervisor[1:] == [b"--supervise", b"--device", device.encode()])
+    except OSError:
+        return False
+
+
+def playback_inputs(streams, device, objects):
+    tagged = [i for i in streams if i.get("properties", {}).get("cpyshare.device") == device]
+    if tagged or not streams:
+        return tagged
+    # Native PipeWire often publishes the PID on the client, not the stream.
+    clients = {str(c["index"]): c.get("properties", {}) for c in objects("clients")}
+    matches = []
+    for item in streams:
+        props = item.get("properties", {})
+        client = clients.get(str(item.get("client")), {})
+        if props.get("cpyshare.device") or client.get("cpyshare.device", device) != device:
+            continue
+        pid = props.get("application.process.id") or client.get("application.process.id") or client.get("pipewire.sec.pid")
+        if client.get("cpyshare.device") == device or profile_audio_process(pid, device):
+            matches.append(item)
+    return matches
+
+
 class Mixer:
     def __init__(self, device):
         self.device = device
@@ -363,14 +401,15 @@ class Mixer:
     def discover(self):
         def objects(kind):
             return json.loads(run("pactl", "-f", "json", "list", kind, timeout=2))
-        sinks = {s["index"]: s for s in objects("sinks")}
-        inputs = [i for i in objects("sink-inputs")
-                  if i.get("properties", {}).get("cpyshare.device") == self.device]
+        sinks = {str(s["index"]): s for s in objects("sinks")}
+        inputs = playback_inputs(objects("sink-inputs"), self.device, objects)
         targets = {}
-        if len(inputs) == 1 and inputs[0]["sink"] in sinks:
+        if len(inputs) == 1 and str(inputs[0]["sink"]) in sinks:
             stream = inputs[0]
-            targets["device"] = (stream, sinks[stream["sink"]])
-        link = link_info()
+            targets["device"] = (stream, sinks[str(stream["sink"])])
+        link = {}
+        with contextlib.suppress(OSError, ValueError):
+            link = link_info()
         if link.get("device") == self.device and link.get("pin") == "":
             for sink in sinks.values():
                 if sink["name"] == SHARE_SINK:
@@ -402,7 +441,10 @@ class Mixer:
                 continue
             obj, sink = self.targets[key]
             volume = max((v["value"] for v in obj["volume"].values()), default=0)
-            level = meter.level(sink.get("monitor_source"), obj["index"] if key == "device" else None)
+            # A missing meter tool should never disable the volume control.
+            level = None
+            with contextlib.suppress(OSError):
+                level = meter.level(sink.get("monitor_source"), obj["index"] if key == "device" else None)
             result[key] = {"volume": 0 if obj["mute"] else round(volume * 100 / 65536),
                            "level": level}
         return result
@@ -492,6 +534,14 @@ class Handler(socketserver.StreamRequestHandler):
                 with srv.action:
                     if srv.closed.is_set() or not srv.route:
                         return
+                    if command == "webcam.install":
+                        if verb != command:
+                            reply(client, {"error": "Only the PC can approve webcam setup."})
+                            return
+                        if time.monotonic() < srv.next_webcam_request:
+                            reply(client, {"error": "Check the PC or retry in a few seconds."})
+                            return
+                        srv.next_webcam_request = time.monotonic() + 10
                     if command in ("share.on", "share.off"):
                         if command == "share.on" and not verb.startswith("confirm."):
                             reply(client, {"confirm": "Start Audio Share on the PC? Only apps routed to cpyshare Speakers will be shared."})
@@ -552,6 +602,7 @@ class Bridge(socketserver.ThreadingTCPServer):
         self.listening = threading.Lock()
         self.listener = None
         self.action = threading.Lock()
+        self.next_webcam_request = 0
         self.audio_install = AudioInstall()
         super().__init__(("127.0.0.1", 0), Handler)
 

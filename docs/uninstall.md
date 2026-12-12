@@ -2,6 +2,18 @@
 
 Close the control panel and move any apps playing through **cpyshare Speakers** back to your normal audio output. Run the commands as your desktop user, outside a Flatpak terminal. Only the optional system-wide steps request administrator access.
 
+## Copy the command from Linux
+
+In **Preferences → Tools**, use **Copy uninstall command**. The app copies plain text and runs nothing. Paste it into a terminal and close the app before pressing Enter. **Preview only** adds `--dry-run`. The package review checkbox starts enabled. Turn it off to keep system packages.
+
+The app-only command keeps pavucontrol. The package review includes it when the installer recorded it as newly installed. For an older install without a record, select **Include pavucontrol even without a record** or use `--remove-pavucontrol`. That option explicitly requests removal even if another app installed it. To request only this optional package alongside cpyshare, clear the general package review checkbox and leave the pavucontrol option checked.
+
+```bash
+~/.local/bin/cpyshare-uninstall --dry-run --remove-pavucontrol
+```
+
+Check the proposed transaction before confirming. The script rechecks the package inventory after removal. If a package is still present, it keeps the uninstaller and the corresponding receipt for retry.
+
 ## Choose what to remove
 
 For current installations, the command is `~/.local/bin/cpyshare-uninstall`. For an older installation, use `./uninstall.py` from the latest checkout or [download the standalone script](../README.md#uninstall). All three accept the same options.
@@ -20,6 +32,7 @@ The preview makes no changes. The second command lists what will be removed and 
 | `--android SERIAL` | Remove the matching Android companion and its data for the current Android user on one authorized device. |
 | `--with-webcam` | Remove the system-wide cpyshare webcam allocator and its Polkit action for all users. |
 | `--remove-packages` | Ask the Linux package manager to review removal of optional packages recorded as new during installation. |
+| `--remove-pavucontrol` | Include the system pavucontrol package even without a receipt. |
 | `--yes` | Skip the app confirmation. Package manager review and administrator authentication still apply. |
 
 For example, to remove the desktop app and its saved data, preview the purge, check the paths, then run it without `--dry-run`.

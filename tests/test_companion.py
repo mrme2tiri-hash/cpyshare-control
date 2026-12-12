@@ -156,6 +156,28 @@ class CompanionTests(unittest.TestCase):
             run.assert_called_once_with(bridge.CPYSHARE_CONTROL, "--companion", "pad", "chosen",
                                         "cursor.off", timeout=45)
 
+    def test_webcam_request_is_local_review_only(self):
+        srv = MagicMock(device="demo", usb="chosen", route="chosen", next_webcam_request=0)
+        srv.auth = bridge.Pairing()
+        token = srv.auth.pair(srv.auth.code)
+        srv.closed.is_set.return_value = False
+        def ask(key, verb):
+            handler = bridge.Handler.__new__(bridge.Handler)
+            handler.server = srv
+            handler.request = MagicMock()
+            handler.rfile = io.BytesIO(f"{key} {verb}\n".encode())
+            handler.handle()
+            return json.loads(handler.request.sendall.call_args.args[0])
+        with patch.object(bridge, "run", return_value='{"webcamRequested":true}') as run:
+            self.assertTrue(ask("bad", "webcam.install")["expired"])
+            for verb in ("confirm.webcam.install", "webcam.install.shell", "uninstall"):
+                self.assertIn("error", ask(token, verb))
+            run.assert_not_called()
+            self.assertTrue(ask(token, "webcam.install")["webcamRequested"])
+            self.assertIn("error", ask(token, "webcam.install"))
+            run.assert_called_once_with(bridge.CPYSHARE_CONTROL, "--companion", "demo", "chosen",
+                                        "webcam.install", timeout=45)
+
     def test_install_is_authenticated_and_uses_fixed_pc_command(self):
         srv = MagicMock(device="demo", usb="chosen", route="chosen")
         srv.auth = bridge.Pairing()
