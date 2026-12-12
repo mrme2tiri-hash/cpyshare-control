@@ -1,0 +1,234 @@
+#!/usr/bin/python3
+"""Standalone prototype: ensure app-owned v4l2loopback outputs; no deletion API.
+Supports explicit administrator invocation and a separately installed Polkit action.
+"""
+import argparse
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+
+RUNTIME = Path('/run/cpyshare-control-v4l2')
+
+
+class AllocationError(RuntimeError):
+    pass
+
+
+def validate_request(uid, profile, name):
+    if type(uid) is not int or not 1 <= uid <= 2**31 - 1:
+        raise AllocationError('UID must identify a non-root user')
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}', profile):
+        raise AllocationError('Invalid profile ID')
+    if not name or name != name.strip() or not all(c.isprintable() for c in name):
+        raise AllocationError('Invalid device name')
+    label = name + ' Webcam'
+    # Conservative limit for the kernel/utility card-name field.
+    if len(label.encode('utf-8')) > 31:
+        raise AllocationError('Device name plus " Webcam" exceeds the 31-byte prototype limit')
+    return label
+
+
+def check_owned(path, info, owner, directory=False):
+    correct_type = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+    if not correct_type or info.st_uid != owner or info.st_mode & 0o022:
+        raise AllocationError(f'Unsafe ownership/type/permissions: {path}')
+
+
+class Registry:
+    def __init__(self, directory=RUNTIME, owner=0):
+        self.directory = Path(directory)
+        self.owner = owner
+        self.directory.mkdir(mode=0o755, exist_ok=True)
+        check_owned(self.directory, self.directory.lstat(), owner, directory=True)
+
+    @contextmanager
+    def locked(self):
+        path = self.directory / 'allocation.lock'
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        try:
+            check_owned(path, os.fstat(fd), self.owner)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(fd)
+
+    def path(self, uid, profile):
+        digest = hashlib.sha256(profile.encode('ascii')).hexdigest()
+        return self.directory / f'{uid}-{digest}.json'
+
+    def load(self, uid, profile):
+        path = self.path(uid, profile)
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return None
+        try:
+            check_owned(path, os.fstat(fd), self.owner)
+            with os.fdopen(fd, 'r', closefd=False) as stream:
+                record = json.load(stream)
+        finally:
+            os.close(fd)
+        if not isinstance(record, dict):
+            raise AllocationError('Invalid ownership record')
+        return record
+
+    def save_new(self, uid, profile, record):
+        path = self.path(uid, profile)
+        if path.exists() or path.is_symlink():
+            raise AllocationError('Refusing to overwrite an ownership record')
+        fd, temporary = tempfile.mkstemp(prefix='.allocation-', dir=self.directory)
+        try:
+            os.fchmod(fd, 0o644)
+            with os.fdopen(fd, 'w') as stream:
+                json.dump(record, stream, indent=2)
+                stream.write('\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            # Publish without overwriting even if an unexpected writer appears.
+            os.link(temporary, path)
+        finally:
+            os.unlink(temporary)
+
+
+class LinuxBackend:
+    def __init__(self):
+        self.boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+        if not Path('/dev/v4l2loopback').exists():
+            raise AllocationError('v4l2loopback control device is missing; no module was loaded')
+
+    def existing_nodes(self):
+        return {
+            '/dev/' + path.name
+            for path in Path('/sys/class/video4linux').glob('video*')
+        }
+
+    def inspect(self, node):
+        if not re.fullmatch(r'/dev/video[0-9]+', node):
+            raise AllocationError('Invalid video device path')
+        name = Path(node).name
+        sysfs = Path('/sys/class/video4linux') / name
+        try:
+            device = Path(node).lstat()
+            info = sysfs.stat()
+            label = (sysfs / 'name').read_text().strip()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISCHR(device.st_mode):
+            raise AllocationError('Video output is not a character device')
+        return {
+            'node': node,
+            'label': label,
+            'rdev': device.st_rdev,
+            'sysfs_dev': info.st_dev,
+            'sysfs_ino': info.st_ino,
+        }
+
+    def create(self, label):
+        command = [
+            '/usr/bin/v4l2loopback-ctl', 'add',
+            '-n', label, '-x', '1', '-b', '2',
+        ]
+        result = subprocess.run(
+            command, capture_output=True, text=True, timeout=20,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'},
+        )
+        if result.returncode:
+            raise AllocationError('Device creation failed: ' + result.stderr.strip())
+        nodes = [line.strip() for line in result.stdout.splitlines()
+                 if re.fullmatch(r'/dev/video[0-9]+', line.strip())]
+        if len(nodes) != 1:
+            raise AllocationError(
+                'Creation returned an unexpected result; no existing camera was adopted. '
+                'Inspect current devices before retrying. Output: ' + result.stdout.strip()
+            )
+        node = nodes[0]
+        settle = subprocess.run(
+            ['/usr/bin/udevadm', 'settle', '--timeout=10'],
+            capture_output=True, text=True, timeout=15,
+            env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'},
+        )
+        if settle.returncode:
+            raise AllocationError(
+                f'{node} was created but udev did not settle; inspect it before retrying'
+            )
+        return node
+
+
+def ensure(registry, backend, uid, profile, name):
+    label = validate_request(uid, profile, name)
+    with registry.locked():
+        record = registry.load(uid, profile)
+        if record is not None:
+            if (record.get('version') != 1 or record.get('uid') != uid
+                or record.get('profile') != profile
+                or record.get('boot_id') != backend.boot_id):
+                raise AllocationError('Ownership record is stale or invalid; no devices changed')
+            if record.get('label') != label:
+                raise AllocationError('Device name changed; safe relabelling is not implemented yet')
+            identity = record.get('identity')
+            if not isinstance(identity, dict):
+                raise AllocationError('Ownership record has no valid device identity')
+            current = backend.inspect(identity.get('node', ''))
+            if current is None or current != identity:
+                raise AllocationError('Recorded device disappeared or changed; no foreign device was adopted')
+            return dict(record, status='reused')
+
+        before = backend.existing_nodes()
+        node = backend.create(label)
+        if node in before:
+            raise AllocationError('Creation returned a pre-existing device; refusing to claim it')
+        identity = backend.inspect(node)
+        if identity is None or identity.get('label') != label:
+            raise AllocationError('New output identity/label verification failed; inspect devices before retrying')
+        record = {
+            'version': 1, 'uid': uid, 'profile': profile,
+            'label': label, 'boot_id': backend.boot_id, 'identity': identity,
+            'exclusive_caps': True, 'buffers': 2,
+        }
+        registry.save_new(uid, profile, record)
+        return dict(record, status='created')
+
+
+def check_pkexec_caller(uid, environ):
+    caller = environ.get('PKEXEC_UID')
+    if caller is None:
+        return  # Direct administrator invocation; main still requires euid 0.
+    if not re.fullmatch(r'[1-9][0-9]*', caller) or int(caller) != uid:
+        raise AllocationError('Requested UID does not match the pkexec caller')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest='command', required=True)
+    create = subparsers.add_parser('ensure')
+    create.add_argument('--uid', required=True, type=int)
+    create.add_argument('--profile', required=True)
+    create.add_argument('--name', required=True)
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        raise AllocationError('Allocator requires administrator authorization through pkexec or sudo')
+    check_pkexec_caller(args.uid, os.environ)
+    validate_request(args.uid, args.profile, args.name)
+    try:
+        pwd.getpwuid(args.uid)
+    except KeyError as error:
+        raise AllocationError('Requested user does not exist') from error
+    record = ensure(Registry(), LinuxBackend(), args.uid, args.profile, args.name)
+    print(json.dumps(record, indent=2))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (AllocationError, OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'Allocator error: {error}', file=sys.stderr)
+        sys.exit(1)

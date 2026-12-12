@@ -1,0 +1,140 @@
+#!/usr/bin/python3
+"""User-side runtime output resolver and per-profile settings preparation."""
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tempfile
+
+RUNTIME = Path('/run/cpyshare-control-v4l2')
+# Reuse the pre-rename administrator-installed helper and its protected registry.
+if not Path('/usr/local/libexec/cpyshare-control-v4l2').exists() and Path('/usr/local/libexec/tablet-gui-v4l2').is_file():
+    RUNTIME = Path('/run/tablet-gui-v4l2')
+
+
+class OutputError(RuntimeError):
+    pass
+
+
+def validate_profile(profile):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}', profile):
+        raise OutputError('Invalid device profile ID')
+
+
+def record_path(uid, profile):
+    validate_profile(profile)
+    digest = hashlib.sha256(profile.encode('ascii')).hexdigest()
+    return RUNTIME / f'{uid}-{digest}.json'
+
+
+def secure_info(info, directory=False):
+    correct = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+    if not correct or info.st_uid != 0 or info.st_mode & 0o022:
+        raise OutputError('Runtime ownership record has unsafe type, owner or permissions')
+
+
+def load_record(uid, profile):
+    secure_info(RUNTIME.lstat(), directory=True)
+    path = record_path(uid, profile)
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        secure_info(os.fstat(fd))
+        with os.fdopen(fd, 'r', closefd=False) as stream:
+            return json.load(stream)
+    finally:
+        os.close(fd)
+
+
+def probe(node):
+    if not isinstance(node, str) or not re.fullmatch(r'/dev/video[0-9]+', node):
+        raise OutputError('Invalid allocated output path')
+    path = Path(node)
+    device = path.lstat()
+    if not stat.S_ISCHR(device.st_mode):
+        raise OutputError('Allocated output is not a character device')
+    sysfs = Path('/sys/class/video4linux') / path.name
+    info = sysfs.stat()
+    return {
+        'node': node, 'label': (sysfs / 'name').read_text().strip(),
+        'rdev': device.st_rdev, 'sysfs_dev': info.st_dev, 'sysfs_ino': info.st_ino,
+    }
+
+
+def validate_record(record, uid, profile, boot_id):
+    if (not isinstance(record, dict) or record.get('version') != 1
+        or record.get('uid') != uid or record.get('profile') != profile
+        or record.get('boot_id') != boot_id):
+        raise OutputError('Output record does not match this user/profile/boot')
+    identity = record.get('identity')
+    if not isinstance(identity, dict):
+        raise OutputError('Missing output identity')
+    if probe(identity.get('node')) != identity:
+        raise OutputError('Allocated camera identity has changed')
+    if identity.get('label') != record.get('label'):
+        raise OutputError('Allocated camera label does not match')
+    if not os.access(identity['node'], os.R_OK | os.W_OK):
+        raise OutputError('Allocated camera is not accessible to this user')
+    return record
+
+
+def resolve(profile):
+    validate_profile(profile)
+    uid = os.getuid()
+    boot_id = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    return validate_record(load_record(uid, profile), uid, profile, boot_id)
+
+
+def prepare(profile):
+    validate_profile(profile)
+    directory = Path.home() / '.config/cpyshare-control'
+    store = json.loads((directory / 'devices.json').read_text())
+    if not any(device.get('id') == profile for device in store.get('devices', [])):
+        raise OutputError('Device profile does not exist')
+    path = directory / 'webcams.json'
+    with (directory / 'webcams.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(path.read_text()) if path.exists() else {'version': 1, 'devices': {}}
+        if data.get('version') != 1 or not isinstance(data.get('devices'), dict):
+            raise OutputError('Unsupported webcam configuration')
+        if profile in data['devices']:
+            if not isinstance(data['devices'][profile], dict):
+                raise OutputError('Invalid webcam settings')
+            return data['devices'][profile]
+        settings = {
+            'facing': 'front', 'camera_id': '', 'orientation': '0', 'preview': False,
+        }
+        data['devices'][profile] = settings
+        fd, temporary = tempfile.mkstemp(prefix='.webcams-', dir=directory)
+        try:
+            os.fchmod(fd, path.stat().st_mode & 0o777 if path.exists() else 0o600)
+            with os.fdopen(fd, 'w') as stream:
+                json.dump(data, stream, indent=2)
+                stream.write('\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        return settings
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in ('resolve', 'prepare'):
+        raise SystemExit('Usage: cpyshare-webcam-output {resolve|prepare} PROFILE_ID')
+    action, profile = sys.argv[1:]
+    result = resolve(profile) if action == 'resolve' else prepare(profile)
+    print(json.dumps(result))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OutputError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f'Webcam output: {error}', file=sys.stderr)
+        sys.exit(1)

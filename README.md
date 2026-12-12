@@ -1,0 +1,93 @@
+# cpyshare control
+
+A native GTK 4 control panel for Android mirroring on Linux. Start [scrcpy](https://github.com/Genymobile/scrcpy), switch between USB and Wi-Fi, and control the session from the optional Android companion. [Audio Share](https://github.com/mkckr0/audio-share) can send sound from selected PC apps to the device.
+
+![cpyshare control with a demo device](docs/cpyshare-control.png)
+
+## Install from GitHub
+
+Use a Linux desktop terminal as your regular user. If you use VSCodium through Flatpak, open a terminal on the host.
+
+### With Git
+
+```bash
+git clone --branch master --single-branch https://github.com/mrme2tiri-hash/cpyshare-control.git &&
+  cd cpyshare-control &&
+  ./install.sh --with-audio-share
+```
+
+### With curl
+
+Download [the installer](install-online.sh) into an empty working directory and review it before running it.
+
+```bash
+curl -qfsSL --proto '=https' --proto-redir '=https' \
+  https://raw.githubusercontent.com/mrme2tiri-hash/cpyshare-control/master/install-online.sh \
+  -o install-online.sh
+```
+
+```bash
+bash install-online.sh mrme2tiri-hash/cpyshare-control --curl --with-audio-share
+```
+
+The curl option downloads a temporary source archive from `master`, runs the standard installer and cleans up the download. Both methods build the same application. Omit `--with-audio-share` for the base install. Add `--check` to check prerequisites without installing.
+
+## Install from a checkout or extracted source archive
+
+Run these commands from the project folder in a Linux desktop terminal as your normal user.
+
+```bash
+./install.sh
+"$HOME/.local/bin/cpyshare-control"
+```
+
+The installer checks commands, GTK development files, Rust and scrcpy capabilities. It requests missing system packages, runs the test suites, builds a release and installs the launcher and systemd user services. Existing installations can use the same command to update. [Using VSCodium or restoring a checkout](docs/vscodium.md)
+
+| Option | Behavior |
+| --- | --- |
+| `./install.sh --check` | Read-only dependency check. Returns a nonzero status if setup is incomplete. |
+| `./install.sh --yes` | Accept the package manager's transaction prompt. Administrator authentication may still be required. |
+| `./install.sh --with-audio-share` | Also install the optional x86_64 Audio Share server and the per-app output mixer. |
+| `./install.sh --with-webcam` | Also request the loopback utility and install the privileged webcam allocator if missing. Review [capture setup](packaging/portable-capture.md) first. |
+
+The installer supports recent **systemd desktops** using APT (Debian, Ubuntu and Mint), DNF (Fedora family), pacman (Arch family) and Zypper (openSUSE). Package availability varies by distribution. It needs Bash, Python 3.10+, a working systemd user session, GTK 4 and libadwaita. It uses Rust 1.92+ and can install a stable toolchain through rustup. If a current scrcpy is missing on x86_64, it installs a verified upstream build in the application directory. Other architectures use distribution scrcpy packages. Immutable systems, containers and desktops without systemd may need manual setup.
+
+## First connection
+
+1. Authorize USB debugging with a data cable or enable **Wireless debugging** on Android 11 or later.
+2. Launch **cpyshare control**, select **Add device** and save the USB serial or the device’s wireless connection address.
+3. For wireless setup, use **Preferences → Device** to pair Android debugging and connect its current IP and port. See the [wireless setup guide](docs/audio-share.md#3-connect-the-device).
+4. Choose **Device screen ON** to keep using the physical display. Select **Start** to mirror.
+
+**Network safety.** USB has priority. Starting a mirror over USB also prepares legacy ADB port 5555 for automatic fallback. Legacy ADB is unencrypted. Only use it on a secure network you control. We strongly advise against using it on someone else’s Wi-Fi or on public or shared networks. Prefer Android Wireless debugging or USB.
+
+## Session controls
+
+- **Cursor ON** captures the mouse and shows the Android pointer. Tap **Alt** or **Super** to release it. **OFF** keeps the pointer on Linux and allows clicks and drags in the mirror.
+- **Fullscreen** takes precedence over Borderless. On mixed desktops the video window prefers XWayland for fullscreen unless an SDL driver is explicitly selected. A single startup correction targets only that video's process. Native Wayland uses SDL fullscreen. Later manual fullscreen changes are left alone.
+- **Latency**, **Quality** and custom stream values are shared PC settings. Window, cursor and device screen choices are saved per device.
+- **Play audio** sends Android audio to the PC. Microphone and webcam use separate services. Playback recovery keeps the video window open.
+
+## Android companion
+
+In **Preferences → Share**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
+
+[Companion, Audio Share and troubleshooting guide](docs/audio-share.md)
+
+## Local data
+
+Settings stay in `~/.config/cpyshare-control/`. Updating from the earlier app copies missing profiles, settings and optional audio files locally. The installer preserves existing choices and leaves the original settings in place. Close the old UI and stop its active sessions before upgrading.
+
+[Local data, network security and sharing diagnostics](docs/privacy.md)
+
+## Credits
+
+- **[scrcpy](https://github.com/Genymobile/scrcpy)** by Genymobile, Romain Vimont and contributors provides Android mirroring, input, audio capture and camera support.
+- **[Audio Share](https://github.com/mkckr0/audio-share)** by mkckr0 and contributors provides the optional Linux audio server and streaming protocol.
+- **[OpenAI Codex](https://openai.com/codex/)** contributed code, tests and documentation as an AI coding assistant.
+
+[Contributors and third-party licenses](CONTRIBUTORS.md)
+
+## License
+
+cpyshare control is licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution. Third-party components retain their own licenses.

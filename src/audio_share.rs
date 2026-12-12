@@ -1,0 +1,453 @@
+//! Companion setup over the selected device's authorized USB or wireless ADB connection.
+use crate::{on_off, profiles};
+use gtk::prelude::*;
+use gtk::{gio, glib};
+use serde::Deserialize;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::process::Command;
+use std::rc::Rc;
+use std::time::Duration;
+
+pub const LEGACY_WARNING: &str = "Legacy ADB on port 5555 is unencrypted. Use it only on a secure network you control. We strongly advise against using it on someone else’s Wi-Fi or any public or shared network. Prefer USB or Android Wireless debugging.";
+const UNKNOWN_WARNING: &str = "ADB encryption could not be verified. Treat this connection as unencrypted. Use only a secure network you control. Avoid public, shared or someone else’s Wi-Fi.";
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct State {
+    attached: bool,
+    verified: bool,
+    connected: bool,
+    paired: bool,
+    server: bool,
+    running: bool,
+    pin: String,
+    transport: String,
+    endpoint: String,
+    target: String,
+    first: bool,
+    update: bool,
+    detail: String,
+}
+
+impl State {
+    fn warning(&self) -> &'static str {
+        match self.transport.as_str() {
+            "Legacy 5555" => LEGACY_WARNING,
+            "Unverified Wi-Fi" => UNKNOWN_WARNING,
+            _ => "",
+        }
+    }
+
+    fn connection_text(&self) -> String {
+        if self.paired {
+            return match self.transport.as_str() {
+                "USB" => "Paired over USB".into(),
+                "Legacy 5555" => "Paired over legacy Wi-Fi · Port 5555".into(),
+                _ => "Paired over Wi-Fi · USB has priority".into(),
+            };
+        }
+        if self.connected {
+            return if self.transport == "Reconnecting" {
+                "Reconnecting to your paired device…".into()
+            } else if !self.pin.is_empty() {
+                format!(
+                    "{} · Enter this code on the device within 90 seconds.",
+                    self.transport
+                )
+            } else {
+                "Waiting for the companion…".into()
+            };
+        }
+        if !self.attached {
+            return "Waiting for an authorized USB or Wi-Fi connection.".into();
+        }
+        let route = if self.endpoint.is_empty() {
+            "USB".to_owned()
+        } else {
+            format!("{} · {}", self.transport, self.endpoint)
+        };
+        let instruction = if self.verified {
+            "Companion verified. Unlock the device to pair."
+        } else if self.update {
+            "Update the companion to match this PC."
+        } else {
+            "Install the signed companion on this device."
+        };
+        format!("{route} · {instruction}")
+    }
+
+    fn ready(&self) -> bool {
+        self.attached && self.verified && self.connected && self.paired && self.server
+    }
+
+    fn hint(&self) -> &str {
+        if self.running {
+            "Sharing cpyshare Speakers. Turn on PC → device in the companion to listen."
+        } else if !self.server {
+            "To enable playback, run ./install-audio-share.sh in the project folder."
+        } else if self.ready() {
+            "Ready. Turn on playback here, then on the device."
+        } else {
+            "Playback unlocks after installation and pairing."
+        }
+    }
+}
+
+fn request(action: &str, id: &str, target: &str) -> Result<State, String> {
+    let home = std::env::var_os("HOME").ok_or("Missing home folder.")?;
+    let result = Command::new(PathBuf::from(home).join(".local/bin/cpyshare-companion"))
+        .args([action, id, target])
+        .output()
+        .map_err(|_| "Run ./install.sh to install the companion helper.")?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).trim().to_string());
+    }
+    serde_json::from_slice(&result.stdout)
+        .map_err(|_| "Could not read the companion status.".into())
+}
+
+fn label(text: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .xalign(0.)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .build()
+}
+
+struct Panel {
+    id: String,
+    name: String,
+    install: gtk::Button,
+    link: gtk::Button,
+    connection: gtk::Label,
+    warning: gtk::Label,
+    code: gtk::Label,
+    copy: gtk::Button,
+    audio: gio::SimpleAction,
+    hint: gtk::Label,
+    error: gtk::Label,
+    busy: Cell<bool>,
+    polling: Cell<bool>,
+    revision: Cell<u64>,
+    state: RefCell<State>,
+}
+
+impl Panel {
+    fn render(&self) {
+        let s = self.state.borrow();
+        self.install.set_label(if s.verified {
+            "Installed"
+        } else if s.update {
+            "Update companion"
+        } else {
+            "Install companion"
+        });
+        self.install
+            .set_sensitive(s.attached && !s.verified && !s.connected);
+        self.link.set_label(if s.connected {
+            "Disconnect"
+        } else {
+            "Pair device"
+        });
+        self.link
+            .set_sensitive(s.connected || (s.attached && s.verified));
+        self.connection.set_text(&s.connection_text());
+        self.warning.set_text(s.warning());
+        self.warning.set_visible(!s.warning().is_empty());
+        if self.code.text() != s.pin {
+            self.code.set_text(&s.pin);
+            self.copy.set_label("Copy code");
+        }
+        let show_code = s.pin.len() == 8 && s.pin.bytes().all(|c| c.is_ascii_digit());
+        self.copy.set_visible(show_code);
+        self.code.set_visible(show_code);
+        if let Some(row) = self.code.parent() {
+            row.set_visible(show_code);
+        }
+        on_off::set(&self.audio, s.running);
+        // Never block OFF, even if a cable was just unplugged.
+        self.audio.set_enabled(s.running || s.ready());
+        self.hint.set_text(s.hint());
+    }
+
+    fn setup(self: &Rc<Self>, action: &'static str) {
+        let state = self.state.borrow();
+        let target = state.target.clone();
+        if target.is_empty() || state.connected {
+            return;
+        }
+        if state.warning().is_empty() && !state.first {
+            drop(state);
+            self.run_for(action, target);
+            return;
+        }
+        let (button, confirmed) = match action {
+            "connect" => ("Pair device", "confirm.connect"),
+            _ if state.update => ("Update companion", "confirm.install"),
+            _ => ("Install companion", "confirm.install"),
+        };
+        let dialog = gtk::Dialog::builder()
+            .title(format!("{button} over {}?", state.transport))
+            .default_width(420)
+            .modal(true)
+            .build();
+        if let Some(window) = self
+            .install
+            .root()
+            .and_then(|r| r.downcast::<gtk::Window>().ok())
+        {
+            dialog.set_transient_for(Some(&window));
+        }
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        let accept = dialog.add_button(button, gtk::ResponseType::Accept);
+        dialog.set_default_response(gtk::ResponseType::Cancel);
+        let mut message = format!(
+            "{} · {}\n\nCheck that this address belongs to the selected device.",
+            self.name, state.endpoint
+        );
+        if state.first {
+            message.push_str(" This profile has no saved USB serial. Continuing will remember a hash of this device’s identity for future connections.");
+        }
+        if !state.warning().is_empty() {
+            accept.add_css_class("destructive-action");
+            message.push_str("\n\n");
+            message.push_str(state.warning());
+        }
+        let body = label(&message);
+        body.set_margin_start(18);
+        body.set_margin_end(18);
+        body.set_margin_top(18);
+        body.set_margin_bottom(18);
+        dialog.content_area().append(&body);
+        let panel = self.clone();
+        dialog.connect_response(move |dialog, response| {
+            dialog.close();
+            if response == gtk::ResponseType::Accept {
+                // Use the route shown in the dialog, even if polling has
+                // since selected another. The helper rejects stale approvals.
+                panel.run_for(confirmed, target.clone());
+            }
+        });
+        dialog.present();
+    }
+
+    fn run(self: &Rc<Self>, action: &'static str) {
+        self.run_for(action, String::new());
+    }
+
+    fn run_for(self: &Rc<Self>, action: &'static str, target: String) {
+        let poll = action == "inspect";
+        if self.busy.get() || (poll && self.polling.replace(true)) {
+            return;
+        }
+        if !poll {
+            self.busy.set(true);
+            self.revision.set(self.revision.get().wrapping_add(1));
+            self.error.set_text("");
+            self.install.set_sensitive(false);
+            self.link.set_sensitive(false);
+            self.audio.set_enabled(false);
+            self.connection.set_text(match action {
+                "install" | "confirm.install" => "Installing… Check for a prompt on the device.",
+                "connect" | "confirm.connect" => "Opening cpyshare control…",
+                "disconnect" => "Disconnecting…",
+                _ => "Updating playback…",
+            });
+        }
+        let revision = self.revision.get();
+        let panel = self.clone();
+        let id = self.id.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(move || request(action, &id, &target)).await;
+            if poll {
+                panel.polling.set(false);
+                if revision != panel.revision.get() {
+                    return;
+                }
+            }
+            match result {
+                Ok(Ok(state)) => {
+                    if !state.detail.is_empty()
+                        || action != "inspect"
+                        || !panel.state.borrow().attached && state.attached
+                    {
+                        panel.error.set_text(&state.detail);
+                    }
+                    panel.state.replace(state);
+                }
+                failed => {
+                    let msg = match failed {
+                        Ok(Err(message)) => message,
+                        _ => "Companion status unavailable.".into(),
+                    };
+                    panel.error.set_text(&msg);
+                    // Fail closed on loss of verification. Keep stop controls usable.
+                    let mut state = panel.state.borrow_mut();
+                    state.verified = false;
+                    state.paired = false;
+                    state.pin.clear();
+                }
+            }
+            panel.busy.set(false);
+            panel.render();
+        });
+    }
+}
+
+pub fn panel() -> gtk::Box {
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let Ok(device) = profiles::active_profile() else {
+        return page;
+    };
+    let heading = label(&device.name);
+    heading.add_css_class("title-3");
+    page.append(&heading);
+    let connection = label("Checking the device…");
+    page.append(&connection);
+    let warning = label("");
+    warning.add_css_class("warning");
+    warning.set_visible(false);
+    page.append(&warning);
+    let code = label("");
+    code.add_css_class("title-1");
+    code.add_css_class("accent");
+    code.set_selectable(true);
+    code.set_hexpand(true);
+    let code_row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    code_row.set_visible(false);
+    let copy = gtk::Button::with_label("Copy code");
+    let digits = code.clone();
+    copy.connect_clicked(move |button| {
+        let pin = digits.text();
+        if pin.len() == 8 && pin.bytes().all(|c| c.is_ascii_digit()) {
+            button.clipboard().set_text(&pin);
+            button.set_label("Copied");
+        }
+    });
+    code_row.append(&code);
+    code_row.append(&copy);
+    page.append(&code_row);
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let install = gtk::Button::with_label("Install companion");
+    install.set_sensitive(false);
+    install.add_css_class("suggested-action");
+    install.set_hexpand(true);
+    let link = gtk::Button::with_label("Pair device");
+    link.set_sensitive(false);
+    link.set_hexpand(true);
+    actions.append(&install);
+    actions.append(&link);
+    page.append(&actions);
+    let title = label("Audio Share");
+    title.add_css_class("heading");
+    title.set_margin_top(6);
+    page.append(&title);
+    let (buttons, audio) = on_off::new("PC to device", false);
+    audio.set_enabled(false);
+    let row = crate::control_row("PC → device", &buttons);
+    row.add_css_class("card");
+    row.add_css_class("cpyshare-capture");
+    page.append(&row);
+    let hint = label("");
+    page.append(&hint);
+    let error = label("");
+    error.add_css_class("error");
+    error.set_visible(false);
+    error.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
+    page.append(&error);
+    page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    page.append(&label("In pavucontrol → Playback, move the app to cpyshare Speakers. Keep your normal output as default and leave scrcpy on it to prevent echo."));
+    let panel = Rc::new(Panel {
+        id: device.id,
+        name: device.name,
+        install,
+        link,
+        connection,
+        warning,
+        code,
+        copy,
+        audio,
+        hint,
+        error,
+        busy: Cell::new(false),
+        polling: Cell::new(false),
+        revision: Cell::new(0),
+        state: RefCell::new(State::default()),
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.install.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.setup("install");
+        }
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.link.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            let connected = p.state.borrow().connected;
+            if connected {
+                p.run("disconnect");
+            } else {
+                p.setup("connect");
+            }
+        }
+    });
+    let weak = Rc::downgrade(&panel);
+    on_off::connect(&panel.audio, move |_, enabled| {
+        if let Some(p) = weak.upgrade() {
+            if !enabled || p.state.borrow().ready() {
+                p.run(if enabled { "start" } else { "stop" });
+            }
+        }
+    });
+    let parent = page.downgrade();
+    glib::spawn_future_local(async move {
+        while let Some(widget) = parent.upgrade() {
+            if widget.is_mapped() {
+                panel.run("inspect");
+            }
+            drop(widget);
+            glib::timeout_future(Duration::from_millis(1500)).await;
+        }
+    });
+    page
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn share_warns_about_legacy_and_unverified_routes_even_after_pairing() {
+        for (transport, expected) in [
+            ("USB", ""),
+            ("Wi-Fi", ""),
+            ("Legacy 5555", LEGACY_WARNING),
+            ("Unverified Wi-Fi", UNKNOWN_WARNING),
+        ] {
+            for paired in [false, true] {
+                let state = State {
+                    transport: transport.into(),
+                    paired,
+                    ..State::default()
+                };
+                assert_eq!(state.warning(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn playback_is_locked_until_both_server_and_selected_companion_are_ready() {
+        for mask in 0u8..32 {
+            let state = State {
+                attached: mask & 1 != 0,
+                verified: mask & 2 != 0,
+                connected: mask & 4 != 0,
+                paired: mask & 8 != 0,
+                server: mask & 16 != 0,
+                ..State::default()
+            };
+            assert_eq!(state.ready(), mask == 31);
+        }
+    }
+}

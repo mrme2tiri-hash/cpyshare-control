@@ -1,0 +1,607 @@
+use crate::sessions::report;
+use std::collections::HashMap;
+use std::process::{Child, Command};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+fn secs(s: u64) {
+    sleep(Duration::from_secs(s));
+}
+
+fn load_env() -> HashMap<String, String> {
+    let path = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join(".config/cpyshare-control/env");
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('='))
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn adb(args: &[&str]) -> String {
+    Command::new("adb")
+        .args(args)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+fn up(serial: &str) -> bool {
+    adb(&["devices"]).lines().skip(1).any(|l| {
+        let mut it = l.split_whitespace();
+        it.next() == Some(serial) && it.next() == Some("device")
+    })
+}
+
+const UNLOCK_RATIO: &str = "--no-window-aspect-ratio-lock";
+
+fn scrcpy(mut args: Vec<String>) -> Option<Child> {
+    // Older scrcpy releases have no aspect-ratio lock option. Probe once,
+    // only when fullscreen is actually requested.
+    static SUPPORTS_UNLOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if args.iter().any(|arg| arg == UNLOCK_RATIO)
+        && !SUPPORTS_UNLOCK.get_or_init(|| {
+            Command::new("scrcpy")
+                .arg("--help")
+                .output()
+                .is_ok_and(|out| {
+                    String::from_utf8_lossy(&out.stdout).contains(UNLOCK_RATIO)
+                        || String::from_utf8_lossy(&out.stderr).contains(UNLOCK_RATIO)
+                })
+        })
+    {
+        args.retain(|arg| arg != UNLOCK_RATIO);
+    }
+    let mut command = Command::new("scrcpy");
+    crate::fullscreen::configure(&mut command, args.iter().any(|arg| arg == "--fullscreen"));
+    command
+        .args(args)
+        .spawn()
+        .map_err(|error| {
+            eprintln!("Could not launch scrcpy: {error}");
+        })
+        .ok()
+}
+
+fn device_screen_on(settings: &HashMap<String, String>) -> bool {
+    settings
+        .get("DEVICE_SCREEN_ON")
+        .map(|value| value == "1")
+        .unwrap_or(false)
+}
+
+fn video_arguments(
+    serial: &str,
+    name: &str,
+    settings: &HashMap<String, String>,
+    env: &HashMap<String, String>,
+) -> Vec<String> {
+    let g = |key: &str, default: &str| env.get(key).cloned().unwrap_or_else(|| default.into());
+    let mut args = vec![
+        "-s".into(),
+        serial.into(),
+        format!("--window-title={name} Video"),
+        format!("--max-size={}", g("MAX_SIZE", "800")),
+        format!("--max-fps={}", g("MAX_FPS", "30")),
+        format!("--video-bit-rate={}", g("VIDEO_BR", "4M")),
+        "--keyboard=uhid".into(),
+        "--no-audio".into(),
+    ];
+    if settings.get("MOUSE_FREE").is_some_and(|value| value == "1") {
+        // SDK mode keeps clicks and drags. Suppress hover so pointer motion
+        // alone cannot make Android show another cursor.
+        args.extend(["--mouse=sdk".into(), "--no-mouse-hover".into()]);
+    } else {
+        args.push("-M".into());
+    }
+    if settings
+        .get("WINDOW_FULLSCREEN")
+        .is_some_and(|value| value == "1")
+    {
+        // Avoid applying the tablet's window geometry to a fullscreen output.
+        // scrcpy still letterboxes the video to preserve its proportions.
+        args.push("--fullscreen".into());
+        args.push(UNLOCK_RATIO.into());
+    } else if settings
+        .get("WINDOW_BORDERLESS")
+        .is_some_and(|value| value == "1")
+    {
+        args.push("--window-borderless".into());
+    }
+    if !device_screen_on(settings) {
+        args.push("--turn-screen-off".into());
+    }
+    args
+}
+
+fn stop_video(video: &mut Option<Child>) {
+    if let Some(mut child) = video.take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+pub fn wifi_candidates(settings: &HashMap<String, String>) -> Vec<String> {
+    let mut wifi_candidates: Vec<String> = Vec::new();
+    for key in ["LAST_WIFI", "WIFI", "WIRELESS_ADDR", "LAST_CONNECT"] {
+        if let Some(address) = settings.get(key)
+            && !address.is_empty()
+            && !wifi_candidates.contains(address)
+        {
+            wifi_candidates.push(address.clone());
+        }
+    }
+
+    // Derive the stable legacy TCP endpoint from any known address:
+    // the USB plug-in path switches ADB to TCP port 5555.
+    for address in wifi_candidates.clone() {
+        if let Some(host) = address.rsplit_once(':').map(|(host, _)| host) {
+            let legacy = format!("{host}:5555");
+            if !wifi_candidates.contains(&legacy) {
+                wifi_candidates.push(legacy);
+            }
+        }
+    }
+
+    wifi_candidates
+}
+
+fn route(serial: &str, usb: &str) -> String {
+    if serial == usb {
+        return "USB".into();
+    }
+    match serial
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse::<u16>().ok())
+    {
+        Some(5555) => "Wi-Fi · Legacy 5555".into(),
+        Some(port) => format!("Wi-Fi · Port {port}"),
+        None => "Wi-Fi".into(),
+    }
+}
+
+fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> Vec<String> {
+    let bitrate = env.get("AUDIO_BR").map(String::as_str).unwrap_or("256K");
+    let buffer = env.get("AUDIO_BUF").map(String::as_str).unwrap_or("100");
+    vec![
+        "-s".into(),
+        serial.into(),
+        // --no-video alone still creates a control window in scrcpy 5.
+        "--no-video".into(),
+        "--no-window".into(),
+        "--no-control".into(),
+        format!("--window-title={name} Audio"),
+        format!("--audio-bit-rate={bitrate}"),
+        format!("--audio-buffer={buffer}"),
+        "--audio-dup".into(),
+    ]
+}
+
+// Repeated audio failures must not tear down the mirror or cause a restart loop.
+#[derive(Default)]
+struct AudioRetry {
+    due: Option<Instant>,
+    failures: u32,
+}
+
+impl AudioRetry {
+    fn schedule(&mut self, now: Instant) {
+        self.due = Some(now + Duration::from_secs(1 << self.failures.min(5)));
+        self.failures = self.failures.saturating_add(1);
+    }
+}
+
+fn exited(child: &mut Option<Child>) -> bool {
+    child
+        .as_mut()
+        .is_some_and(|c| matches!(c.try_wait(), Ok(Some(_))))
+}
+
+pub fn run(device_id: Option<String>) -> ! {
+    adb(&["start-server"]);
+    loop {
+        report("Checking connections…");
+        let env = load_env();
+        let g = |k: &str, d: &str| env.get(k).cloned().unwrap_or_else(|| d.to_string());
+
+        let device = match device_id.as_deref() {
+            Some(id) => crate::profiles::profile_by_id(id),
+            None => crate::profiles::active_profile(),
+        };
+        let device = match device {
+            Ok(device) => device,
+            Err(e) => {
+                eprintln!("Cannot load supervised device profile: {e}");
+                secs(5);
+                continue;
+            }
+        };
+
+        let device_name = device.name.clone();
+        let usb = device.settings.get("USB").cloned().unwrap_or_default();
+        let wifi_candidates = wifi_candidates(&device.settings);
+
+        let mut serial = String::new();
+
+        if !usb.is_empty() && up(&usb) {
+            report("Preparing USB…");
+            let port = adb(&["-s", &usb, "shell", "getprop", "service.adb.tcp.port"]);
+            if port != "5555" {
+                adb(&["-s", &usb, "tcpip", "5555"]);
+                for _ in 0..10 {
+                    secs(1);
+                    if up(&usb) {
+                        break;
+                    }
+                }
+            }
+            if up(&usb) {
+                serial = usb.clone();
+            }
+        }
+
+        if serial.is_empty() {
+            if !wifi_candidates.is_empty() {
+                report("Trying saved Wi-Fi connections…");
+            }
+            'outer: for wifi in &wifi_candidates {
+                for _ in 0..2 {
+                    adb(&["connect", wifi]);
+                    if up(wifi) {
+                        serial = wifi.clone();
+                        break 'outer;
+                    }
+                    secs(2);
+                }
+            }
+        }
+
+        if serial.is_empty() {
+            report("Waiting for device…");
+            secs(5);
+            continue;
+        }
+
+        if serial != usb {
+            let _ = crate::profiles::update_device_settings(
+                &device.id,
+                &[("LAST_WIFI", serial.as_str())],
+            );
+        }
+
+        let transport = route(&serial, &usb);
+        report(&format!("Connecting via {transport}…"));
+        println!("Using {transport}");
+        // After adbd restarts it may be listed before accepting commands.
+        // Proceed as soon as the selected endpoint responds.
+        let mut ready = false;
+        for _ in 0..12 {
+            if adb(&["-s", &serial, "get-state"]) == "device" {
+                ready = true;
+                break;
+            }
+            sleep(Duration::from_millis(250));
+        }
+        if !ready {
+            continue;
+        }
+
+        let audio_enabled = g("ENABLE_AUDIO", "1") == "1";
+        let launch_audio = || scrcpy(audio_arguments(&serial, &device_name, &env));
+        let mut audio = if audio_enabled { launch_audio() } else { None };
+        let mut retry = AudioRetry::default();
+        let mut audio_started = Instant::now();
+        let video_enabled = g("ENABLE_VIDEO", "1") == "1";
+        let mut applied_video = video_arguments(&serial, &device_name, &device.settings, &env);
+        let mut video = video_enabled
+            .then(|| scrcpy(applied_video.clone()))
+            .flatten();
+
+        let mut fullscreen = crate::fullscreen::Startup::for_args(&applied_video);
+        if video.is_none() && audio.is_none() {
+            report("No stream started");
+            secs(5);
+            continue;
+        }
+        let started = Instant::now();
+        let mut tick = 0u32;
+        let mut last_status = String::new();
+        let mut returning_to_usb = false;
+        loop {
+            if exited(&mut video) {
+                break;
+            }
+            if let (Some(check), Some(child)) = (&mut fullscreen, &video)
+                && !check.pending(child.id())
+            {
+                fullscreen = None;
+            }
+            if exited(&mut audio) {
+                if audio_started.elapsed() >= Duration::from_secs(30) {
+                    retry = AudioRetry::default();
+                }
+                audio = None;
+                if video.is_none() {
+                    break;
+                }
+            }
+            if video.is_none() && audio.is_none() {
+                break;
+            }
+            if audio_enabled && audio.is_none() {
+                let now = Instant::now();
+                match retry.due {
+                    None => retry.schedule(now),
+                    Some(due) if now >= due => {
+                        if !up(&serial) {
+                            break;
+                        }
+                        audio = launch_audio();
+                        if audio.is_some() {
+                            audio_started = Instant::now();
+                            retry.due = None;
+                        } else {
+                            retry.schedule(now);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let stream = if video.is_some() {
+                "Mirroring"
+            } else {
+                "Audio"
+            };
+            let detail = if retry.due.is_some() {
+                " · Retrying audio"
+            } else {
+                ""
+            };
+            let status = format!("{stream} via {transport}{detail}");
+            if status != last_status {
+                report(&status);
+                last_status = status;
+            }
+
+            // Keep the delayed input setup, but monitor both children during the delay.
+            if tick == 6 {
+                adb(&["-s", &serial, "shell", "input", "keyevent", "0"]);
+                adb(&[
+                    "-s",
+                    &serial,
+                    "shell",
+                    "settings",
+                    "put",
+                    "system",
+                    "pointer_speed",
+                    "0",
+                ]);
+            }
+            // Compare effective arguments so changing an inactive preference
+            // (e.g. borderless under fullscreen) never restarts the mirror.
+            if video_enabled && let Ok(current) = crate::profiles::profile_by_id(&device.id) {
+                let requested = video_arguments(&serial, &current.name, &current.settings, &env);
+                if requested != applied_video {
+                    println!("Applying video preferences");
+                    stop_video(&mut video);
+                    video = scrcpy(requested.clone());
+                    fullscreen = crate::fullscreen::Startup::for_args(&requested);
+                    applied_video = requested;
+                    if video.is_none() {
+                        eprintln!("Could not relaunch video");
+                    }
+                }
+            }
+            tick += 1;
+            if serial != usb && tick.is_multiple_of(4) && up(&usb) {
+                returning_to_usb = true;
+                println!("USB available, switching to the cable");
+                break;
+            }
+            sleep(Duration::from_millis(500));
+        }
+        report(if returning_to_usb {
+            "Switching to USB…"
+        } else {
+            "Reconnecting…"
+        });
+        stop_video(&mut video);
+        if let Some(mut child) = audio {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        println!("Rechecking the connection after scrcpy exited");
+        // Keep backoff for launch failures or a closed window on a working endpoint.
+        if !returning_to_usb && (started.elapsed() < Duration::from_secs(2) || up(&serial)) {
+            secs(2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod device_screen_tests {
+    use super::*;
+
+    #[test]
+    fn screen_defaults_to_off() {
+        assert!(!device_screen_on(&HashMap::new()));
+    }
+
+    #[test]
+    fn off_adds_scrcpy_screen_flag() {
+        let settings = HashMap::from([("DEVICE_SCREEN_ON".into(), "0".into())]);
+        let args = video_arguments("test-serial", "Test", &settings, &HashMap::new());
+        assert!(args.contains(&"--turn-screen-off".into()));
+        assert!(args.contains(&"--no-audio".into()));
+    }
+
+    #[test]
+    fn on_does_not_suppress_default_power_on() {
+        let settings = HashMap::from([("DEVICE_SCREEN_ON".into(), "1".into())]);
+        let args = video_arguments("test-serial", "Test", &settings, &HashMap::new());
+        assert!(
+            !args
+                .iter()
+                .any(|value| value == "--turn-screen-off" || value == "--no-power-on")
+        );
+    }
+
+    #[test]
+    fn cursor_selection_matches_android_mouse_mode_after_reload() {
+        for (cursor_on, stored) in [(true, "0"), (false, "1")] {
+            let free = crate::window_preference_flag("MOUSE_FREE", cursor_on);
+            assert_eq!(free, stored == "1");
+            let settings = HashMap::from([("MOUSE_FREE".into(), stored.to_owned())]);
+            let reloaded =
+                crate::window_preference_flag("MOUSE_FREE", settings["MOUSE_FREE"] == "1");
+            assert_eq!(reloaded, cursor_on);
+
+            let args = video_arguments("serial", "Pad", &settings, &HashMap::new());
+            assert_eq!(args.contains(&"-M".into()), cursor_on);
+            assert_eq!(args.contains(&"--mouse=sdk".into()), !cursor_on);
+            assert_eq!(args.contains(&"--no-mouse-hover".into()), !cursor_on);
+            assert!(!args.contains(&"--mouse=disabled".into()));
+        }
+    }
+
+    #[test]
+    fn cursor_defaults_to_android_and_other_window_flags_keep_their_meaning() {
+        let empty = HashMap::new();
+        assert!(crate::window_preference_flag("MOUSE_FREE", false));
+        assert!(video_arguments("serial", "Pad", &empty, &empty).contains(&"-M".into()));
+        for key in ["WINDOW_FULLSCREEN", "WINDOW_BORDERLESS"] {
+            for value in [true, false] {
+                assert_eq!(crate::window_preference_flag(key, value), value);
+            }
+        }
+    }
+
+    #[test]
+    fn retains_video_quality_and_window_preferences() {
+        let settings = HashMap::from([
+            ("MOUSE_FREE".into(), "1".into()),
+            ("WINDOW_FULLSCREEN".into(), "1".into()),
+            ("WINDOW_BORDERLESS".into(), "1".into()),
+        ]);
+        let env = HashMap::from([("MAX_FPS".into(), "24".into())]);
+        let args = video_arguments("chosen-serial", "Chosen Device", &settings, &env);
+        for expected in [
+            "chosen-serial",
+            "--window-title=Chosen Device Video",
+            "--max-size=800",
+            "--max-fps=24",
+            "--video-bit-rate=4M",
+            "--keyboard=uhid",
+            "--mouse=sdk",
+            "--no-audio",
+            "--fullscreen",
+            "--no-window-aspect-ratio-lock",
+        ] {
+            assert!(args.iter().any(|arg| arg == expected), "missing {expected}");
+        }
+        assert!(!args.contains(&"--window-borderless".into()));
+    }
+
+    #[test]
+    fn fullscreen_survives_cursor_and_screen_changes() {
+        let mut settings = HashMap::from([
+            ("WINDOW_FULLSCREEN".into(), "1".into()),
+            ("WINDOW_BORDERLESS".into(), "1".into()),
+        ]);
+        let env = HashMap::new();
+        let initial = video_arguments("serial", "Pad", &settings, &env);
+        assert!(initial.contains(&"-M".into()));
+        settings.insert("WINDOW_BORDERLESS".into(), "0".into());
+        assert_eq!(initial, video_arguments("serial", "Pad", &settings, &env));
+        settings.insert("MOUSE_FREE".into(), "1".into());
+        settings.insert("DEVICE_SCREEN_ON".into(), "1".into());
+        let next = video_arguments("serial", "Pad", &settings, &env);
+        assert!(next.contains(&"--fullscreen".into()));
+        assert!(next.contains(&UNLOCK_RATIO.into()));
+        assert!(next.contains(&"--mouse=sdk".into()));
+        assert!(!next.contains(&"-M".into()));
+        assert!(!next.contains(&"--turn-screen-off".into()));
+    }
+
+    #[test]
+    fn windowed_modes_keep_the_default_window_geometry() {
+        for borderless in [true, false] {
+            let settings = HashMap::from([(
+                "WINDOW_BORDERLESS".into(),
+                if borderless { "1".into() } else { "0".into() },
+            )]);
+            let args = video_arguments("serial", "Pad", &settings, &HashMap::new());
+            assert_eq!(args.contains(&"--window-borderless".into()), borderless);
+            assert!(!args.contains(&"--fullscreen".into()));
+            assert!(!args.contains(&UNLOCK_RATIO.into()));
+        }
+    }
+
+    #[test]
+    fn preference_is_registered_per_device() {
+        assert!(crate::profiles::DEVICE_KEYS.contains(&"DEVICE_SCREEN_ON"));
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+
+    #[test]
+    fn last_working_endpoint_precedes_alternatives_and_derived_legacy() {
+        let settings = HashMap::from([
+            ("LAST_WIFI".into(), "192.0.2.1:37373".into()),
+            ("WIFI".into(), "192.0.2.2:5555".into()),
+            ("WIRELESS_ADDR".into(), "192.0.2.1:37373".into()),
+            ("LAST_CONNECT".into(), "192.0.2.3:34567".into()),
+        ]);
+        assert_eq!(
+            wifi_candidates(&settings),
+            [
+                "192.0.2.1:37373",
+                "192.0.2.2:5555",
+                "192.0.2.3:34567",
+                "192.0.2.1:5555",
+                "192.0.2.3:5555"
+            ]
+        );
+    }
+
+    #[test]
+    fn reports_transport_without_exposing_serial_or_address() {
+        assert_eq!(route("tablet", "tablet"), "USB");
+        assert_eq!(route("192.0.2.1:5555", "tablet"), "Wi-Fi · Legacy 5555");
+        assert_eq!(route("[::1]:36555", "tablet"), "Wi-Fi · Port 36555");
+    }
+
+    #[test]
+    fn audio_retries_back_off_and_remain_bounded() {
+        let mut retry = AudioRetry::default();
+        let now = Instant::now();
+        for delay in [1, 2, 4, 8, 16, 32, 32, 32] {
+            retry.schedule(now);
+            assert_eq!(retry.due, Some(now + Duration::from_secs(delay)));
+        }
+    }
+
+    #[test]
+    fn audio_process_uses_selected_transport_and_preset() {
+        let env = HashMap::from([
+            ("AUDIO_BUF".into(), "40".into()),
+            ("AUDIO_BR".into(), "128K".into()),
+        ]);
+        let args = audio_arguments("chosen", "Test", &env);
+        for expected in [
+            "chosen",
+            "--no-video",
+            "--no-window",
+            "--no-control",
+            "--audio-buffer=40",
+            "--audio-bit-rate=128K",
+            "--audio-dup",
+        ] {
+            assert!(args.iter().any(|arg| arg == expected));
+        }
+    }
+}

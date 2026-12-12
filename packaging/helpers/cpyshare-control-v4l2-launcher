@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/python3 -I /usr/local/libexec/cpyshare-control-v4l2-core.py "$@"

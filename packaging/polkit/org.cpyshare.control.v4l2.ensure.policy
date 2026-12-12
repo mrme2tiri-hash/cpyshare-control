@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>cpyshare-control local installation</vendor>
+  <action id="org.cpyshare.control.v4l2.ensure">
+    <description>Create or reuse a cpyshare-control virtual webcam output</description>
+    <message>Administrator authentication is required to provision a cpyshare-control webcam output.</message>
+    <icon_name>camera-web</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/local/libexec/cpyshare-control-v4l2</annotate>
+    <annotate key="org.freedesktop.policykit.exec.argv1">ensure</annotate>
+  </action>
+</policyconfig>

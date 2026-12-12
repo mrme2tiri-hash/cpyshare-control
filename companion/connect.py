@@ -1,0 +1,775 @@
+#!/usr/bin/env python3
+"""Prefer USB and follow one verified device over authorized ADB transports."""
+import contextlib
+from dataclasses import dataclass
+import fcntl
+import hashlib
+import hmac
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import shutil
+import signal
+import socket
+import socketserver
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+CONTROLS = frozenset(
+    {"status", "recover", "preset.latency", "preset.quality",
+     "camera.front", "camera.back", "rotate.0", "rotate.90", "rotate.180", "rotate.270"}
+    | {f"{control}.{value}" for control in
+       ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback",
+        "mic", "webcam", "flip", "reflect", "preview", "share") for value in ("on", "off")}
+)
+CUSTOM = re.compile(r"stream[.][0-9]{1,5},[0-9]{1,3},[0-9]{1,8}[KkMm]?,[0-9]{1,8}[KkMm]?,[0-9]{1,4}")
+RECONNECT_LIMIT = 120
+CPYSHARE_CONTROL = Path.home() / ".local/bin/cpyshare-control"
+PACKAGE = "local.tablet.companion"
+COMPONENT = PACKAGE + "/.MainActivity"
+APK = Path.home() / ".local/share/cpyshare-control/cpyshare-companion.apk"
+SERVER = Path.home() / ".local/lib/cpyshare-control/audio-share/as-cmd"
+LINK_UNIT = "cpyshare-companion.service"
+AUDIO_UNIT = "cpyshare-audio-share.service"
+LINK_STATE = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/" + str(os.getuid()))) / "cpyshare-control-companion/link.json"
+START_ENV = LINK_STATE.parent.parent / "cpyshare-control-pair.env"
+TRANSIENT = (OSError, RuntimeError, subprocess.SubprocessError)
+AUDIO = ("127.0.0.1", 65530)
+# mkckr0/audio-share v0.3.4 protocol. Commands are little-endian uint32.
+GET, PLAY, HEARTBEAT = (struct.pack("<I", i) for i in (1, 2, 3))
+PCM = bytes.fromhex("080310021880f702")  # S16LE, stereo, 48000 Hz
+
+
+def run(*args, timeout=6):
+    result = subprocess.run(args, timeout=timeout, capture_output=True, text=True)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "Command failed on PC")
+    return result.stdout.strip()
+
+
+def profile(expected=None):
+    data = json.loads((Path.home() / ".config/cpyshare-control/devices.json").read_text())
+    selected = data["active_device"]
+    if expected is not None and selected != expected:
+        raise RuntimeError("The selected profile changed. Reopen Share.")
+    device = next((p for p in data["devices"] if p["id"] == selected), None)
+    if not device or not re.fullmatch(r"[a-zA-Z0-9_-]+", selected):
+        raise RuntimeError("Select the device in cpyshare control first.")
+    usb = device["settings"].get("USB", "")
+    if usb and (not re.fullmatch(r"[a-zA-Z0-9_.-]+", usb) or usb == "unknown"):
+        raise RuntimeError("Check the USB serial in the selected profile.")
+    return selected, usb, device["settings"]
+
+
+def online():
+    return {parts[0] for line in run("adb", "devices").splitlines()
+            if len(parts := line.split()) >= 2 and parts[1] == "device"}
+
+
+def physical_usb(serial):
+    if not serial or ":" in serial or "_adb-tls-" in serial:
+        return False
+    with contextlib.suppress(*TRANSIENT):
+        if run("adb", "-s", serial, "get-devpath").startswith("usb:"):
+            return True
+    with contextlib.suppress(*TRANSIENT):
+        return run("adb", "-d", "get-serialno") == serial
+    return False
+
+
+def wireless(settings, *, derive=True):
+    # Same preference order as the mirror. Only explicit IPv4 endpoints and
+    # their derived legacy ports can be tried. Never discover other devices.
+    saved = []
+    for key in ("LAST_WIFI", "WIFI", "WIRELESS_ADDR", "LAST_CONNECT", "LEGACY_ADDR"):
+        host, _, port = settings.get(key, "").partition(":")
+        try:
+            ip = ipaddress.IPv4Address(host)
+        except ValueError:
+            continue
+        if not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_reserved or ip.is_link_local:
+            continue
+        if port.isascii() and port.isdecimal() and len(port) <= 5 and 0 < int(port) < 65536:
+            saved.append(f"{ip}:{int(port)}")
+    legacy = [f"{s.split(':')[0]}:5555" for s in saved] if derive else []
+    return list(dict.fromkeys(saved + legacy))
+
+
+def preferred_wireless(settings, *, derive=True):
+    # Keep the saved order within each group. A recent legacy connection
+    # should not displace Wireless debugging when the cable is unplugged.
+    return sorted(wireless(settings, derive=derive), key=lambda addr: addr.endswith(":5555"))
+
+
+def identity(serial):
+    # Only compare in memory. An address or APK alone is not device identity.
+    for command, pattern in [(("settings", "get", "secure", "android_id"), r"[0-9a-fA-F]{16}"),
+                             (("getprop", "ro.serialno"), r"[a-zA-Z0-9_.-]{5,}")]:
+        with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
+            value = run("adb", "-s", serial, "shell", *command, timeout=3)
+            if re.fullmatch(pattern, value) and value.lower() not in ("unknown", "null", "0123456789abcdef") and value.strip("0"):
+                return command[0], value
+    return None
+
+
+def digest(device, value):
+    if not value:
+        return ""
+    return hashlib.sha256(json.dumps([device, value]).encode()).hexdigest()
+
+
+def cable(device, usb, saved_id, available):
+    if usb:
+        return usb if usb in available and physical_usb(usb) else ""
+    # A wireless-only profile can pick up a cable later. Only follow the
+    # identity previously approved for that profile, never just the first USB.
+    if saved_id:
+        for serial in available:
+            if physical_usb(serial) and digest(device, identity(serial)) == saved_id:
+                return serial
+    return ""
+
+
+def property_value(endpoint, key):
+    with contextlib.suppress(*TRANSIENT):
+        return run("adb", "-s", endpoint, "shell", "getprop", key, timeout=3)
+    return ""
+
+
+def route_name(endpoint):
+    if ":" not in endpoint:
+        return "USB"
+    if endpoint.endswith(":5555"):
+        return "Legacy 5555"
+    # A high port alone does not establish that ADB uses TLS.
+    if property_value(endpoint, "service.adb.tls.port") != endpoint.rsplit(":", 1)[1]:
+        return "Unverified Wi-Fi"
+    return "Wi-Fi"
+
+
+@dataclass(frozen=True)
+class Target:
+    device: str
+    usb: str
+    endpoint: str
+    device_id: str
+    transport: str
+    first: bool = False
+
+    @property
+    def key(self):
+        # A click approves this exact profile, Android identity and transport.
+        return digest(self.device, [self.usb, self.endpoint, self.device_id, self.transport])
+
+    @property
+    def needs_confirmation(self):
+        return self.first or self.transport in ("Legacy 5555", "Unverified Wi-Fi")
+
+
+def select_target(expected=None):
+    device, usb, settings = profile(expected)
+    known = settings.get("COMPANION_ID", "")
+    available = online()
+    wired = cable(device, usb, known, available)
+    if wired:
+        match = digest(device, identity(wired))
+        if known and known != match:
+            raise RuntimeError("USB identity changed. Check the selected device.")
+        return Target(device, usb, wired, match, "USB")
+
+    # Setup never probes the LAN or authorizes ADB. Only consider connected
+    # endpoints for this profile, with modern wireless debugging before 5555.
+    addresses = preferred_wireless(settings, derive=bool(known or usb))
+    mismatch = False
+    fallback = None
+    for endpoint in addresses:
+        if endpoint not in available:
+            continue
+        match = digest(device, identity(endpoint))
+        if not match or (known and known != match):
+            mismatch = True
+            continue
+        if usb and not known:
+            reported = property_value(endpoint, "ro.serialno")
+            if reported.lower() in ("", "unknown", "null"):
+                reported = property_value(endpoint, "ro.boot.serialno")
+            if reported != usb:
+                mismatch = True
+                continue
+        mode = route_name(endpoint)
+        target = Target(device, usb, endpoint, match, mode, first=not (usb or known))
+        if mode == "Wi-Fi":
+            return target
+        fallback = fallback or target
+    if fallback:
+        return fallback
+    if mismatch:
+        raise RuntimeError("Cannot verify the selected device. Check its address or reconnect it by USB.")
+    raise RuntimeError("Authorize USB or connect a saved wireless address in Preferences → Device.")
+
+
+def credentials():
+    # Send the certificate hash at launch. Legacy ADB cannot protect that
+    # initial exchange from an active network attacker.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    with tempfile.TemporaryDirectory() as directory:
+        cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
+        run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+            "ec_paramgen_curve:prime256v1", "-nodes", "-days", "7", "-subj",
+            "/CN=cpyshare control", "-keyout", str(key), "-out", str(cert))
+        context.load_cert_chain(cert, key)
+        digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+    return context, digest
+
+
+class Pairing:
+    def __init__(self):
+        self.code = f"{secrets.randbelow(100_000_000):08d}"
+        self.deadline = time.monotonic() + 90
+        self.attempts = 5
+        self.token = None
+        self.lock = threading.Lock()
+
+    def pair(self, code):
+        with self.lock:
+            if self.token or not self.attempts or time.monotonic() >= self.deadline:
+                return None
+            self.attempts -= 1
+            if not hmac.compare_digest(self.code, code):
+                return None
+            self.token = secrets.token_hex(24)
+            return self.token
+
+    def accepts(self, token):
+        return bool(self.token and hmac.compare_digest(self.token, token))
+
+
+def reply(client, payload):
+    client.sendall(json.dumps(payload).encode() + b"\n")
+
+
+def receive(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+        if not chunk:
+            raise ConnectionError("Audio Share disconnected.")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def stream_audio(client, closed):
+    # ADB reverse transports TCP. Terminate Audio Share's UDP leg on the PC
+    # and send the negotiated PCM samples over the authenticated companion stream.
+    with socket.create_connection(AUDIO, timeout=2) as control, \
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as audio:
+        control.sendall(GET)
+        if receive(control, 8) != GET + struct.pack("<I", len(PCM)) or receive(control, len(PCM)) != PCM:
+            raise ValueError("Unexpected audio format. Restart Audio Share from cpyshare control.")
+        control.sendall(PLAY)
+        if receive(control, 4) != PLAY:
+            raise ValueError("Audio Share refused playback.")
+        audio.connect(AUDIO)
+        audio.send(receive(control, 4))
+        client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        client.settimeout(2)
+        reply(client, {"audio": "s16le/48000/2"})
+        last_beat = last_pcm = time.monotonic()
+        while not closed.is_set() and time.monotonic() - last_beat < 8:
+            readable, _, _ = select.select([client, control, audio], [], [], 0.6)
+            if client in readable:
+                return
+            if control in readable:
+                if receive(control, 4) != HEARTBEAT:
+                    return
+                control.sendall(HEARTBEAT)
+                last_beat = time.monotonic()
+            if audio in readable:
+                data = audio.recv(65535)
+                if data and len(data) % 4 == 0:
+                    client.sendall(data)
+                    last_pcm = time.monotonic()
+            elif time.monotonic() - last_pcm > 5:
+                # A suspended PipeWire sink can be silent for minutes. Keep
+                # the receiver's timeout useful for a genuinely dead tunnel.
+                client.sendall(bytes(128 * 4))  # One complete 128-frame stereo read.
+                last_pcm = time.monotonic()
+
+
+class Handler(socketserver.StreamRequestHandler):
+    def handle(self):
+        srv = self.server
+        client = self.request
+        client.settimeout(3)
+        try:
+            line = self.rfile.readline(160)
+            if not line.endswith(b"\n") or srv.closed.is_set():
+                return
+            key, _, verb = line.decode("ascii").strip().partition(" ")
+            if not srv.route:
+                reply(client, {"retry": True, "error": "Reconnecting to the paired device."})
+                return
+            verb = verb.strip()
+            command = verb.removeprefix("confirm.")
+            if key == "pair":
+                token = srv.auth.pair(verb) if srv.pair_allowed() else None
+                if token and srv.update_link:
+                    srv.update_link()
+                reply(client, {"token": token} if token else {"error": "Check the code or choose Pair device again on the PC."})
+            elif not srv.auth.accepts(key):
+                reply(client, {"error": "Session ended. Pair again on the PC.", "expired": True})
+            elif command in CONTROLS or CUSTOM.fullmatch(command):
+                with srv.action:
+                    if srv.closed.is_set() or not srv.route:
+                        return
+                    if command in ("share.on", "share.off"):
+                        if command == "share.on" and not verb.startswith("confirm."):
+                            reply(client, {"confirm": "Start Audio Share on the PC? Only apps routed to cpyshare Speakers will be shared."})
+                            return
+                        control("start" if command == "share.on" else "stop", srv.device)
+                        verb = "status"
+                    binding = srv.usb or srv.target.device_id
+                    result = json.loads(run(CPYSHARE_CONTROL, "--companion", srv.device, binding, verb, timeout=45))
+                    if "mirror" in result:
+                        result["transport"] = srv.transport
+                        result["server"] = os.access(SERVER, os.X_OK)
+                        result["share"] = False
+                        with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
+                            result["share"] = properties(AUDIO_UNIT).get("ActiveState") == "active"
+                    reply(client, result)
+            elif verb == "listen":
+                state = run("systemctl", "--user", "show", "cpyshare-audio-share.service",
+                            "--property=ActiveState,StatusText").splitlines()
+                if "ActiveState=active" not in state or "StatusText=127.0.0.1:65530" not in state:
+                    reply(client, {"error": "Turn on Audio Share before listening."})
+                elif not srv.listening.acquire(blocking=False):
+                    reply(client, {"retry": True, "error": "Previous stream closing. Trying again."})
+                else:
+                    try:
+                        srv.listener = client
+                        stream_audio(client, srv.closed)
+                    except (OSError, ValueError):
+                        # Once raw PCM starts, never append an error message to it.
+                        return
+                    finally:
+                        srv.listener = None
+                        srv.listening.release()
+            else:
+                reply(client, {"error": "Unknown control."})
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+            with contextlib.suppress(OSError):
+                reply(client, {"error": "Check the device connection and cpyshare control on the PC."})
+
+
+class Bridge(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+
+    def __init__(self, target):
+        self.update_link = None
+        self.device, self.usb = target.device, target.usb
+        self.target = target
+        self.route = target.endpoint
+        self.transport = target.transport
+        self.tls, self.fingerprint = credentials()
+        self.auth = Pairing()
+        self.closed = threading.Event()
+        self.listening = threading.Lock()
+        self.listener = None
+        self.action = threading.Lock()
+        super().__init__(("127.0.0.1", 0), Handler)
+
+    def pair_allowed(self):
+        if self.auth.token or self.route != self.target.endpoint or self.closed.is_set():
+            return False
+        # A PIN cannot be redeemed on a different route, even if a cable was
+        # plugged in or another device acquired the same IP in the meantime.
+        device, usb, settings = profile(self.device)
+        return (usb == self.usb and self.target.device_id == settings.get("COMPANION_ID", "")
+                and matching_route(device, usb, settings, self.target.endpoint)
+                and route_name(self.target.endpoint) == self.target.transport
+                and installed(self.target.endpoint, revoke=True)
+                and self.route == self.target.endpoint and not self.closed.is_set())
+
+    def finish_request(self, request, client_address):
+        request.settimeout(4)
+        try:
+            with self.tls.wrap_socket(request, server_side=True) as secure:
+                super().finish_request(secure, client_address)
+        except OSError:
+            # Lost transports are normal during an ADB handoff.
+            pass
+
+
+class PackageChanged(ValueError):
+    """A positive digest mismatch revokes the paired session immediately."""
+
+
+def package_status(endpoint, *, revoke=False):
+    # Check the package for the current Android user and its actual base APK.
+    # A same-name sideload or stale build must not unlock desktop audio.
+    adb = ("adb", "-s", endpoint, "shell")
+    try:
+        paths = run(*adb, "pm", "path", "--user", "current", PACKAGE).splitlines()
+    except RuntimeError:
+        return "missing"
+    path = next((v[8:] for v in paths if v.startswith("package:") and v.endswith("/base.apk")), "")
+    # adb shell joins arguments. Accept only the normal /data/app path alphabet.
+    if not re.fullmatch(r"/data/app/[a-zA-Z0-9_~./+=-]+/base[.]apk", path) or ".." in path:
+        return "missing"
+    digest = run(*adb, "sha256sum", path).partition(" ")[0]
+    match = digest == hashlib.sha256(APK.read_bytes()).hexdigest()
+    if revoke and not match and re.fullmatch(r"[a-fA-F0-9]{64}", digest):
+        raise PackageChanged("Companion changed. Verify the app and pair again.")
+    return "verified" if match else "update"
+
+
+def installed(endpoint, *, revoke=False):
+    return package_status(endpoint, revoke=revoke) == "verified"
+
+
+def install(endpoint):
+    if not APK.is_file():
+        raise RuntimeError("Companion APK missing. Run ./install.sh again.")
+    result = run("adb", "-s", endpoint, "install", "-r", "--user", "current", str(APK), timeout=120)
+    if "Success" not in result.splitlines() or not installed(endpoint):
+        raise RuntimeError("Install not verified. Check the device for an installation prompt.")
+
+
+def properties(unit):
+    result = run("systemctl", "--user", "show", unit, "--property=ActiveState,StatusText")
+    return dict(line.split("=", 1) for line in result.splitlines() if "=" in line)
+
+
+def service(verb, unit):
+    try:
+        run("systemctl", "--user", verb, unit, timeout=20)
+    except RuntimeError:
+        reason = properties(unit).get("StatusText")
+        raise RuntimeError(reason or f"Could not {verb} {unit}. Check the user journal.") from None
+
+
+def link_info():
+    try:
+        return json.loads(LINK_STATE.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def publish(device, usb, pairing, endpoint=None):
+    data = {"device": device, "usb": usb, "pin": "" if pairing.token else pairing.code}
+    data["endpoint"] = usb if endpoint is None else endpoint
+    temp = LINK_STATE.with_suffix(".tmp")
+    temp.write_text(json.dumps(data))
+    temp.replace(LINK_STATE)
+
+
+def matching_route(device, usb, settings, endpoint):
+    if not endpoint or endpoint not in online():
+        return False
+    known = settings.get("COMPANION_ID", "")
+    if endpoint != usb and endpoint not in wireless(settings):
+        if usb or not known or not physical_usb(endpoint):
+            return False
+    if known:
+        return digest(device, identity(endpoint)) == known
+    # A device with no readable identifier can only use its saved cable.
+    return endpoint == usb and physical_usb(endpoint)
+
+
+def verified_link(device=None):
+    selected, usb, settings = profile(device)
+    link = link_info()
+    endpoint = link.get("endpoint")
+    if (link.get("device"), link.get("usb"), link.get("pin")) != (selected, usb, ""):
+        raise RuntimeError("Pair this device first.")
+    if not matching_route(selected, usb, settings, endpoint):
+        raise RuntimeError("Waiting for the paired device.")
+    if not installed(endpoint):
+        raise RuntimeError("Install and verify cpyshare control first.")
+
+
+def inspect(device):
+    audio = properties(AUDIO_UNIT)
+    link = properties(LINK_UNIT)
+    running = audio.get("ActiveState") in ("activating", "active")
+    connected = link.get("ActiveState") in ("activating", "active")
+    result = dict(connected=connected, verified=False, paired=False, attached=False,
+                  running=running, server=os.access(SERVER, os.X_OK), pin="", detail="")
+    if audio.get("ActiveState") == "failed":
+        result["detail"] = audio.get("StatusText") or "Audio Share failed. Check the user journal."
+    elif link.get("ActiveState") == "failed":
+        result["detail"] = link.get("StatusText") or "Pairing ended. Connect again."
+    try:
+        state = link_info()
+        if connected:
+            _, usb, settings = profile(device)
+            endpoint = state.get("endpoint", usb)
+            if state.get("device") != device or state.get("usb") != usb:
+                return result
+            if not matching_route(device, usb, settings, endpoint):
+                result["transport"] = "Reconnecting"
+                return result
+            result["attached"] = True
+            result["verified"] = installed(endpoint)
+            if result["verified"]:
+                result["transport"] = route_name(endpoint)
+                result["pin"] = state.get("pin", "")
+                result["paired"] = state.get("pin") == ""
+        else:
+            target = select_target(device)
+            package = package_status(target.endpoint)
+            result.update(attached=True, transport=target.transport, target=target.key,
+                          endpoint=target.endpoint if target.transport != "USB" else "",
+                          first=target.first, verified=package == "verified", update=package == "update")
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        result["detail"] = str(error)
+    return result
+
+
+class Transport:
+    """Keep the original reverse port and PC session across ADB reconnects."""
+
+    def __init__(self, server):
+        self.server = server
+        self.port = 35000 + secrets.randbelow(20000)
+        self.remote = f"tcp:{self.port}"
+        self.local = f"tcp:{server.server_address[1]}"
+        self.initial = server.route
+        self.device_id = identity(self.initial)
+        self.recheck = self.next_connect = 0
+        self.attempt = 0
+        self.mapped = set()
+
+    def linked(self, serial):
+        rows = run("adb", "-s", serial, "reverse", "--list", timeout=3).splitlines()
+        return any(row.split()[-2:] == [self.remote, self.local] for row in rows)
+
+    def remove(self, serial):
+        if serial in self.mapped:
+            with contextlib.suppress(*TRANSIENT):
+                if self.linked(serial):
+                    run("adb", "-s", serial, "reverse", "--remove", self.remote, timeout=3)
+                self.mapped.discard(serial)
+
+    def bind(self, serial):
+        if not self.mapped or not self.linked(serial):
+            run("adb", "-s", serial, "reverse", "--no-rebind", self.remote, self.local, timeout=3)
+        self.mapped.add(serial)
+        self.recheck = time.monotonic() + 5
+        self.server.transport = route_name(serial)
+        self.server.route = serial
+
+    def pause(self):
+        srv = self.server
+        if srv.route:
+            srv.route = ""
+            if srv.update_link:
+                srv.update_link()
+            listener = srv.listener
+            if listener:
+                with contextlib.suppress(OSError):
+                    listener.shutdown(socket.SHUT_RDWR)
+
+    def refresh(self):
+        srv = self.server
+        _, usb, settings = profile(srv.device)
+        if usb != srv.usb:
+            raise RuntimeError("The selected USB device changed. Pair again.")
+        known = settings.get("COMPANION_ID", "")
+        if known != digest(srv.device, self.device_id):
+            raise RuntimeError("Device identity changed. Pair again.")
+        try:
+            available = online()
+        except TRANSIENT:
+            self.pause()
+            return
+        # Pin the initial route through the one-time pairing exchange. Once
+        # paired, prefer USB and allow verified handoffs without a new code.
+        if srv.auth.token:
+            usb = cable(srv.device, usb, known, available)
+            saved = preferred_wireless(settings) if self.device_id else []
+        elif ":" in self.initial:
+            usb = ""
+            saved = [self.initial] if self.initial in wireless(settings) else []
+        else:
+            usb, saved = self.initial, []
+        current = srv.route
+        valid = False
+        if current in [usb, *saved] and current in available:
+            with contextlib.suppress(*TRANSIENT):
+                if self.linked(current):
+                    if time.monotonic() < self.recheck:
+                        valid = True
+                    elif (not self.device_id or identity(current) == self.device_id) and installed(current, revoke=True):
+                        self.recheck = time.monotonic() + 5
+                        valid = True
+        if valid and (current == usb or usb not in available):
+            return
+        if not valid:
+            self.pause()
+
+        # Prefer the cable. Never trust a saved IP, USB serial or package name
+        # alone for a handoff. Do not disturb another application's mapping.
+        for candidate in [usb, *saved]:
+            if candidate not in available:
+                continue
+            if valid and candidate == current:
+                return
+            with contextlib.suppress(*TRANSIENT):
+                if self.device_id and identity(candidate) != self.device_id:
+                    continue
+                if not installed(candidate, revoke=True):
+                    continue
+                if current and current != candidate:
+                    self.pause()
+                    self.remove(current)
+                    valid = False
+                self.bind(candidate)
+                return
+
+        # The mirror normally connects ADB itself. Also support audio alone,
+        # trying one saved endpoint per interval without probing the network.
+        missing = [s for s in saved if s not in available]
+        if srv.auth.token and not srv.route and usb not in available and missing and time.monotonic() >= self.next_connect:
+            self.next_connect = time.monotonic() + 5
+            target = missing[self.attempt % len(missing)]
+            self.attempt += 1
+            with contextlib.suppress(*TRANSIENT):
+                run("adb", "connect", target, timeout=3)
+
+
+def serve():
+    target = select_target()
+    if target.key != os.environ.get("CPYSHARE_PAIR_TARGET") or target.first:
+        raise RuntimeError("The approved connection changed. Choose Pair device again.")
+    device, usb, endpoint = target.device, target.usb, target.endpoint
+    if not installed(endpoint):
+        raise RuntimeError("Install and verify the companion before pairing.")
+    with Bridge(target) as server:
+        transport = Transport(server)
+        if digest(device, transport.device_id) != target.device_id:
+            raise RuntimeError("The device changed before pairing.")
+        status_lock = threading.Lock()
+        published = None
+
+        def update_link():
+            nonlocal published
+            with status_lock:
+                state = (bool(server.auth.token), server.route)
+                if state != published and not server.closed.is_set():
+                    publish(device, usb, server.auth, server.route)
+                    published = state
+
+        server.update_link = update_link
+
+        def stop(*_):
+            server.closed.set()
+
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        transport.bind(endpoint)
+        try:
+            mode = {"USB": "usb", "Wi-Fi": "wifi", "Legacy 5555": "legacy", "Unverified Wi-Fi": "unverified"}
+            result = run("adb", "-s", endpoint, "shell", "am", "start", "-n", COMPONENT,
+                         "--ei", "port", str(transport.port), "--es", "transport", mode[target.transport],
+                         "--es", "fingerprint", server.fingerprint)
+            if "Error" in result or "Exception" in result:
+                raise RuntimeError("Unlock the device and try connecting again.")
+            update_link()
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            last_seen = time.monotonic()
+            while not server.closed.wait(1):
+                if not server.auth.token and (time.monotonic() >= server.auth.deadline or not server.auth.attempts):
+                    raise RuntimeError("Pairing expired. Connect again.")
+                transport.refresh()
+                if server.route:
+                    last_seen = time.monotonic()
+                elif time.monotonic() - last_seen >= RECONNECT_LIMIT:
+                    raise RuntimeError("Device offline for two minutes. Reconnect and pair again.")
+                update_link()
+        finally:
+            server.closed.set()
+            LINK_STATE.unlink(missing_ok=True)
+            for serial in list(transport.mapped):
+                transport.remove(serial)
+
+
+def remember(target):
+    if target.device_id:
+        _, _, settings = profile(target.device)
+        if settings.get("COMPANION_ID") != target.device_id:
+            run(CPYSHARE_CONTROL, "--remember-companion", target.device, target.usb, target.device_id)
+
+
+def start_link(target):
+    # Type=exec reads the per-start environment before systemctl returns.
+    # Never export a global user-manager variable or write a PIN here.
+    fd = os.open(START_ENV, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            stream.truncate(0)
+            stream.write(f"CPYSHARE_PAIR_TARGET={target.key}\n")
+            stream.flush()
+            service("start", LINK_UNIT)
+        finally:
+            START_ENV.unlink(missing_ok=True)
+
+
+def control(action, device, selected=""):
+    if action == "stop":
+        service("stop", AUDIO_UNIT)
+    elif action == "disconnect":
+        service("stop", LINK_UNIT)
+    elif action in ("install", "connect", "confirm.install", "confirm.connect"):
+        if properties(LINK_UNIT).get("ActiveState") in ("activating", "active", "deactivating"):
+            raise RuntimeError("Disconnect the current link first.")
+        target = select_target(device)
+        if selected != target.key:
+            raise RuntimeError("The selected connection changed. Review the device and try again.")
+        if target.needs_confirmation and not action.startswith("confirm."):
+            raise RuntimeError("Confirm the wireless device and network in Preferences → Share.")
+        if action.endswith("install"):
+            install(target.endpoint)
+            if select_target(device).key != target.key:
+                raise RuntimeError("Connection changed during installation. Verify the device again.")
+            remember(target)
+        elif installed(target.endpoint):
+            if not shutil.which("openssl"):
+                raise RuntimeError("Install OpenSSL on the PC to pair with the companion.")
+            remember(target)
+            start_link(target)
+        else:
+            raise RuntimeError("Install the companion on this device first.")
+    elif action == "start":
+        verified_link(device)
+        if not os.access(SERVER, os.X_OK):
+            raise RuntimeError("Run ./install-audio-share.sh first.")
+        service("start", AUDIO_UNIT)
+    elif action != "inspect":
+        raise RuntimeError("Unsupported action.")
+    return inspect(device)
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1:] == ["serve"]:
+            serve()
+        elif sys.argv[1:] == ["require"]:
+            verified_link()
+        elif len(sys.argv) in (3, 4):
+            print(json.dumps(control(*sys.argv[1:])))
+        else:
+            sys.exit("Open cpyshare control → Preferences → Share.")
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(str(error)[:350])

@@ -1,0 +1,164 @@
+# cpyshare control for Android
+
+The companion controls the active Linux profile and plays audio from selected PC apps. The optional [Audio Share 0.3.4 server](https://github.com/mkckr0/audio-share/releases/tag/v0.3.4) runs on the PC. The companion includes the receiver.
+
+| Control | Direction | Purpose |
+| --- | --- | --- |
+| Play audio | Android → PC | Hear Android apps on Linux |
+| PC → device in Preferences → Share | PC → Android | Use the device’s speakers for a PC app |
+| Microphone | Android → PC | Use the device’s microphone on Linux |
+
+## 1. Install or update
+
+Disconnect any previous companion, stop the mirror and close the old control panel. From the project folder, run `./install.sh` for the remote or `./install.sh --with-audio-share` to include PC playback. An existing optional server is reused. The bundled Android package can update the earlier app in place if its signing certificate matches.
+
+For low-latency playback, update both the Linux helpers and the Android app. Click **Disconnect** if shown, close the panel and run these commands from the updated project folder.
+
+```bash
+./install.sh --with-audio-share
+"$HOME/.local/bin/cpyshare-control"
+```
+
+Then update the Android app over USB or Wi-Fi using **Update companion** in step 4. The desktop and device must have the same APK for pairing.
+
+## 2. Check the optional audio server
+
+Audio Share currently uses the upstream x86_64 Linux build. Use a working PipeWire desktop with PulseAudio compatibility. The installer verifies the release checksum and installs the server in `~/.local/lib/cpyshare-control/audio-share/`. If `pactl info` fails, check `systemctl --user status pipewire pipewire-pulse wireplumber`.
+
+## 3. Connect the device
+
+**USB.** Enable USB debugging, unlock the device, attach a data cable and authorize your own PC. Select the matching device profile. The companion prefers an authorized cable for that device.
+
+**Wireless debugging (Android 11 and later).** You can complete setup without a cable.
+
+1. Connect the PC and device to your private network. On Android open **Developer options → Wireless debugging** and turn it on. Note the private IPv4 address and connection port on the main screen. They can change when Wi-Fi reconnects.
+2. Select your profile on Linux. For a new profile, use **Add device** and enter the connection address in the wireless field. You can leave the USB serial empty.
+3. If this PC has not been authorized, tap **Pair device with pairing code** on Android. In **Preferences → Device** on Linux, use the IP address, temporary pairing port and six-digit code from the Android dialog. Select **Pair**.
+4. Use **Connect** with the address and **connection port** from the main Wireless debugging screen. The temporary pairing port is only for step 3. An existing authorized ADB connection to a saved address is enough. Check with `adb devices -l` if needed.
+5. On first use of a wireless-only profile, compare the address in the confirmation dialog with your device before continuing. The PC stores a per-profile hash of the Android identifier locally. For a profile that already has a USB serial, the first wireless connection must match that serial or an identity previously saved over USB.
+
+**Legacy ADB on port 5555 is unencrypted.** Only use it on a secure private network you control. We strongly advise against it on someone else’s Wi-Fi, including public, guest, hotel, school, or workplace networks. Other clients or a network operator may be able to observe or alter traffic. A home network reduces exposure but cannot encrypt legacy ADB. Prefer USB or Android Wireless debugging.
+
+If legacy ADB is already enabled, use **Preferences → Device → Connect** with the device's private IPv4 address and port 5555. The app asks for separate approval before installing, updating or starting pairing over that connection. A port whose encryption cannot be verified also triggers a warning. Cancel is the default. Changing the device or connection invalidates the approval.
+
+![Confirmation before installing over unencrypted legacy ADB](legacy-confirmation.png)
+
+Disconnecting the companion leaves Android’s debugging settings in place. Before joining an untrusted network, stop the mirror, disconnect the companion and turn off USB debugging and Wireless debugging on Android. Starting a mirror over USB can enable port 5555 again.
+
+## 4. Install and pair from the PC
+
+![Share tab with the Install companion button and locked audio control](share.png)
+
+1. Open **Preferences → Share**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.4.0 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
+2. Wait for **Installed**. The PC checks the installed package on the selected device and compares the SHA-256 of its base APK with the bundled file. A missing, different or unreadable APK keeps audio locked.
+3. Click **Pair device**. cpyshare control opens on the device. This step uses its own eight-digit code, separate from Android’s six-digit ADB code. Click **Copy code** on Linux. Focus the pairing field inside the scrcpy window and press **Ctrl+V**. If the keyboard is in UHID mode, try **Alt+V** or **Super+V** (scrcpy’s paste shortcut). On the device, **Paste code** uses the Android clipboard when it already contains the digits. You can also type the eight digits. Press **Enter**, **Done** or **Pair** within 90 seconds. The keyboard should close. After five incorrect attempts, disconnect and pair again.
+4. Wait for the paired status to show the active connection. The desktop control unlocks when verification, pairing and the optional server are all ready. Pairing alone never starts audio.
+
+Choose **Theme** in the upper corner of the Android app. **System** follows Android, while **Light** and **Dark** keep your chosen appearance. This setting stays on the device and is separate from the encrypted pairing session.
+
+## 5. Play the first sound
+
+1. Enable **PC → device** on Linux or **Share on PC** in cpyshare control. These operate the same PC service. Then turn **PC → device ON** in the companion to start listening. Allow notifications if you want the Android playback notification with its stop button. Start with the device volume low.
+2. Play music in a Linux app. Open a second terminal and run `pavucontrol`.
+3. Under **Playback**, change that app’s output to **cpyshare Speakers**. A silent or paused app may only appear once it starts playing. Keep your regular speakers or headphones as default and leave scrcpy on them. The service stops if the device output becomes the default or receives scrcpy playback.
+4. To finish, move the app back to its original output and switch **PC → device OFF** on Linux. **Disconnect** also ends the companion session and stops its audio service. Stopping the mirror alone leaves the companion available.
+
+## Keeping sound in sync with PC video
+
+For the shortest delay, use USB and the device's built-in speakers or wired headphones. Bluetooth can add a separate delay. The **Latency** preset and scrcpy audio buffer apply to the opposite direction, from Android to Linux.
+
+Audio Share requests 128 frames per capture cycle (2.67 ms at 48 kHz). This setting applies to the server process and leaves the system PipeWire configuration unchanged. The companion requests low-latency playback and starts with a 5–10 ms buffer request. Its **Listening** line shows the buffer Android actually grants. Total delay also includes the player, PipeWire, ADB, and the audio hardware.
+
+If playback repeatedly runs out of samples, the companion asks for more buffering, up to 48 ms. After 20 seconds of steady playback it starts reducing the request. If the device stops accepting audio, the companion keeps at most 5.33 ms of unwritten samples between reads. Skipping older samples can cause a brief click during a connection stall and helps playback catch up to the video.
+
+If the Linux stream crackles even on USB, try a 256-frame capture cycle. Run `systemctl --user edit cpyshare-audio-share.service` and add the following to the override.
+
+```ini
+[Service]
+Environment=PIPEWIRE_LATENCY=256/48000
+```
+
+Turn PC audio sharing off and on to apply the change. Remove that line with the same editor to restore the default.
+
+## What changes while the mirror is running
+
+cpyshare control requests confirmation before a change that reopens scrcpy. Choose **Cancel** to keep the current settings. If the screen is off, use the PC mirror to reach the controls.
+
+| Companion control | Effect |
+| --- | --- |
+| Share on PC, PC → device, Microphone, Webcam | Independent services. The mirror stays open. Starting capture or sharing prompts for confirmation. Set up the webcam output on the PC once before using it remotely. |
+| Cursor, Device screen, Fullscreen, Borderless | Reopens running video only. Audio from the device continues separately. Cursor ON shows the Android pointer. Fullscreen takes priority over Borderless. Device screen OFF darkens the physical display on video start. |
+| Video and input, Play device audio on PC, Latency, Quality, Edit stream settings | Saves shared settings and restarts the running session. Disabling both streams stops it. While stopped, the settings apply on the next start. Use the PC if another mirror is active. |
+| Front or back camera, rotation, mirror, flip, PC preview | Restarts an active webcam independently of the mirror. Preview starts on the PC and expires after 20 seconds, which restarts that webcam again. |
+| Session, Restart scrcpy for this device | Starts, stops or restarts just the selected session. The companion remains paired. |
+
+The custom editor accepts max size (0–16384 px), FPS (0–240), video and audio bitrates such as `4M` and `128K`, and an audio buffer (0–5000 ms). Keep device selection, ADB setup, login settings, system administration and actions affecting other devices on the PC. The companion cannot run arbitrary shell commands.
+
+## Reconnecting over USB and Wi-Fi
+
+1. Save a working ADB address for this profile on Linux. **Preferences → Device** can pair or connect Android wireless debugging. A mirror session on USB also prepares legacy TCP port 5555. The profile needs a saved IP address to try that port. Use a trusted private network.
+2. Pair the companion over USB or Wi-Fi. Toggle **Cursor** and approve the video restart. The companion should reload the current state without asking for another code. A temporarily lost reply triggers a status check. Check the resulting value before repeating a change.
+3. Unplug the cable. The companion tries saved private IPv4 endpoints, preferring Wireless debugging over legacy port 5555 when both are available. Wi-Fi requires an authorized ADB connection, the matching Android identity and the verified APK. A session that is already paired can switch to legacy 5555 automatically. Disconnect before moving to an untrusted network. Watch for **Wi-Fi** in the companion or **Paired over Wi-Fi** in Preferences → Share. Reconnecting USB restores cable priority. Audio may pause during a switch.
+4. Reopen cpyshare control from Android if the app closed. It restores the current session when available. The PC waits up to two minutes for a verified route. After timeout, PC service restart, **Disconnect**, device profile change or APK replacement, start a new pairing from the PC. If needed, use **Forget this session** during reconnection and **Disconnect** on Linux before pairing again.
+
+The PC keeps its pairing secret in memory. Android encrypts the session with Android Keystore when available and otherwise keeps it in memory. The initial ADB launch supplies a per-session certificate fingerprint. The companion checks it before sending the code, controls or playback request over TLS through ADB reverse. The connection uses loopback sockets. No new LAN listener or firewall rule is needed. An attacker who can modify legacy ADB traffic could interfere with that initial fingerprint exchange. The companion’s TLS does not protect the wider ADB connection.
+
+Audio Share uses a dedicated PipeWire sink, 48 kHz stereo 16-bit PCM, and TCP and UDP on `127.0.0.1:65530`. A local bridge receives the PCM and forwards it over the pinned connection. Other local processes can potentially connect to the upstream localhost audio server. Use a trusted desktop and turn sharing off when finished.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| The icon flashes and the app closes | Companion 0.3 could crash on Android 11 and later while setting the system bar colors. Install the current bundled app as described above. Open the icon before pairing to confirm the screen stays open. |
+| Install button stays disabled | Disconnect the old companion session. Authorize the selected USB device or connect its saved private IPv4 address in **Preferences → Device**. Check the current connection port. |
+| Identity check fails | Verify the profile, USB serial and address. A reassigned IP is insufficient. If the device has been factory-reset or replaced, create a new profile for it. |
+| APK installation fails | Read the Android prompt and the error on Linux. The app ID is `local.tablet.companion`. A build signed with a different key cannot update it. The installer never uninstalls an app or clears app data. |
+| Verification fails | Check `adb -s YOUR_ADB_SERIAL shell pm path --user current local.tablet.companion`. Use the serial or address shown by `adb devices`. Android must allow the ADB shell to read the installed base APK for checksum verification. |
+| Pairing expires or the screen turns off | Turn **Device screen** on and unlock the device. For an expired code, choose **Disconnect** if shown, then **Pair device** to get a new code. A brief ADB restart should recover automatically. |
+| Audio is locked | Confirm **Installed**, a verified USB or Wi-Fi pairing and a successful run of `./install-audio-share.sh`. |
+| No sound | Check both ON controls, Android media volume and the specific app’s output in pavucontrol. Check that the selected app is playing and port 65530 is free. |
+
+For local diagnostics, run the following.
+
+```bash
+journalctl --user -u cpyshare-companion.service -u cpyshare-audio-share.service -n 60 --no-pager
+```
+
+To stop only the optional services from a terminal, run `systemctl --user stop cpyshare-audio-share.service cpyshare-companion.service`. To remove the Android app, uninstall **cpyshare control** in Android Settings.
+
+## Android build and verification
+
+The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. No microphone, camera, storage or accessibility permissions are requested.
+
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `004cdd691593e91c4aab12745ba0509ed0e5e0ebe76e351cf9947f7fb4afa81f`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+
+For your own builds install a JDK, zip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+./companion/build.sh
+```
+
+The output is `companion/build/cpyshare-companion.apk`. The build script reuses a local development signing key in `~/.local/share/cpyshare-control/` by default. Keep the key private. To switch the button to a local build, copy that APK to `~/.local/share/cpyshare-control/cpyshare-companion.apk` after running `./install.sh`. Reinstallation of cpyshare control restores the bundled copy. Switching signing keys requires manually uninstalling the previous app and loses its app data.
+
+## Optional Android tests
+
+[LaunchTest](../companion/tests/LaunchTest.java) runs launcher, USB, wireless and legacy pairing paths with saved System, Light and Dark settings on simulated Android 10, 11, 14 and 15. It also sends the pairing intent to an already open activity. These tests run separately from the Linux installer and APK build.
+
+[SpeakerServiceTest](../companion/tests/SpeakerServiceTest.java) opens a simulated stereo track on the same Android versions. [LivePcmTest](../companion/tests/LivePcmTest.java) covers partial writes, stalls, pauses and adaptive buffering.
+
+Use JDK 21 and Android SDK Platform 35. Set `ROBOLECTRIC_CP` to a Java classpath containing JUnit 4.13.2, Robolectric 4.14.1 and their dependencies, including the `classes.jar` files from the AndroidX Test Monitor and Espresso Idling Resource AARs. Robolectric downloads its Android framework jars on first use. Run from the project root.
+
+```bash
+mkdir -p companion/build/launch-tests
+cp="$ANDROID_HOME/platforms/android-35/android.jar:$ROBOLECTRIC_CP"
+javac -proc:none -cp "$cp" -d companion/build/launch-tests \
+    companion/android/src/local/tablet/companion/*.java companion/tests/*.java
+java -Xmx2g -cp "companion/build/launch-tests:$cp" org.junit.runner.JUnitCore \
+    local.tablet.companion.LivePcmTest local.tablet.companion.LaunchTest local.tablet.companion.SpeakerServiceTest
+```
+
+## Validation scope
+
+The APK was compiled, aligned and signature-checked. GTK confirmations, wireless installation and updates, pairing, reverse mapping repair and USB → Wi-Fi → USB handoffs were exercised with simulated ADB devices and system services. The Java TLS client accepted the expected test certificate and rejected a different fingerprint. An isolated PipeWire session streamed synthetic stereo audio through the upstream Linux server and bridge. On-device verification is still needed for the updated keypad, installation prompts, physical USB and wireless transitions, and Android background playback.

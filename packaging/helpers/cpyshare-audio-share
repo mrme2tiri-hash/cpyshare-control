@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Run the optional Audio Share server on a dedicated PipeWire output."""
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+SERVER = Path.home() / ".local/lib/cpyshare-control/audio-share/as-cmd"
+HOST = "127.0.0.1"
+SINK = "cpyshare_control_share"
+PORT = 65530
+# Audio Share v0.3.4 GET_FORMAT reply for S16LE stereo, 48 kHz.
+FORMAT = bytes.fromhex("01000000 08000000 080310021880f702")
+
+
+def pactl(*args):
+    result = subprocess.run(["pactl", *args], text=True, capture_output=True, timeout=3)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "Cannot access PipeWire through pactl.")
+    return result.stdout.strip()
+
+
+def objects(kind):
+    return json.loads(pactl("--format=json", "list", kind))
+
+
+def owned_sink(module):
+    return next((s for s in objects("sinks")
+                 if s["name"] == SINK and str(s["owner_module"]) == module), None)
+
+
+def check_route(sink):
+    if pactl("get-default-sink") == SINK:
+        raise RuntimeError("Keep the normal speakers as default. Route individual apps only.")
+    for stream in objects("sink-inputs"):
+        p = stream.get("properties", {})
+        if stream["sink"] == sink["index"] and any(
+                "scrcpy" in p.get(key, "").lower()
+                for key in ("application.process.binary", "application.name", "node.name")):
+            raise RuntimeError("Move scrcpy playback off cpyshare Speakers to avoid feedback.")
+
+
+def ready(host):
+    try:
+        with socket.create_connection((host, PORT), timeout=0.4) as client:
+            client.sendall(FORMAT[:4])
+            with client.makefile("rb") as stream:
+                if stream.read(len(FORMAT)) != FORMAT:
+                    return False
+                # Complete the start handshake before closing the probe.
+                client.sendall(bytes.fromhex("02000000"))
+                reply = stream.read(8)
+                return len(reply) == 8 and reply[:4] == bytes.fromhex("02000000")
+    except OSError:
+        return False
+
+
+def notify(message):
+    path = os.environ.get("NOTIFY_SOCKET")
+    if path:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+            sock.sendto(message.encode(), "\0" + path[1:] if path.startswith("@") else path)
+
+
+def capture_environment():
+    env = os.environ.copy()
+    env.pop("NOTIFY_SOCKET", None)
+    # Ask only the capture stream for a 2.67 ms period. Without a hint
+    # PipeWire can deliver a full 2048-frame burst every 43 ms.
+    env.setdefault("PIPEWIRE_LATENCY", "128/48000")
+    env["PIPEWIRE_PROPS"] = ("{ stream.capture.sink = true node.dont-fallback = true "
+                            "node.dont-reconnect = true }")
+    return env
+
+
+def serve():
+    host = HOST
+    if not os.access(SERVER, os.X_OK):
+        raise RuntimeError("Run ./install-audio-share.sh first.")
+    # Fail before touching audio when the address is absent or the port is taken.
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        with socket.socket(socket.AF_INET, kind) as sock:
+            sock.bind((host, PORT))
+    if any(s["name"] == SINK for s in objects("sinks")):
+        raise RuntimeError("cpyshare Speakers already exists. Check for an existing session.")
+    stopping = False
+
+    def stop(*_):
+        nonlocal stopping
+        stopping = True
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    module = pactl("load-module", "module-null-sink", "sink_name=" + SINK,
+                   "channels=2", "rate=48000",
+                   "sink_properties=device.description='cpyshare Speakers' priority.session=1")
+    child = None
+    try:
+        deadline = time.monotonic() + 8
+        while not stopping:
+            sink = owned_sink(module)
+            if sink:
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("PipeWire did not create cpyshare Speakers.")
+            time.sleep(0.1)
+        if stopping:
+            return
+        check_route(sink)
+        serial = str(sink["properties"].get("object.serial", ""))
+        if not serial.isdecimal():
+            raise RuntimeError("This output requires PipeWire with pipewire-pulse.")
+        child = subprocess.Popen([SERVER, f"--bind={host}:{PORT}", f"--endpoint={serial}",
+                                  "--channels=2", "--sample-rate=48000", "--encoding=s16"],
+                                 env=capture_environment())
+        started = False
+        while not stopping:
+            if child.poll() is not None:
+                raise RuntimeError("Audio Share exited. Check the user service log.")
+            if not started:
+                if ready(host) and child.poll() is None:
+                    notify(f"READY=1\nSTATUS={host}:{PORT}")
+                    started = True
+                elif time.monotonic() >= deadline:
+                    raise RuntimeError("Audio Share did not report the expected audio format.")
+                else:
+                    time.sleep(0.15)
+                    continue
+            current = owned_sink(module)
+            if not current or str(current["properties"].get("object.serial")) != serial:
+                raise RuntimeError("cpyshare Speakers was disconnected.")
+            check_route(current)
+            time.sleep(0.8)
+    finally:
+        if child is not None and child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        # Never unload another application's module after a PipeWire restart.
+        if owned_sink(module):
+            pactl("unload-module", module)
+
+
+if __name__ == "__main__":
+    try:
+        serve()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
+        print(error, file=sys.stderr)
+        notify("STATUS=" + str(error).splitlines()[0][:180])
+        sys.exit(1)

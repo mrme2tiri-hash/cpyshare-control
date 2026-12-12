@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SINK="${CPYSHARE_MIC_SINK:-cpyshare_mic_sink}"
+SOURCE="${CPYSHARE_MIC_SOURCE:-cpyshare_Mic}"
+DEVICE_NAME="${CPYSHARE_DEVICE_NAME:-Android}"
+MIC_DESCRIPTION="${CPYSHARE_MIC_DESCRIPTION:-}"
+[[ -n "$MIC_DESCRIPTION" ]] || MIC_DESCRIPTION='"Android Microphone"'
+SERIAL="${SCRCPY_SERIAL:-}"
+
+if [[ -z "$SERIAL" ]]; then
+    echo "SCRCPY_SERIAL is not set; refusing to start microphone sidecar." >&2
+    exit 78
+fi
+
+scrcpy_pid=
+sink_module=
+source_module=
+
+cleanup() {
+    trap - EXIT
+    if [[ -n "$scrcpy_pid" ]]; then
+        kill "$scrcpy_pid" 2>/dev/null || true
+        wait "$scrcpy_pid" 2>/dev/null || true
+    fi
+    if [[ -n "$source_module" ]]; then
+        pactl unload-module "$source_module" || true
+    fi
+    if [[ -n "$sink_module" ]]; then
+        pactl unload-module "$sink_module" || true
+    fi
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+adb start-server
+
+if ! adb devices | awk -v s="$SERIAL" 'NR>1 && $1 == s && $2 == "device" { found=1 } END { exit !found }'; then
+    echo "Selected device is not connected" >&2
+    exit 1
+fi
+
+if ! pactl list short sinks | awk -v name="$SINK" '$2 == name { found=1 } END { exit !found }'; then
+    sink_module="$(pactl load-module module-null-sink \
+        sink_name="$SINK" \
+        "sink_properties=${CPYSHARE_MIC_SINK_PROPERTIES:-device.description=cpyshare_Mic_Routing}")"
+fi
+
+if ! pactl list short sources | awk -v name="$SOURCE" '$2 == name { found=1 } END { exit !found }'; then
+    source_module="$(pactl load-module module-remap-source \
+        master="$SINK.monitor" \
+        source_name="$SOURCE" \
+        "source_properties=${CPYSHARE_MIC_SOURCE_PROPERTIES:-device.description=cpyshare_Microphone}")"
+fi
+
+PIPEWIRE_PROPS="{ application.name=\"cpyshareMic:$SINK\" node.description=$MIC_DESCRIPTION media.name=$MIC_DESCRIPTION target.object=\"$SINK\" }" \
+PULSE_SINK="$SINK" \
+scrcpy -s "$SERIAL" "--window-title=$DEVICE_NAME Microphone" \
+    --no-video --no-window --no-control --audio-source=mic --audio-buffer=100 &
+scrcpy_pid=$!
+
+new_index=""
+for _ in {1..40}; do
+    if ! kill -0 "$scrcpy_pid" 2>/dev/null; then
+        echo "Microphone scrcpy exited before audio routing completed" >&2
+        exit 1
+    fi
+
+    new_index="$(
+        pactl -f json list sink-inputs |
+        jq -r --arg app "cpyshareMic:$SINK" '
+            .[]
+            | select(
+                .properties["application.name"] == $app
+              )
+            | .index
+        ' | head -n 1
+    )"
+
+    if [[ -n "$new_index" ]]; then
+        pactl move-sink-input "$new_index" "$SINK"
+        break
+    fi
+    sleep 0.25
+done
+
+if [[ -z "$new_index" ]]; then
+    echo "Could not identify microphone stream named cpyshareMic:$SINK" >&2
+    exit 1
+fi
+
+wait "$scrcpy_pid"

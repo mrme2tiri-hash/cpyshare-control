@@ -1,0 +1,95 @@
+#!/usr/bin/python3
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+def main():
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: cpyshare-webcam-instance DEVICE_PROFILE_ID")
+    device_id = sys.argv[1]
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", device_id):
+        raise SystemExit("Unsafe device profile ID")
+
+    home = Path.home()
+    directory = home / ".config/cpyshare-control"
+    store = json.loads((directory / "devices.json").read_text())
+    device = next(
+        (d for d in store["devices"] if d["id"] == device_id), None
+    )
+    if device is None:
+        raise SystemExit(f"Device profile not found: {device_id}")
+
+    config = json.loads((directory / "webcams.json").read_text())
+    if config.get("version") != 1:
+        raise SystemExit("Unsupported webcam configuration version")
+    settings = config["devices"].get(device_id)
+    if settings is None:
+        raise SystemExit(f"No webcam output configured for {device_id}")
+
+    resolved = subprocess.run(
+        [str(home / ".local/bin/cpyshare-webcam-output"), "resolve", device_id],
+        capture_output=True, text=True, timeout=10,
+    )
+    if resolved.returncode:
+        raise SystemExit(
+            "Webcam output is not provisioned. Enable this webcam through the GUI. "
+            + resolved.stderr.strip()
+        )
+    record = json.loads(resolved.stdout)
+    sink = record["identity"]["node"]
+    if record["label"] != f"{device['name']} Webcam":
+        raise SystemExit("Allocated webcam name differs from profile; relabelling needs review")
+
+    runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "cpyshare-control"
+    runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = open(runtime / f"webcam-{device_id}.lock", "a")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"Webcam instance already running: {device_id}")
+    os.set_inheritable(lock.fileno(), True)
+
+    output = subprocess.run(
+        ["adb", "devices"],
+        check=True, capture_output=True, text=True, timeout=5,
+    ).stdout
+    connected = {
+        fields[0]
+        for line in output.splitlines()[1:]
+        if len(fields := line.split()) >= 2 and fields[1] == "device"
+    }
+    saved = device.get("settings", {})
+    candidates = [
+        saved.get(key, "")
+        for key in (
+            "USB", "LAST_WIFI", "WIFI", "WIRELESS_ADDR",
+            "LAST_CONNECT", "LEGACY_ADDR",
+        )
+    ]
+    serial = next((s for s in candidates if s and s in connected), None)
+    if serial is None:
+        raise SystemExit(f"No connected saved transport for {device_id}")
+
+    env = dict(os.environ)
+    env.update(
+        SCRCPY_SERIAL=serial,
+        CPYSHARE_DEVICE_NAME=device["name"],
+        CPYSHARE_WEBCAM_SINK=sink,
+        WEBCAM_FACING=settings.get("facing", "front"),
+        WEBCAM_CAMERA_ID=settings.get("camera_id", ""),
+        WEBCAM_ORIENTATION=settings.get("orientation", ""),
+        WEBCAM_PREVIEW="1" if settings.get("preview", False) else "0",
+    )
+    launcher = home / ".local/bin/cpyshare-webcam-sidecar"
+    print(
+        "Starting Webcam for the selected profile",
+        flush=True,
+    )
+    os.execve(str(launcher), [str(launcher)], env)
+
+if __name__ == "__main__":
+    main()

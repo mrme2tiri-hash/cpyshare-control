@@ -1,0 +1,135 @@
+#!/usr/bin/python3
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def command(args):
+    result = subprocess.run(args, capture_output=True, text=True, timeout=25)
+    if result.returncode:
+        raise RuntimeError(f"{' '.join(args)}: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def write_config(path, data):
+    fd, temporary = tempfile.mkstemp(prefix='.webcams-', dir=path.parent)
+    try:
+        os.fchmod(fd, path.stat().st_mode & 0o777)
+        with os.fdopen(fd, 'w') as stream:
+            json.dump(data, stream, indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def validate_patch(patch):
+    allowed = {'facing', 'camera_id', 'orientation', 'preview',
+               'ui_rotation', 'ui_mirror', 'ui_flip'}
+    if not isinstance(patch, dict) or not patch or set(patch) - allowed:
+        raise ValueError('Unexpected webcam settings patch')
+    if 'facing' in patch and patch['facing'] not in ('front', 'back'):
+        raise ValueError('Invalid camera facing')
+    if 'camera_id' in patch and patch['camera_id'] != '':
+        raise ValueError('This UI only clears an explicit camera ID')
+    orientations = {str(a) for a in (0, 90, 180, 270)}
+    orientations |= {'flip' + a for a in tuple(orientations)}
+    if 'orientation' in patch and patch['orientation'] not in orientations:
+        raise ValueError('Invalid capture orientation')
+    if 'ui_rotation' in patch and (
+        type(patch['ui_rotation']) is not int
+        or patch['ui_rotation'] not in (0, 90, 180, 270)
+    ):
+        raise ValueError('Invalid UI rotation')
+    for key in ('preview', 'ui_mirror', 'ui_flip'):
+        if key in patch and type(patch[key]) is not bool:
+            raise ValueError(f'Invalid boolean: {key}')
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] not in ('set', 'expire'):
+        raise SystemExit('Usage: cpyshare-webcam-settings {set|expire} ID JSON_OR_TOKEN')
+    mode, device_id, argument = sys.argv[1:]
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', device_id):
+        raise ValueError('Unsafe profile ID')
+    directory = Path.home() / '.config/cpyshare-control'
+    path = directory / 'webcams.json'
+    unit = f'cpyshare-webcam@{device_id}.service'
+    with (directory / 'webcams.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        data = json.loads(path.read_text())
+        if data.get('version') != 1:
+            raise ValueError('Unsupported webcam configuration')
+        settings = data['devices'].get(device_id)
+        if settings is None:
+            raise ValueError('No configured output for this device')
+        if mode == 'expire':
+            if not settings.get('preview') or settings.get('preview_token') != argument:
+                print('Preview expiry superseded; nothing changed.')
+                return
+            settings['preview'] = False
+            settings.pop('preview_token', None)
+            settings.pop('preview_deadline_ms', None)
+            write_config(path, data)
+            command(['systemctl', '--user', '--no-pager', 'try-restart', unit])
+            print(f'Preview ended for {device_id}')
+            return
+
+        patch = json.loads(argument)
+        validate_patch(patch)
+        wants_preview = patch.get('preview', settings.get('preview', False))
+        if wants_preview:
+            state = command(['systemctl', '--user', '--no-pager', 'show',
+                             '--property=ActiveState', '--value', unit])
+            if state != 'active':
+                if patch.get('preview') is True:
+                    raise ValueError('Start this device webcam before requesting preview')
+                wants_preview = False
+        token = format(time.time_ns(), 'x') if wants_preview else None
+        settings.update(patch)
+        settings['preview'] = bool(wants_preview)
+        settings.pop('preview_deadline_ms', None)
+        if token:
+            settings['preview_token'] = token
+        else:
+            settings.pop('preview_token', None)
+        write_config(path, data)
+        try:
+            command(['systemctl', '--user', '--no-pager', 'try-restart', unit])
+            if token:
+                settings['preview_deadline_ms'] = time.time_ns() // 1_000_000 + 20_000
+                write_config(path, data)
+                command([
+                    'systemd-run', '--user', '--quiet', '--collect',
+                    f'--unit=cpyshare-webcam-preview-{device_id}-{token}',
+                    '--on-active=20s', '--timer-property=AccuracySec=100ms',
+                    '--property=Type=exec', '--', str(Path(__file__).resolve()),
+                    'expire', device_id, token,
+                ])
+        except Exception:
+            if token:
+                settings['preview'] = False
+                settings.pop('preview_token', None)
+                settings.pop('preview_deadline_ms', None)
+                write_config(path, data)
+                subprocess.run(['systemctl', '--user', '--no-pager',
+                                'try-restart', unit], timeout=25)
+            raise
+        print(f'Webcam settings saved for {device_id}')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as error:
+        print(f'Webcam settings error: {error}', file=sys.stderr)
+        sys.exit(1)

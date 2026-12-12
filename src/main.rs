@@ -1,0 +1,1571 @@
+use adw::prelude::*;
+use gtk::{gio, glib};
+use std::path::PathBuf;
+use std::process::Command;
+mod add_device_pairing;
+mod audio_share;
+mod companion;
+mod dashboard;
+mod device_screen;
+mod discovery;
+mod engine;
+mod fullscreen;
+mod mic_meter;
+mod microphones;
+mod on_off;
+mod pairing_fields;
+mod profiles;
+mod sessions;
+mod webcam_controls;
+mod webcam_outputs;
+mod webcams;
+
+const UNIT: &str = "cpyshare-scrcpy.service";
+
+fn run(cmd: &str, args: &[&str]) -> String {
+    Command::new(cmd)
+        .args(args)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
+fn env_path() -> PathBuf {
+    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/cpyshare-control/env")
+}
+
+fn env_get(key: &str) -> Option<String> {
+    if profiles::DEVICE_KEYS.contains(&key) {
+        return match profiles::active_profile() {
+            Ok(device) => device.settings.get(key).cloned(),
+            Err(e) => {
+                eprintln!("Cannot read device settings: {e}");
+                None
+            }
+        };
+    }
+    let s = std::fs::read_to_string(env_path()).ok()?;
+    s.lines()
+        .filter_map(|l| l.split_once('='))
+        .find(|(k, _)| *k == key)
+        .map(|(_, v)| v.to_string())
+}
+
+fn env_set(key: &str, val: &str) {
+    if profiles::DEVICE_KEYS.contains(&key) {
+        let result = profiles::with_store(|store| {
+            let id = store.active_device.clone();
+            let device = store
+                .devices
+                .iter_mut()
+                .find(|device| device.id == id)
+                .ok_or_else(|| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "Selected device does not exist",
+                    )
+                })?;
+            device.settings.insert(key.to_string(), val.to_string());
+            Ok(())
+        });
+        if let Err(e) = result {
+            eprintln!("Cannot save device settings: {e}");
+        }
+        return;
+    }
+    let path = env_path();
+    let s = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut found = false;
+    let mut lines: Vec<String> = s
+        .lines()
+        .map(|l| match l.split_once('=') {
+            Some((k, _)) if k == key => {
+                found = true;
+                format!("{key}={val}")
+            }
+            _ => l.to_string(),
+        })
+        .collect();
+    if !found {
+        lines.push(format!("{key}={val}"));
+    }
+    let _ = std::fs::write(&path, lines.join("\n") + "\n");
+}
+
+fn status_text() -> String {
+    let selected = match profiles::active_profile() {
+        Ok(device) => device,
+        Err(e) => return format!("Cannot load selected device: {e}"),
+    };
+    let state = match sessions::is_running(&selected.id) {
+        Ok(true) => "running".to_string(),
+        Ok(false) => "stopped".to_string(),
+        Err(e) => format!("status error: {e}"),
+    };
+    let others = match sessions::running() {
+        Ok(ids) => ids
+            .into_iter()
+            .filter(|id| id != &selected.id)
+            .collect::<Vec<_>>(),
+        Err(e) => return format!("Cannot list sessions: {e}"),
+    };
+    let extra = if others.is_empty() {
+        String::new()
+    } else {
+        format!("\nOther sessions: {}", others.join(", "))
+    };
+    format!(
+        "Device: {}\nSession: {}{}\nADB:\n{}",
+        selected.name,
+        state,
+        extra,
+        run("adb", &["devices", "-l"])
+    )
+}
+
+fn clear_message(label: &gtk::Label) {
+    // Successful actions clear transient messages. The session summary is
+    // maintained separately so polling never erases an actionable error.
+    label.set_text("");
+}
+
+fn apply_flags(label: &gtk::Label) {
+    let device = match profiles::active_profile() {
+        Ok(device) => device,
+        Err(e) => {
+            label.set_text(&format!("Cannot read device: {e}"));
+            return;
+        }
+    };
+    let audio = env_get("ENABLE_AUDIO").unwrap_or_else(|| "1".into());
+    let video = env_get("ENABLE_VIDEO").unwrap_or_else(|| "1".into());
+    let label = label.clone();
+    glib::spawn_future_local(async move {
+        let outcome = gio::spawn_blocking(move || {
+            if audio == "0" && video == "0" {
+                sessions::stop(&device.id)
+            } else {
+                sessions::restart_if_running(&device.id)
+            }
+        })
+        .await;
+        match outcome {
+            Ok(Ok(())) => clear_message(&label),
+            Ok(Err(e)) => label.set_text(&format!("Could not apply settings: {e}")),
+            Err(_) => label.set_text("Settings task failed unexpectedly."),
+        }
+    });
+}
+
+fn control_row(title: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let name = gtk::Label::new(Some(title));
+    name.set_hexpand(true);
+    name.set_xalign(0.0);
+    row.append(&name);
+    row.append(control);
+    row
+}
+
+// Companion writes arrive from another process. Refresh the actions without
+// invoking their click handlers or restarting the session a second time.
+fn watch_stream(widget: &gtk::Box, refresh: impl Fn() + 'static) {
+    if let Ok(monitor) = gio::File::for_path(env_path())
+        .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    {
+        monitor.connect_changed(move |_, _, _, event| {
+            if event == gio::FileMonitorEvent::ChangesDoneHint {
+                refresh();
+            }
+        });
+        widget.connect_destroy(move |_| {
+            monitor.cancel();
+        });
+    }
+}
+
+fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
+    let (buttons, action) = on_off::new(title, env_get(key).as_deref() != Some("0"));
+    let st = status.clone();
+    let weak = action.downgrade();
+    watch_stream(&buttons, move || {
+        if let Some(action) = weak.upgrade() {
+            on_off::set(&action, env_get(key).as_deref() != Some("0"));
+        }
+    });
+    on_off::connect(&action, move |action, state| {
+        let value = if state { "1" } else { "0" };
+        env_set(key, value);
+        if env_get(key).as_deref() != Some(value) {
+            st.set_text("Could not save the streaming preference.");
+            return;
+        }
+        on_off::set(action, state);
+        apply_flags(&st);
+    });
+    control_row(title, &buttons)
+}
+
+// MOUSE_FREE describes the desktop pointer. The Cursor button describes
+// the Android pointer, so invert this one flag on both load and save.
+fn window_preference_flag(key: &str, value: bool) -> bool {
+    if key == "MOUSE_FREE" { !value } else { value }
+}
+
+fn window_preference_row(
+    title: &str,
+    key: &'static str,
+    status: &gtk::Label,
+) -> (gtk::Box, gio::SimpleAction) {
+    let (buttons, action) = on_off::new(title, false);
+    if key == "MOUSE_FREE" {
+        buttons.set_tooltip_text(Some(
+            "ON shows the Android cursor and captures the mouse. OFF keeps the pointer on Linux. Click and drag to control Android.",
+        ));
+    }
+    match profiles::active_profile() {
+        Ok(device) => {
+            let saved = device.settings.get(key).is_some_and(|v| v == "1");
+            on_off::set(&action, window_preference_flag(key, saved));
+            let id = device.id;
+            // The paired companion can also update these preferences. Profile
+            // writes are atomic renames, so watch the containing directory.
+            if let Ok(dir) = profiles::directory()
+                && let Ok(monitor) = gio::File::for_path(&dir)
+                    .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+            {
+                let weak = action.downgrade();
+                let selected = id.clone();
+                monitor.connect_changed(move |_, file, _, _| {
+                    if file.basename().as_deref() == Some(std::path::Path::new("devices.json"))
+                        && let Some(action) = weak.upgrade()
+                        && let Ok(store) = profiles::DeviceStore::load()
+                        && let Some(profile) = store.devices.iter().find(|p| p.id == selected)
+                    {
+                        let saved = profile.settings.get(key).is_some_and(|v| v == "1");
+                        on_off::set(&action, window_preference_flag(key, saved));
+                    }
+                });
+                buttons.connect_destroy(move |_| {
+                    monitor.cancel();
+                });
+            }
+            let label = status.clone();
+            on_off::connect(&action, move |action, state| {
+                let value = if window_preference_flag(key, state) {
+                    "1"
+                } else {
+                    "0"
+                };
+                // The supervisor applies window changes to video only, just
+                // like the screen preference. Leave audio and ADB alone.
+                match profiles::update_device_settings(&id, &[(key, value)]) {
+                    Ok(()) => {
+                        on_off::set(action, state);
+                        clear_message(&label);
+                    }
+                    Err(e) => label.set_text(&format!("Cannot save window preference: {e}")),
+                }
+            });
+        }
+        Err(e) => {
+            action.set_enabled(false);
+            status.set_text(&format!("Cannot read window preferences: {e}"));
+        }
+    }
+    (control_row(title, &buttons), action)
+}
+
+fn apply_profile(
+    status: &gtk::Label,
+    entries: &[(&'static str, gtk::Entry)],
+    values: &[(&'static str, &'static str)],
+) {
+    for (key, value) in values {
+        env_set(key, value);
+        if let Some((_, entry)) = entries.iter().find(|(k, _)| k == key) {
+            entry.set_text(value);
+        }
+    }
+    apply_flags(status);
+}
+
+const STREAM_FIELDS: [(&str, &str, &str); 5] = [
+    ("Max size (px)", "MAX_SIZE", "800"),
+    ("Max FPS", "MAX_FPS", "30"),
+    ("Video bitrate", "VIDEO_BR", "4M"),
+    ("Audio bitrate", "AUDIO_BR", "256K"),
+    ("Audio buffer (ms)", "AUDIO_BUF", "100"),
+];
+
+fn stream_values() -> Vec<String> {
+    STREAM_FIELDS
+        .iter()
+        .map(|(_, key, default)| env_get(key).unwrap_or_else(|| default.to_string()))
+        .collect()
+}
+
+fn settings_box(
+    status: &gtk::Label,
+    presets: &dashboard::Presets,
+) -> (gtk::Box, Vec<(&'static str, gtk::Entry)>) {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let mut entries: Vec<(&'static str, gtk::Entry)> = Vec::new();
+    let flow = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    for (title, key, def) in STREAM_FIELDS {
+        let e = gtk::Entry::new();
+        e.set_text(&env_get(key).unwrap_or_else(|| def.to_string()));
+        e.set_width_chars(8);
+        let name = gtk::Label::new(Some(title));
+        name.set_hexpand(true);
+        name.set_xalign(0.0);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.append(&name);
+        row.append(&e);
+        flow.append(&row);
+        entries.push((key, e));
+    }
+    b.append(&flow);
+    let save = gtk::Button::with_label("Save & apply");
+    let st = status.clone();
+    let fields = entries.clone();
+    let buttons = presets.clone();
+    let values = std::cell::RefCell::new(stream_values());
+    watch_stream(&b, move || {
+        buttons.sync();
+        let next = stream_values();
+        let mut previous = values.borrow_mut();
+        for (i, (_, entry)) in fields.iter().enumerate() {
+            // Leave any edits the desktop user has not saved yet alone.
+            if entry.text().as_str() == previous[i] && next[i] != previous[i] {
+                entry.set_text(&next[i]);
+            }
+        }
+        *previous = next;
+    });
+    let saved_entries = entries.clone();
+    let presets = presets.clone();
+    save.connect_clicked(move |_| {
+        for (k, e) in &saved_entries {
+            let v = e.text().trim().to_string();
+            if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+                env_set(k, &v);
+            }
+        }
+        presets.sync();
+        apply_flags(&st);
+    });
+    b.append(&save);
+    (b, entries)
+}
+
+fn adb_all(args: &[&str]) -> String {
+    Command::new("adb")
+        .args(args)
+        .output()
+        .map(|o| {
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            )
+            .trim()
+            .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn pairing_box(status: &gtk::Label) -> gtk::Box {
+    let mk = |placeholder: &str| {
+        let entry = gtk::Entry::new();
+        entry.set_placeholder_text(Some(placeholder));
+        entry
+    };
+    let pair_ip = mk("Pair IP address");
+    let ip = mk("Connect IP address");
+    let pair_port = mk("Pairing port");
+    let code = mk("6-digit pairing code");
+    let connect_port = mk("Connection port (wireless debugging or 5555)");
+    if let Ok(device) = profiles::active_profile() {
+        for key in [
+            "WIRELESS_ADDR",
+            "LAST_CONNECT",
+            "WIFI",
+            "LAST_WIFI",
+            "LEGACY_ADDR",
+        ] {
+            if let Some((host, port)) = device
+                .settings
+                .get(key)
+                .and_then(|v| pairing_fields::split(v))
+            {
+                ip.set_text(&host);
+                pair_ip.set_text(&host);
+                connect_port.set_text(&port);
+                break;
+            }
+        }
+    }
+    let result = gtk::Label::new(None);
+    result.set_xalign(0.0);
+    result.set_wrap(true);
+    result.set_selectable(true);
+    let pair = gtk::Button::with_label("Pair");
+    let discover = gtk::Button::with_label("Check ports");
+    let connect = gtk::Button::with_label("Connect");
+    {
+        let (ip, port, code, result) = (
+            pair_ip.clone(),
+            pair_port.clone(),
+            code.clone(),
+            result.clone(),
+        );
+        pair.connect_clicked(move |button| {
+            let addr = match pairing_fields::address(&ip.text(), &port.text()) {
+                Ok(value) => value,
+                Err(error) => {
+                    result.set_text(error);
+                    return;
+                }
+            };
+            let code = code.text().trim().to_string();
+            if code.len() != 6 || !code.bytes().all(|c| c.is_ascii_digit()) {
+                result.set_text("Enter the six-digit pairing code shown on the device.");
+                return;
+            }
+            button.set_sensitive(false);
+            result.set_text("Pairing...");
+            let (button, result) = (button.clone(), result.clone());
+            glib::spawn_future_local(async move {
+                let out = gio::spawn_blocking(move || adb_all(&["pair", &addr, &code])).await;
+                button.set_sensitive(true);
+                match out {
+                    Ok(text) => result.set_text(&text),
+                    Err(_) => result.set_text("Pairing task failed unexpectedly."),
+                }
+            });
+        });
+    }
+    let legacy = gtk::Button::with_label("Use :5555");
+    let wireless = gtk::Button::with_label("Use wireless port");
+    wireless.set_sensitive(false);
+    let modern_port = std::rc::Rc::new(std::cell::Cell::new(None::<u16>));
+    {
+        let port = connect_port.clone();
+        legacy.connect_clicked(move |_| port.set_text("5555"));
+        let (port, known) = (connect_port.clone(), modern_port.clone());
+        wireless.connect_clicked(move |_| {
+            if let Some(value) = known.get() {
+                port.set_text(&value.to_string());
+            }
+        });
+    }
+    {
+        let (pair_ip, ip, pair_port, connect_port, result, wireless, modern_port) = (
+            pair_ip.clone(),
+            ip.clone(),
+            pair_port.clone(),
+            connect_port.clone(),
+            result.clone(),
+            wireless.clone(),
+            modern_port.clone(),
+        );
+        discover.connect_clicked(move |button| {
+            let pair_host = pair_ip.text().trim().to_string();
+            let host = ip.text().trim().to_string();
+            if pair_host.parse::<std::net::IpAddr>().is_err()
+                || host.parse::<std::net::IpAddr>().is_err()
+            {
+                result.set_text("Enter valid IP addresses in the Pair and Connect rows.");
+                return;
+            }
+            let device = match profiles::active_profile() {
+                Ok(value) => value,
+                Err(error) => {
+                    result.set_text(&format!("Cannot read selected device: {error}"));
+                    return;
+                }
+            };
+            button.set_sensitive(false);
+            result.set_text(
+                "Checking legacy :5555, mDNS and the selected device's wireless-port property...",
+            );
+            let (button, pair_ip, ip, pair_port, connect_port, result, wireless, modern_port) = (
+                button.clone(),
+                pair_ip.clone(),
+                ip.clone(),
+                pair_port.clone(),
+                connect_port.clone(),
+                result.clone(),
+                wireless.clone(),
+                modern_port.clone(),
+            );
+            glib::spawn_future_local(async move {
+                let expected_id = device.id.clone();
+                let (query_pair, query_host) = (pair_host.clone(), host.clone());
+                let outcome = gio::spawn_blocking(move || {
+                    pairing_fields::discover(&query_pair, &query_host, &device.id)
+                })
+                .await;
+                button.set_sensitive(true);
+                if pair_ip.text().trim() != pair_host
+                    || ip.text().trim() != host
+                    || profiles::active_profile()
+                        .ok()
+                        .map(|device| device.id)
+                        .as_deref()
+                        != Some(expected_id.as_str())
+                {
+                    result.set_text("Device or IP changed; check results were not applied.");
+                    return;
+                }
+                match outcome {
+                    Ok(Ok(report)) => {
+                        if let [port] = report.pairing.as_slice() {
+                            pair_port.set_text(&port.to_string());
+                        }
+                        modern_port.set(report.modern);
+                        wireless.set_sensitive(report.modern_available && report.modern.is_some());
+                        if report.modern_available {
+                            if let Some(port) = report.modern {
+                                connect_port.set_text(&port.to_string());
+                            }
+                        } else if report.legacy_available {
+                            connect_port.set_text("5555");
+                        }
+                        result.set_text(&report.summary);
+                    }
+                    Ok(Err(error)) => result.set_text(&format!("Port check failed: {error}")),
+                    Err(_) => result.set_text("Port-check task failed unexpectedly."),
+                }
+            });
+        });
+    }
+    {
+        let (ip, port, result, status) = (
+            ip.clone(),
+            connect_port.clone(),
+            result.clone(),
+            status.clone(),
+        );
+        connect.connect_clicked(move |button| {
+            let device = match profiles::active_profile() {
+                Ok(value) => value,
+                Err(error) => {
+                    result.set_text(&format!("Cannot read selected device: {error}"));
+                    return;
+                }
+            };
+            let addr = match pairing_fields::address(&ip.text(), &port.text()) {
+                Ok(value) => value,
+                Err(error) => {
+                    result.set_text(error);
+                    return;
+                }
+            };
+            button.set_sensitive(false);
+            result.set_text(&format!("Connecting {} to {addr}...", device.name));
+            let (button, result, status) = (button.clone(), result.clone(), status.clone());
+            glib::spawn_future_local(async move {
+                let outcome = gio::spawn_blocking(move || -> std::io::Result<String> {
+                    let out = adb_all(&["connect", &addr]);
+                    let connected = run("adb", &["devices"]).lines().skip(1).any(|line| {
+                        let mut fields = line.split_whitespace();
+                        fields.next() == Some(addr.as_str()) && fields.next() == Some("device")
+                    });
+                    if !connected {
+                        return Ok(out);
+                    }
+                    let legacy = addr
+                        .parse::<std::net::SocketAddr>()
+                        .is_ok_and(|value| value.port() == 5555);
+                    profiles::update_device_settings(
+                        &device.id,
+                        &[
+                            ("LAST_CONNECT", &addr),
+                            ("WIFI", &addr),
+                            (
+                                if legacy {
+                                    "LEGACY_ADDR"
+                                } else {
+                                    "WIRELESS_ADDR"
+                                },
+                                &addr,
+                            ),
+                        ],
+                    )?;
+                    sessions::restart_if_running(&device.id)?;
+                    Ok(format!("{out}\nSaved for {}.", device.name))
+                })
+                .await;
+                button.set_sensitive(true);
+                match outcome {
+                    Ok(Ok(text)) => result.set_text(&text),
+                    Ok(Err(error)) => result.set_text(&format!("Connect or save failed: {error}")),
+                    Err(_) => result.set_text("Connect task failed unexpectedly."),
+                }
+                clear_message(&status);
+            });
+        });
+    }
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    for button in [&pair, &discover, &connect] {
+        buttons.append(button);
+    }
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    root.append(&gtk::Label::new(Some("Wireless pairing / connection")));
+    for port in [&pair_port, &connect_port] {
+        port.set_width_chars(6);
+        port.set_max_width_chars(6);
+        port.set_hexpand(false);
+    }
+    for host in [&pair_ip, &ip] {
+        host.set_width_chars(15);
+        host.set_max_width_chars(15);
+        host.set_hexpand(false);
+    }
+    pair_port.set_placeholder_text(Some("Port"));
+    connect_port.set_placeholder_text(Some("Port"));
+    for (name, host, port) in [
+        ("Pair", &pair_ip, &pair_port),
+        ("Connect", &ip, &connect_port),
+    ] {
+        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let label = gtk::Label::new(Some(name));
+        label.set_xalign(0.0);
+        label.set_width_chars(7);
+        line.append(&label);
+        line.append(host);
+        line.append(port);
+        root.append(&line);
+    }
+    root.append(&code);
+    root.append(&buttons);
+    let choices = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    choices.append(&legacy);
+    choices.append(&wireless);
+    root.append(&choices);
+    root.append(&result);
+    root
+}
+
+fn login_row() -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let picker = gtk::ComboBoxText::new();
+    picker.append(Some("none"), "None — do not start a device at login");
+    let result = gtk::Label::new(None);
+    result.set_wrap(true);
+    result.set_xalign(0.0);
+
+    match profiles::DeviceStore::load_or_migrate() {
+        Ok(store) => {
+            for device in &store.devices {
+                picker.append(Some(&device.id), &device.name);
+            }
+        }
+        Err(e) => result.set_text(&format!("Cannot list startup devices: {e}")),
+    }
+
+    let save = gtk::Button::with_label("Save startup choice");
+    picker.set_sensitive(false);
+    save.set_sensitive(false);
+    {
+        let (p, r, button) = (picker.clone(), result.clone(), save.clone());
+        glib::spawn_future_local(async move {
+            match gio::spawn_blocking(sessions::startup_device).await {
+                Ok(Ok(id)) => {
+                    p.set_active_id(Some(id.as_deref().unwrap_or("none")));
+                }
+                Ok(Err(e)) => r.set_text(&format!("Cannot read startup preference: {e}")),
+                Err(_) => r.set_text("Startup preference check failed."),
+            }
+            p.set_sensitive(true);
+            button.set_sensitive(true);
+        });
+    }
+    {
+        let (p, r) = (picker.clone(), result.clone());
+        save.connect_clicked(move |button| {
+            let Some(id) = p.active_id() else {
+                return;
+            };
+            let id = id.to_string();
+            button.set_sensitive(false);
+            p.set_sensitive(false);
+            r.set_text("Saving startup preference...");
+            let (button, p, r) = (button.clone(), p.clone(), r.clone());
+            glib::spawn_future_local(async move {
+                let outcome = gio::spawn_blocking(move || {
+                    sessions::set_startup_device(if id == "none" {
+                        None
+                    } else {
+                        Some(id.as_str())
+                    })
+                })
+                .await;
+                button.set_sensitive(true);
+                p.set_sensitive(true);
+                match outcome {
+                    Ok(Ok(())) => {
+                        r.set_text("Startup choice saved. Current sessions are unchanged.")
+                    }
+                    Ok(Err(e)) => r.set_text(&format!("Cannot save startup choice: {e}")),
+                    Err(_) => r.set_text("Startup preference task failed unexpectedly."),
+                }
+            });
+        });
+    }
+
+    b.append(&gtk::Label::new(Some("Device to start at login")));
+    b.append(&picker);
+    b.append(&save);
+    b.append(&result);
+    b
+}
+
+fn recover(label: &gtk::Label) {
+    let device = match profiles::active_profile() {
+        Ok(device) => device,
+        Err(e) => {
+            label.set_text(&format!("Cannot read selected device: {e}"));
+            return;
+        }
+    };
+    let label = label.clone();
+    label.set_text(&format!("Recovering {}...", device.name));
+    glib::spawn_future_local(async move {
+        let outcome = gio::spawn_blocking(move || -> std::io::Result<()> {
+            sessions::stop(&device.id)?;
+            sessions::start(&device.id)
+        })
+        .await;
+        match outcome {
+            Ok(Ok(())) => clear_message(&label),
+            Ok(Err(e)) => label.set_text(&format!("Recovery failed: {e}")),
+            Err(_) => label.set_text("Recovery task failed unexpectedly."),
+        }
+    });
+}
+
+fn stop_all_sessions(label: &gtk::Label) {
+    let label = label.clone();
+    label.set_text("Stopping all device sessions...");
+    glib::spawn_future_local(async move {
+        let outcome = gio::spawn_blocking(sessions::stop_all).await;
+        match outcome {
+            Ok(Ok(())) => clear_message(&label),
+            Ok(Err(e)) => label.set_text(&format!("Could not stop all sessions: {e}")),
+            Err(_) => label.set_text("Stop-all task failed unexpectedly."),
+        }
+    });
+}
+
+fn load_log(tv: &gtk::TextView) {
+    let device = match profiles::active_profile() {
+        Ok(device) => device,
+        Err(e) => {
+            tv.buffer()
+                .set_text(&format!("Cannot read selected device: {e}"));
+            return;
+        }
+    };
+    let unit = match sessions::unit(&device.id) {
+        Ok(unit) => unit,
+        Err(e) => {
+            tv.buffer().set_text(&e.to_string());
+            return;
+        }
+    };
+    let tv = tv.clone();
+    glib::spawn_future_local(async move {
+        let text = gio::spawn_blocking(move || {
+            run(
+                "journalctl",
+                &[
+                    "--user",
+                    "-u",
+                    &unit,
+                    "-n",
+                    "100",
+                    "--no-pager",
+                    "-o",
+                    "cat",
+                ],
+            )
+        })
+        .await
+        .unwrap_or_else(|_| "Log task failed unexpectedly.".into());
+        tv.buffer().set_text(&text);
+        let mut end = tv.buffer().end_iter();
+        let _ = tv.scroll_to_iter(&mut end, 0.0, false, 0.0, 0.0);
+    });
+}
+
+fn log_window() {
+    let tv = gtk::TextView::new();
+    tv.set_editable(false);
+    tv.set_cursor_visible(false);
+    tv.set_monospace(true);
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_vexpand(true);
+    sw.set_child(Some(&tv));
+    let btn = gtk::Button::with_label("Refresh");
+    {
+        let t = tv.clone();
+        btn.connect_clicked(move |_| load_log(&t));
+    }
+    let bx = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    bx.set_margin_top(6);
+    bx.set_margin_bottom(6);
+    bx.set_margin_start(6);
+    bx.set_margin_end(6);
+    bx.append(&btn);
+    bx.append(&sw);
+    let win = gtk::Window::builder()
+        .title("Selected device log")
+        .default_width(800)
+        .default_height(500)
+        .child(&bx)
+        .build();
+    load_log(&tv);
+    win.present();
+}
+
+fn log_box() -> gtk::Expander {
+    let tv = gtk::TextView::new();
+    tv.set_editable(false);
+    tv.set_cursor_visible(false);
+    tv.set_monospace(true);
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_min_content_height(150);
+    sw.set_has_frame(true);
+    sw.set_child(Some(&tv));
+    let btn = gtk::Button::with_label("Refresh");
+    let copy_btn = gtk::Button::with_label("Copy all");
+    let pop_btn = gtk::Button::with_label("Pop out");
+    {
+        let t = tv.clone();
+        btn.connect_clicked(move |_| load_log(&t));
+        let t = tv.clone();
+        copy_btn.connect_clicked(move |_| {
+            let b = t.buffer();
+            let text = b.text(&b.start_iter(), &b.end_iter(), false);
+            t.clipboard().set_text(text.as_str());
+        });
+        pop_btn.connect_clicked(|_| log_window());
+    }
+    let btns = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    btns.set_homogeneous(true);
+    btns.append(&btn);
+    btns.append(&copy_btn);
+    btns.append(&pop_btn);
+    let inner = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    inner.append(&btns);
+    inner.append(&sw);
+    let exp = gtk::Expander::new(Some("Log"));
+    exp.set_child(Some(&inner));
+    exp.connect_expanded_notify(move |e| {
+        if e.is_expanded() {
+            load_log(&tv);
+        }
+    });
+    exp
+}
+
+fn finish_device_selection(
+    picker: gtk::ComboBoxText,
+    result: gtk::Label,
+    status: gtk::Label,
+    guard: std::rc::Rc<std::cell::Cell<bool>>,
+    previous: String,
+    target: String,
+    legacy_running: bool,
+    action: &'static str,
+) {
+    if action == "cancel" {
+        guard.set(true);
+        picker.set_active_id(Some(&previous));
+        guard.set(false);
+        picker.set_sensitive(true);
+        result.set_text("Selection unchanged.");
+        return;
+    }
+
+    let window = picker
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok());
+    result.set_text("Applying session choice...");
+    glib::spawn_future_local(async move {
+        let old = previous.clone();
+        let new = target.clone();
+        let outcome = gio::spawn_blocking(move || -> std::io::Result<()> {
+            match action {
+                "switch" => sessions::switch_to(&new)?,
+                "both" => {
+                    if legacy_running {
+                        let stopped = Command::new("systemctl")
+                            .args(["--user", "stop", UNIT])
+                            .status()?;
+                        if !stopped.success() {
+                            return Err(std::io::Error::other("Could not stop the legacy engine"));
+                        }
+                        sessions::start(&old)?;
+                    }
+                    sessions::start(&new)?;
+                }
+                _ => {}
+            }
+
+            profiles::with_store(|store| {
+                if !store.devices.iter().any(|device| device.id == new) {
+                    return Err(std::io::Error::other("Device profile disappeared"));
+                }
+                store.active_device = new;
+                Ok(())
+            })
+        })
+        .await;
+
+        match outcome {
+            Ok(Ok(())) => {
+                if let Some(window) = window
+                    && let Some(app) = window.application()
+                {
+                    app.activate();
+                    window.close();
+                }
+            }
+            other => {
+                let message = match other {
+                    Ok(Err(e)) => format!("Could not apply session choice: {e}"),
+                    _ => "Session task failed unexpectedly.".into(),
+                };
+                result.set_text(&message);
+                guard.set(true);
+                picker.set_active_id(Some(&previous));
+                guard.set(false);
+                picker.set_sensitive(true);
+                clear_message(&status);
+            }
+        }
+    });
+}
+
+fn request_device_selection(
+    picker: gtk::ComboBoxText,
+    result: gtk::Label,
+    status: gtk::Label,
+    guard: std::rc::Rc<std::cell::Cell<bool>>,
+    target: String,
+) {
+    let previous = match profiles::active_profile() {
+        Ok(device) => device.id,
+        Err(e) => {
+            result.set_text(&format!("Cannot read selected device: {e}"));
+            return;
+        }
+    };
+    if previous == target {
+        return;
+    }
+
+    picker.set_sensitive(false);
+    result.set_text("Checking running sessions...");
+    glib::spawn_future_local(async move {
+        let outcome = gio::spawn_blocking(|| {
+            sessions::running().map(|running| {
+                let legacy = run("systemctl", &["--user", "is-active", UNIT]) == "active";
+                (running, legacy)
+            })
+        })
+        .await;
+
+        let (running, legacy_running) = match outcome {
+            Ok(Ok(state)) => state,
+            other => {
+                let message = match other {
+                    Ok(Err(e)) => format!("Cannot check sessions: {e}"),
+                    _ => "Session check failed unexpectedly.".into(),
+                };
+                result.set_text(&message);
+                guard.set(true);
+                picker.set_active_id(Some(&previous));
+                guard.set(false);
+                picker.set_sensitive(true);
+                return;
+            }
+        };
+
+        if running.contains(&target) || (running.is_empty() && !legacy_running) {
+            finish_device_selection(
+                picker,
+                result,
+                status,
+                guard,
+                previous,
+                target,
+                legacy_running,
+                "view",
+            );
+            return;
+        }
+
+        let dialog = gtk::Dialog::builder()
+            .title("Switch device or run together?")
+            .modal(true)
+            .default_width(420)
+            .build();
+        if let Some(parent) = picker
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+        {
+            dialog.set_transient_for(Some(&parent));
+        }
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog.add_button("Switch", gtk::ResponseType::Other(1));
+        dialog.add_button("Run together", gtk::ResponseType::Other(2));
+
+        let message = gtk::Label::new(Some(
+            "Another device session is running.\n\n\
+             Switch stops the other sessions and starts this device.\n\
+             Run together keeps the other sessions and starts this device too.",
+        ));
+        message.set_wrap(true);
+        message.set_xalign(0.0);
+        message.set_margin_top(16);
+        message.set_margin_bottom(16);
+        message.set_margin_start(16);
+        message.set_margin_end(16);
+        dialog.content_area().append(&message);
+
+        dialog.connect_response(move |dialog, response| {
+            let action = match response {
+                gtk::ResponseType::Other(1) => "switch",
+                gtk::ResponseType::Other(2) => "both",
+                _ => "cancel",
+            };
+            dialog.close();
+            finish_device_selection(
+                picker.clone(),
+                result.clone(),
+                status.clone(),
+                guard.clone(),
+                previous.clone(),
+                target.clone(),
+                legacy_running,
+                action,
+            );
+        });
+        dialog.present();
+    });
+}
+
+fn confirm_device_removal(button: &gtk::Button, result: &gtk::Label) {
+    let device = match profiles::active_profile() {
+        Ok(device) => device,
+        Err(e) => {
+            result.set_text(&format!("Cannot read selected device: {e}"));
+            return;
+        }
+    };
+
+    let window = button
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok());
+    let dialog = gtk::Dialog::builder()
+        .title("Remove device?")
+        .modal(true)
+        .default_width(420)
+        .build();
+    if let Some(window) = window.as_ref() {
+        dialog.set_transient_for(Some(window));
+    }
+    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+    let remove = dialog.add_button("Remove device", gtk::ResponseType::Accept);
+    remove.add_css_class("destructive-action");
+
+    let text = gtk::Label::new(Some(&format!(
+        "Remove “{}”?\n\n\
+         Its running session will be stopped and its saved profile removed.\n\
+         If it is the startup favorite, automatic startup for it will be disabled.\n\n\
+         The physical device and its ADB pairing will not be changed.",
+        device.name
+    )));
+    text.set_wrap(true);
+    text.set_xalign(0.0);
+    text.set_margin_top(16);
+    text.set_margin_bottom(16);
+    text.set_margin_start(16);
+    text.set_margin_end(16);
+    dialog.content_area().append(&text);
+
+    let (button, result) = (button.clone(), result.clone());
+    dialog.connect_response(move |dialog, response| {
+        dialog.close();
+        if response != gtk::ResponseType::Accept {
+            return;
+        }
+
+        button.set_sensitive(false);
+        result.set_text("Removing selected device...");
+        let (button, result, window, id) = (
+            button.clone(),
+            result.clone(),
+            window.clone(),
+            device.id.clone(),
+        );
+        glib::spawn_future_local(async move {
+            let outcome = gio::spawn_blocking(move || sessions::remove_device(&id)).await;
+            match outcome {
+                Ok(Ok(())) => {
+                    if let Some(window) = window
+                        && let Some(app) = window.application()
+                    {
+                        app.activate();
+                        window.close();
+                    }
+                }
+                Ok(Err(e)) => {
+                    button.set_sensitive(true);
+                    result.set_text(&format!("Cannot remove device: {e}"));
+                }
+                Err(_) => {
+                    button.set_sensitive(true);
+                    result.set_text("Device-removal task failed unexpectedly.");
+                }
+            }
+        });
+    });
+    dialog.present();
+}
+
+struct DeviceControls {
+    picker: gtk::ComboBoxText,
+    add: gtk::Button,
+    remove: gtk::Button,
+    result: gtk::Label,
+}
+
+fn device_controls(status: &gtk::Label) -> DeviceControls {
+    let picker = gtk::ComboBoxText::new();
+    picker.set_hexpand(true);
+    let result = gtk::Label::new(None);
+    result.set_xalign(0.0);
+    result.set_wrap(true);
+
+    match profiles::DeviceStore::load_or_migrate() {
+        Ok(store) => {
+            for device in &store.devices {
+                picker.append(Some(&device.id), &device.name);
+            }
+            picker.set_active_id(Some(&store.active_device));
+        }
+        Err(e) => {
+            result.set_text(&format!("Cannot load devices: {e}"));
+        }
+    }
+
+    {
+        let (r, st) = (result.clone(), status.clone());
+        let guard = std::rc::Rc::new(std::cell::Cell::new(false));
+        picker.connect_changed(move |picker| {
+            if guard.get() {
+                return;
+            }
+            let Some(id) = picker.active_id() else {
+                return;
+            };
+            request_device_selection(
+                picker.clone(),
+                r.clone(),
+                st.clone(),
+                guard.clone(),
+                id.to_string(),
+            );
+        });
+    }
+
+    let add = gtk::Button::with_label("Add device");
+    {
+        let picker = picker.clone();
+        add.connect_clicked(move |button| {
+            let parent = button.root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok());
+            let dialog = gtk::Dialog::builder()
+                .title("Add device")
+                .modal(true)
+                .default_width(400)
+                .build();
+            if let Some(parent) = parent.as_ref() {
+                dialog.set_transient_for(Some(parent));
+            }
+            dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+            dialog.add_button("Add & select", gtk::ResponseType::Accept);
+
+            let fields = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            fields.set_margin_top(12);
+            fields.set_margin_bottom(12);
+            fields.set_margin_start(12);
+            fields.set_margin_end(12);
+
+            let name = gtk::Entry::new();
+            name.set_placeholder_text(Some("Device name"));
+            let usb = gtk::Entry::new();
+            usb.set_placeholder_text(Some("USB serial"));
+            let wireless = gtk::Entry::new();
+            wireless.set_placeholder_text(Some("Wireless debugging IP:port"));
+            let legacy = gtk::Entry::new();
+            legacy.set_placeholder_text(Some("Legacy IP:5555"));
+            let error = gtk::Label::new(None);
+            error.set_wrap(true);
+            error.set_xalign(0.0);
+
+            let instructions = gtk::Label::new(Some(
+                "Enter at least one connection below. Once one is filled, \
+                 the others are optional.\n\
+                 For first-time setup, USB is recommended. Enable USB debugging \
+                 and authorize this computer on the device."
+            ));
+            instructions.set_xalign(0.0);
+            instructions.set_wrap(true);
+
+            for entry in [&usb, &wireless, &legacy] {
+                let (u, w, l) = (usb.clone(), wireless.clone(), legacy.clone());
+                entry.connect_changed(move |_| {
+                    let has_usb = !u.text().trim().is_empty();
+                    let has_wireless = !w.text().trim().is_empty();
+                    let has_legacy = !l.text().trim().is_empty();
+
+                    u.set_placeholder_text(Some(
+                        if has_wireless || has_legacy {
+                            "USB serial (optional)"
+                        } else {
+                            "USB serial"
+                        }
+                    ));
+                    w.set_placeholder_text(Some(
+                        if has_usb || has_legacy {
+                            "Wireless debugging IP:port (optional)"
+                        } else {
+                            "Wireless debugging IP:port"
+                        }
+                    ));
+                    l.set_placeholder_text(Some(
+                        if has_usb || has_wireless {
+                            "Legacy IP:5555 (optional)"
+                        } else {
+                            "Legacy IP:5555"
+                        }
+                    ));
+                });
+            }
+
+            fields.append(&instructions);
+
+            let discover = gtk::Button::with_label("Discover devices");
+            let found = gtk::ComboBoxText::new();
+            found.set_hexpand(true);
+            found.set_visible(false);
+
+            let discovered = std::rc::Rc::new(std::cell::RefCell::new(
+                Vec::<discovery::DiscoveredDevice>::new()
+            ));
+
+            {
+                let devices = discovered.clone();
+                let (n, u, w, l, e) = (
+                    name.clone(), usb.clone(), wireless.clone(),
+                    legacy.clone(), error.clone()
+                );
+                found.connect_changed(move |combo| {
+                    let Some(index) = combo.active() else { return; };
+                    let Some(device) = devices.borrow().get(index as usize).cloned()
+                        else { return; };
+
+                    if let Some(saved) = device.saved_name.as_ref() {
+                        e.set_text(&format!(
+                            "Already saved as “{saved}”. Select it in the main Device list."
+                        ));
+                        n.set_text("");
+                        u.set_text("");
+                        w.set_text("");
+                        l.set_text("");
+                        return;
+                    }
+
+                    if n.text().trim().is_empty() {
+                        n.set_text(if device.model.is_empty() {
+                            &device.identity
+                        } else {
+                            &device.model
+                        });
+                    }
+                    u.set_text(&device.usb);
+                    w.set_text(&device.wireless);
+                    l.set_text(&device.legacy);
+
+                    if device.usb.is_empty()
+                        && device.wireless.is_empty()
+                        && device.legacy.is_empty() {
+                        e.set_text(
+                            "Device detected, but its connection address could not \
+                             be resolved. Enter an address manually or connect USB."
+                        );
+                    } else {
+                        e.set_text("Connection fields filled. Review the name, then Add & select.");
+                    }
+                });
+            }
+
+            {
+                let devices = discovered.clone();
+                let (f, e) = (found.clone(), error.clone());
+                discover.connect_clicked(move |button| {
+                    button.set_sensitive(false);
+                    e.set_text("Discovering authorized, connected devices...");
+                    let (button, devices, f, e) = (
+                        button.clone(), devices.clone(), f.clone(), e.clone()
+                    );
+                    glib::spawn_future_local(async move {
+                        let outcome = gio::spawn_blocking(discovery::scan).await;
+                        button.set_sensitive(true);
+                        f.remove_all();
+                        devices.borrow_mut().clear();
+
+                        match outcome {
+                            Ok(Ok(list)) => {
+                                for device in &list {
+                                    let title = if device.model.is_empty() {
+                                        device.identity.clone()
+                                    } else {
+                                        format!("{} — {}", device.model, device.identity)
+                                    };
+                                    let description = match device.saved_name.as_ref() {
+                                        Some(saved) => format!(
+                                            "{title} — Already saved: {saved}"
+                                        ),
+                                        None => format!("{title} — New device"),
+                                    };
+                                    f.append_text(&description);
+                                }
+                                let empty = list.is_empty();
+                                *devices.borrow_mut() = list;
+                                f.set_visible(!empty);
+                                e.set_text(if empty {
+                                    "No authorized connected devices found. Connect USB \
+                                     and approve debugging, or pair and connect wirelessly."
+                                } else {
+                                    "Choose a new device below. Existing profiles are marked Already saved."
+                                });
+                            }
+                            Ok(Err(err)) => {
+                                f.set_visible(false);
+                                e.set_text(&format!("Discovery failed: {err}"));
+                            }
+                            Err(_) => {
+                                f.set_visible(false);
+                                e.set_text("Discovery task failed unexpectedly. Try Discover devices again.");
+                            }
+                        }
+                    });
+                });
+            }
+
+            fields.append(&discover);
+            fields.append(&found);
+
+            fields.append(&name);
+            fields.append(&usb);
+            fields.append(&wireless);
+            fields.append(&legacy);
+            fields.append(&add_device_pairing::row(&wireless));
+            fields.append(&error);
+            dialog.content_area().append(&fields);
+
+            let picker = picker.clone();
+            dialog.connect_response(move |dialog, response| {
+                if response != gtk::ResponseType::Accept {
+                    dialog.close();
+                    return;
+                }
+
+                let name = name.text().trim().to_string();
+                let usb = usb.text().trim().to_string();
+                let wireless = wireless.text().trim().to_string();
+                let legacy = legacy.text().trim().to_string();
+
+                if name.is_empty() {
+                    error.set_text("Enter a device name.");
+                    return;
+                }
+                if usb.is_empty() && wireless.is_empty() && legacy.is_empty() {
+                    error.set_text("Enter a USB serial or a connection address.");
+                    return;
+                }
+                if usb.chars().any(char::is_whitespace) {
+                    error.set_text("USB serial must not contain whitespace.");
+                    return;
+                }
+                for (address, is_legacy) in [(&wireless, false), (&legacy, true)] {
+                    if address.is_empty() {
+                        continue;
+                    }
+                    match address.parse::<std::net::SocketAddr>() {
+                        Ok(addr) if addr.port() != 0
+                            && (if is_legacy {
+                                addr.port() == 5555
+                            } else {
+                                addr.port() != 5555
+                            }) => {}
+                        _ => {
+                            error.set_text(
+                                "Use an IP:port address. Legacy requires port 5555; \
+                                 wireless debugging requires its current non-5555 port."
+                            );
+                            return;
+                        }
+                    }
+                }
+
+                let stamp = match std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH) {
+                    Ok(value) => value.as_nanos(),
+                    Err(e) => {
+                        error.set_text(&e.to_string());
+                        return;
+                    }
+                };
+                let id = format!("device-{stamp}");
+                let wifi = if wireless.is_empty() {
+                    legacy.clone()
+                } else {
+                    wireless.clone()
+                };
+
+                let settings = std::collections::HashMap::from([
+                    ("USB".into(), usb),
+                    ("WIFI".into(), wifi),
+                    ("WIRELESS_ADDR".into(), wireless.clone()),
+                    ("LAST_CONNECT".into(), wireless),
+                    ("LEGACY_ADDR".into(), legacy),
+                    ("LAST_WIFI".into(), String::new()),
+                    ("TRANSPORT_MODE".into(), "auto".into()),
+                ]);
+                let saved = profiles::with_store(|store| {
+                    for existing in &store.devices {
+                        let duplicate_usb = settings.get("USB")
+                            .filter(|serial| !serial.is_empty())
+                            .is_some_and(|serial| existing.settings.get("USB") == Some(serial));
+                        let duplicate_address = ["WIFI", "WIRELESS_ADDR", "LEGACY_ADDR"]
+                            .iter()
+                            .filter_map(|key| settings.get(*key))
+                            .filter(|address| !address.is_empty())
+                            .any(|address| {
+                                ["WIFI", "WIRELESS_ADDR", "LEGACY_ADDR", "LAST_CONNECT", "LAST_WIFI"]
+                                    .iter()
+                                    .filter_map(|key| existing.settings.get(*key))
+                                    .any(|saved| saved == address)
+                            });
+                        if duplicate_usb || duplicate_address {
+                            return Err(std::io::Error::new(
+                                std::io::ErrorKind::AlreadyExists,
+                                format!("Device or endpoint already saved as “{}”", existing.name),
+                            ));
+                        }
+                    }
+                    let first = store.devices.is_empty();
+                    if first {
+                        store.active_device = id.clone();
+                    }
+                    store.devices.push(profiles::DeviceProfile {
+                        id: id.clone(),
+                        name: name.clone(),
+                        settings,
+                    });
+                    Ok(first)
+                });
+
+                match saved {
+                    Ok(first) => {
+                        let parent = dialog.transient_for();
+                        dialog.close();
+                        if first {
+                            if let Some(window) = parent
+                                && let Some(app) = window.application()
+                            {
+                                app.activate();
+                                window.close();
+                            }
+                        } else {
+                            picker.append(Some(&id), &name);
+                            picker.set_active_id(Some(&id));
+                        }
+                    }
+                    Err(e) => error.set_text(&format!("Cannot save device: {e}")),
+                }
+            });
+            dialog.present();
+        });
+    }
+
+    let remove = gtk::Button::with_label("Remove selected device");
+    remove.add_css_class("destructive-action");
+    match profiles::DeviceStore::load().map(|store| store.devices.len()) {
+        Ok(count) => {
+            remove.set_sensitive(count > 1);
+            if count <= 1 {
+                remove
+                    .set_tooltip_text(Some("Add another device before removing the last profile."));
+            }
+        }
+        Err(_) => remove.set_sensitive(false),
+    }
+    {
+        let r = result.clone();
+        remove.connect_clicked(move |button| confirm_device_removal(button, &r));
+    }
+
+    DeviceControls {
+        picker,
+        add,
+        remove,
+        result,
+    }
+}
+
+fn main() -> glib::ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--remember-companion") {
+        let [_, _, id, usb, digest] = args.as_slice() else {
+            return glib::ExitCode::FAILURE;
+        };
+        if let Err(error) = companion::remember(id, usb, digest) {
+            eprintln!("{error}");
+            return glib::ExitCode::FAILURE;
+        }
+        return glib::ExitCode::SUCCESS;
+    }
+    if args.get(1).map(String::as_str) == Some("--companion") {
+        let [_, _, id, binding, command] = args.as_slice() else {
+            return glib::ExitCode::FAILURE;
+        };
+        let response = companion::request(id, binding, command)
+            .unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
+        println!("{response}");
+        return glib::ExitCode::SUCCESS;
+    }
+    if args.iter().any(|a| a == "--supervise") {
+        let device_id = args
+            .iter()
+            .position(|a| a == "--device")
+            .and_then(|i| args.get(i + 1))
+            .cloned();
+        engine::run(device_id);
+    }
+    let app = adw::Application::builder()
+        .application_id("local.cpyshare.control")
+        .build();
+    app.connect_startup(|_| dashboard::install_style());
+    app.connect_activate(dashboard::show);
+    app.run()
+}

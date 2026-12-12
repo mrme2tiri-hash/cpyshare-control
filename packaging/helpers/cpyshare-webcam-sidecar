@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+SERIAL="${SCRCPY_SERIAL:-}"
+V4L2_SINK="${CPYSHARE_WEBCAM_SINK:-}"
+if [[ ! "$V4L2_SINK" =~ ^/dev/video[0-9]+$ || ! -c "$V4L2_SINK" ]]; then
+    echo "A provisioned CPYSHARE_WEBCAM_SINK is required." >&2
+    exit 78
+fi
+
+if [[ -z "$SERIAL" ]]; then
+    echo "SCRCPY_SERIAL is not set; refusing to start webcam sidecar." >&2
+    exit 78
+fi
+
+adb start-server
+
+if ! adb devices | awk -v s="$SERIAL" 'NR>1 && $1 == s && $2 == "device" { found=1 } END { exit !found }'; then
+    echo "Selected device is not connected: $SERIAL" >&2
+    exit 1
+fi
+
+args=(
+    -s "$SERIAL"
+    "--window-title=${CPYSHARE_DEVICE_NAME:-Android} Webcam"
+    --video-source=camera
+    --camera-size=640x480
+    --camera-fps=30
+    --video-codec=h264
+    --video-bit-rate=4M
+    --no-audio
+    --no-control
+    "--v4l2-sink=$V4L2_SINK"
+)
+
+if [[ -n "${WEBCAM_CAMERA_ID:-}" ]]; then
+    args+=(--camera-id="$WEBCAM_CAMERA_ID")
+else
+    args+=(--camera-facing="${WEBCAM_FACING:-front}")
+fi
+
+if [[ -n "${WEBCAM_ORIENTATION:-}" ]]; then
+    args+=(--capture-orientation="$WEBCAM_ORIENTATION")
+fi
+
+if [[ "${WEBCAM_PREVIEW:-0}" != "1" ]]; then
+    args+=(--no-playback)
+fi
+
+exec scrcpy "${args[@]}"

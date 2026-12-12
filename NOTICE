@@ -1,0 +1,6 @@
+cpyshare control
+Copyright 2026 cpyshare control contributors
+
+This project integrates scrcpy by Genymobile, Romain Vimont and contributors,
+and Audio Share by mkckr0 and contributors. See CONTRIBUTORS.md and the
+license files in third_party/ for their respective notices.

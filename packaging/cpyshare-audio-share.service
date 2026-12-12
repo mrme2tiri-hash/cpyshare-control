@@ -1,0 +1,18 @@
+[Unit]
+Description=cpyshare control optional PC audio output
+After=pipewire.service pipewire-pulse.service wireplumber.service graphical-session.target
+BindsTo=cpyshare-companion.service
+After=cpyshare-companion.service
+PartOf=graphical-session.target
+
+[Service]
+Environment="PATH=%h/.local/lib/cpyshare-control/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Type=notify
+ExecStartPre=%h/.local/bin/cpyshare-companion require
+ExecStart=%h/.local/bin/cpyshare-audio-share
+Restart=no
+KillMode=mixed
+TimeoutStartSec=16
+TimeoutStopSec=10
+NoNewPrivileges=yes
+UMask=0077

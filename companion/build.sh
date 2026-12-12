@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Standalone Android build, no Gradle repository or Android Studio project required.
+set -euo pipefail
+umask 077
+cd -- "$(dirname -- "$(readlink -f -- "$0")")"
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}
+platform="$sdk/platforms/android-35/android.jar"
+tools="$sdk/build-tools/35.0.0"
+if [[ ! -f $platform || ! -x $tools/d8 ]]; then
+    echo 'Install Android SDK platform 35 and build-tools 35.0.0. See docs/audio-share.md.' >&2
+    exit 1
+fi
+for tool in java javac keytool zip; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
+done
+mkdir -p build
+work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/classes" "$work/dex"
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" android/src/local/tablet/companion/*.java
+"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "$work"/classes/local/tablet/companion/*.class
+"$tools/aapt2" compile --dir android/res -o "$work/res.zip"
+"$tools/aapt2" link "$work/res.zip" -I "$platform" --manifest android/AndroidManifest.xml -o "$work/base.apk"
+zip -qj "$work/base.apk" "$work/dex/classes.dex"
+"$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
+# Keep the development signing key off Git and reuse it for local updates.
+keys="${XDG_DATA_HOME:-$HOME/.local/share}/cpyshare-control"
+# Existing developers can sign an in-place update with the original key.
+legacy="${XDG_DATA_HOME:-$HOME/.local/share}/tablet-gui"
+if [[ ! -f "$keys/companion-debug.p12" && -f "$legacy/companion-debug.p12" ]]; then
+    keys=$legacy
+fi
+mkdir -p "$keys"
+if [[ ! -f "$keys/companion-debug.p12" ]]; then
+    keytool -genkeypair -storetype PKCS12 -keystore "$keys/companion-debug.p12" -storepass android \
+        -alias companion -keyalg RSA -keysize 3072 -validity 3650 -dname "CN=Local cpyshare control"
+fi
+"$tools/apksigner" sign --ks "$keys/companion-debug.p12" --ks-pass pass:android --ks-key-alias companion \
+    --out "$work/signed.apk" "$work/aligned.apk"
+"$tools/apksigner" verify --verbose "$work/signed.apk"
+mv -f "$work/signed.apk" build/cpyshare-companion.apk
+sha256sum build/cpyshare-companion.apk

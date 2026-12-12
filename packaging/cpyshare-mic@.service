@@ -1,0 +1,15 @@
+[Unit]
+Description=cpyshare control · Android microphone for cpyshare-control device %i
+After=pipewire.service wireplumber.service
+Wants=pipewire.service
+
+[Service]
+Environment="PATH=%h/.local/lib/cpyshare-control/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Type=simple
+ExecStart=%h/.local/bin/cpyshare-mic-instance %i
+Restart=on-failure
+RestartSec=3
+SuccessExitStatus=143
+KillMode=control-group
+TimeoutStopSec=10
+TimeoutStopFailureMode=terminate

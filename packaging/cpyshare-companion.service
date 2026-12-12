@@ -1,0 +1,15 @@
+[Unit]
+Description=cpyshare control paired Android companion
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Environment="PATH=%h/.local/lib/cpyshare-control/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+Type=exec
+EnvironmentFile=-%t/cpyshare-control-pair.env
+ExecStart=%h/.local/bin/cpyshare-companion serve
+RuntimeDirectory=cpyshare-control-companion
+RuntimeDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStopSec=10

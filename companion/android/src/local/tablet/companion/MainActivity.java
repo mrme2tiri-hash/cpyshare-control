@@ -1,0 +1,640 @@
+package local.tablet.companion;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.content.res.Configuration;
+import android.view.WindowInsetsController;
+import android.content.pm.PackageManager;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.view.View;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.net.Socket;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.json.JSONArray;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
+
+/** Remote for the single cpyshare control profile approved on the PC. */
+public final class MainActivity extends Activity {
+    private static final String[] THEMES = {"System", "Light", "Dark"};
+    private int themeChoice;
+    private int ink, muted, accent, actionText, cardColor, soft, page, errorColor;
+    private Button appearance;
+
+    private void applyTheme() {
+        themeChoice = getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
+        if (themeChoice < 0 || themeChoice >= THEMES.length) themeChoice = 0;
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        boolean dark = themeChoice == 2 || (themeChoice == 0 && night);
+        setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        ink = dark ? 0xffeef3fc : 0xff172335;
+        muted = dark ? 0xffb3c2d7 : 0xff52647a;
+        accent = dark ? 0xff86beff : 0xff1266c5;
+        actionText = dark ? 0xff0a213c : 0xffffffff;
+        cardColor = dark ? 0xff182332 : 0xffffffff;
+        soft = dark ? 0xff27364b : 0xffedf2fa;
+        page = dark ? 0xff0e1621 : 0xfff4f6fb;
+        errorColor = dark ? 0xffffb69d : 0xff9f371d;
+    }
+
+    private void styleBars() {
+        boolean light = actionText == 0xffffffff;
+        getWindow().setStatusBarColor(page);
+        getWindow().setNavigationBarColor(page);
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = decor.getWindowInsetsController();
+            if (controller != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(light ? mask : 0, mask);
+                return;
+            }
+        }
+        decor.setSystemUiVisibility(light ?
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+    }
+
+    private void chooseTheme() {
+        dialog = new AlertDialog.Builder(this).setTitle("Appearance")
+                .setSingleChoiceItems(THEMES, themeChoice, (d, index) -> {
+                    d.dismiss();
+                    if (index == themeChoice || busy) return;
+                    getSharedPreferences("appearance", MODE_PRIVATE).edit().putInt("theme", index).apply();
+                    recreate();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private LinearLayout pairing, controls;
+    private EditText code;
+    private TextView transport, title, summary, message, audioStatus, streamStatus, serverStatus, networkWarning;
+    private String launchTransport = "";
+    private Button pair, paste, recover, custom, forget;
+    private final Map<String, Toggle> switches = new LinkedHashMap<>();
+    private final Map<String, Button> choices = new LinkedHashMap<>();
+    private int port, generation;
+    private boolean busy, polling, online;
+    private String token, fingerprint;
+    private JSONObject state;
+    private AlertDialog dialog;
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+
+    private LinearLayout box(LinearLayout parent, boolean card) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        if (card) {
+            row.setBackground(shape(cardColor, 18));
+            row.setPadding(dp(18), dp(12), dp(18), dp(12));
+        }
+        if (parent != null) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(12);
+            parent.addView(row, lp);
+        }
+        return row;
+    }
+
+    private TextView label(LinearLayout parent, String text, int size, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(text);
+        v.setTextColor(color);
+        v.setTextSize(size);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        v.setPadding(0, dp(5), 0, dp(5));
+        parent.addView(v);
+        return v;
+    }
+
+    private Button button(LinearLayout row, String name, View.OnClickListener action) {
+        Button b = new Button(this);
+        b.setText(name);
+        b.setTextSize(14);
+        b.setAllCaps(false);
+        b.setTextColor(actionText);
+        b.setBackground(shape(accent, 12));
+        b.setMinWidth(dp(60));
+        b.setMinimumWidth(dp(60));
+        b.setOnClickListener(action);
+        row.addView(b, new LinearLayout.LayoutParams(-1, dp(48)));
+        return b;
+    }
+
+    private final class Toggle {
+        final Button off, on;
+
+        Toggle(LinearLayout parent, String name, String key) {
+            LinearLayout row = box(parent, false);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView title = label(row, name, 16, ink, true);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            off = button(row, "OFF", v -> choose(key, false));
+            on = button(row, "ON", v -> choose(key, true));
+            for (Button b : new Button[]{off, on}) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(48));
+                lp.leftMargin = dp(4);
+                b.setLayoutParams(lp);
+                b.setContentDescription(name + " " + b.getText());
+            }
+            switches.put(key, this);
+            show(false, false);
+        }
+
+        void show(boolean enabled, boolean value) {
+            for (Button b : new Button[]{off, on}) {
+                boolean selected = (b == on) == value;
+                b.setEnabled(enabled && !selected);
+                b.setSelected(selected);
+                b.setTextColor(selected ? actionText : muted);
+                b.setBackground(shape(selected ? (value ? accent : muted) : soft, 12));
+                b.setAlpha(enabled ? 1f : .55f);
+            }
+        }
+    }
+
+    @Override public void onCreate(Bundle bundle) {
+        applyTheme();
+        super.onCreate(bundle);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(page);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout body = box(null, false);
+        body.setPadding(dp(18), dp(28), dp(18), dp(32));
+        scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
+        scroll.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, h) -> {
+            int width = Math.min(dp(560), c - a - v.getPaddingLeft() - v.getPaddingRight());
+            if (width > 0 && body.getLayoutParams().width != width) {
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) body.getLayoutParams();
+                lp.width = width;
+                body.setLayoutParams(lp);
+            }
+        });
+        LinearLayout header = line(body);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        transport = label(header, "PAIRING", 14, accent, true);
+        transport.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        appearance = button(header, "Theme · " + THEMES[themeChoice], v -> chooseTheme());
+        appearance.setTextColor(accent);
+        appearance.setBackground(shape(soft, 12));
+        appearance.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(48)));
+        title = label(body, "cpyshare control", 28, ink, true);
+        summary = label(body, "", 16, muted, false);
+        networkWarning = label(body, "", 14, errorColor, true);
+        networkWarning.setVisibility(View.GONE);
+        message = label(body, "", 15, errorColor, false);
+        message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+
+        forget = button(body, "Forget this session", v -> {
+            dialog = new AlertDialog.Builder(this).setTitle("Forget this session?")
+                    .setMessage("This stops audio playback on this device. On the PC, disconnect the old session and choose Pair device over USB or Wi-Fi.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Forget", (d, which) -> endSession()).show();
+        });
+        pairing = box(body, true);
+        label(pairing, "Pair with your PC", 20, ink, true);
+        label(pairing, "Connect over USB or Wireless debugging. On the PC, select Preferences → Share → Pair device. Copy the eight digits and paste them here.", 15, muted, false);
+        code = new EditText(this);
+        code.setHint("Pairing code");
+        code.setTextColor(ink);
+        code.setHintTextColor(muted);
+        code.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        code.setSingleLine(true);
+        code.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(8)});
+        code.setSaveEnabled(false);
+        code.setOnEditorActionListener((v, action, event) -> {
+            boolean enter = event != null && (event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                    || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER);
+            if (!enter && action != EditorInfo.IME_ACTION_DONE) return false;
+            if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) submitCode();
+            return true;
+        });
+        pairing.addView(code);
+        LinearLayout actions = line(pairing);
+        paste = half(actions, "Paste code", v -> pasteCode());
+        pair = half(actions, "Pair", v -> submitCode());
+        summary.setFocusableInTouchMode(true);
+
+        controls = box(body, false);
+        LinearLayout session = box(controls, true);
+        label(session, "PC mirror", 19, ink, true);
+        new Toggle(session, "Session", "mirror");
+        label(session, "Changing these options can reopen the video window. You’ll be asked first.", 14, muted, false);
+        new Toggle(session, "Cursor", "cursor");
+        new Toggle(session, "Device screen", "screen");
+        new Toggle(session, "Fullscreen", "fullscreen");
+        new Toggle(session, "Borderless", "borderless");
+        label(session, "Cursor ON shows the Android pointer. Fullscreen takes priority over Borderless.", 14, muted, false);
+
+        LinearLayout sound = box(controls, true);
+        label(sound, "Audio Share", 19, ink, true);
+        serverStatus = label(sound, "", 14, muted, false);
+        new Toggle(sound, "Share on PC", "share");
+        new Toggle(sound, "PC → device", "audio");
+        audioStatus = label(sound, "", 14, muted, false);
+
+        LinearLayout capture = box(controls, true);
+        label(capture, "Capture on PC", 19, ink, true);
+        label(capture, "The mirror stays open. Camera settings restart an active webcam.", 14, muted, false);
+        new Toggle(capture, "Microphone", "mic");
+        new Toggle(capture, "Webcam", "webcam");
+        new Toggle(capture, "PC preview · 20 s", "preview");
+        LinearLayout camera = box(capture, false);
+        fold(capture, "Camera settings", camera);
+        optionRow(camera, "camera", "Front", "Back");
+        optionRow(camera, "rotate", "0°", "90°", "180°", "270°");
+        new Toggle(camera, "Mirror left/right", "reflect");
+        new Toggle(camera, "Flip top/bottom", "flip");
+
+        LinearLayout stream = box(controls, true);
+        label(stream, "Streaming", 19, ink, true);
+        label(stream, "These shared PC settings restart a running scrcpy session. Changes while stopped apply on the next start.", 14, muted, false);
+        new Toggle(stream, "Video and input", "video");
+        new Toggle(stream, "Play device audio on PC", "playback");
+        optionRow(stream, "preset", "Latency", "Quality");
+        streamStatus = label(stream, "", 14, muted, false);
+        custom = button(stream, "Edit stream settings", v -> editStream());
+        recover = button(box(controls, false), "Restart scrcpy for this device", v -> command("recover"));
+        setContentView(scroll);
+        // Android 11+ needs the window's decor view before looking up the insets controller.
+        styleBars();
+        begin(getIntent());
+    }
+
+    private LinearLayout line(LinearLayout parent) {
+        LinearLayout row = box(parent, false);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        return row;
+    }
+
+    private Button half(LinearLayout row, String name, View.OnClickListener action) {
+        Button b = button(row, name, action);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+        if (row.getChildCount() > 1) lp.leftMargin = dp(6);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void fold(LinearLayout parent, String name, LinearLayout content) {
+        content.setVisibility(View.GONE);
+        Button toggle = button(box(parent, false), name, v -> {
+            boolean open = content.getVisibility() == View.VISIBLE;
+            content.setVisibility(open ? View.GONE : View.VISIBLE);
+            ((Button)v).setText(open ? name : "Hide camera settings");
+        });
+        toggle.setTextColor(accent);
+        toggle.setBackground(shape(soft, 12));
+        parent.removeView(content);
+        parent.addView(content);
+    }
+
+    private void optionRow(LinearLayout parent, String key, String... options) {
+        LinearLayout row = line(parent);
+        for (String name : options) {
+            String cmd = key + "." + name.toLowerCase(java.util.Locale.ROOT).replace("°", "");
+            choices.put(cmd, half(row, name, v -> command(cmd)));
+        }
+    }
+
+    private void editStream() {
+        JSONArray values = state.optJSONArray("stream");
+        if (values == null) return;
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout form = box(null, true);
+        scroll.addView(form);
+        String[] names = {"Max size (px)", "Max FPS", "Video bitrate (4M)", "Audio bitrate (128K)", "Audio buffer (ms)"};
+        EditText[] fields = new EditText[names.length];
+        for (int i = 0; i < fields.length; i++) {
+            label(form, names[i], 14, muted, true);
+            EditText field = fields[i] = new EditText(this);
+            field.setSingleLine(true);
+            field.setTextColor(ink);
+            field.setInputType(i == 2 || i == 3 ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    : InputType.TYPE_CLASS_NUMBER);
+            field.setText(values.optString(i));
+            form.addView(field);
+        }
+        dialog = new AlertDialog.Builder(this).setTitle("Shared stream settings").setView(scroll)
+                .setNegativeButton("Cancel", null).setPositiveButton("Review", null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String[] parts = new String[fields.length];
+            String[] patterns = {"[0-9]{1,5}", "[0-9]{1,3}", "[0-9]{1,8}[KkMm]?", "[0-9]{1,8}[KkMm]?", "[0-9]{1,4}"};
+            for (int i = 0; i < fields.length; i++) {
+                parts[i] = fields[i].getText().toString().trim();
+                if (!parts[i].matches(patterns[i])) {
+                    fields[i].setError("Check this value");
+                    return;
+                }
+            }
+            dialog.dismiss();
+            command("stream." + String.join(",", parts));
+        });
+    }
+
+    private void pasteCode() {
+        ClipData clip = getSystemService(ClipboardManager.class).getPrimaryClip();
+        CharSequence raw = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+        String digits = raw == null ? "" : raw.toString().trim();
+        if (!digits.matches("[0-9]{8}")) {
+            message.setText("Copy the eight digits on the PC. In scrcpy, you can also paste into the field with Ctrl+V.");
+            return;
+        }
+        code.setText(digits);
+        code.setSelection(8);
+        message.setText("");
+        hideKeyboard();
+    }
+
+    private void hideKeyboard() {
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(code.getWindowToken(), 0);
+        code.clearFocus();
+        summary.requestFocus();
+    }
+
+    private void submitCode() {
+        if (busy || port == 0 || token != null) return;
+        String digits = code.getText().toString();
+        if (!digits.matches("[0-9]{8}")) {
+            message.setText("Enter all eight digits.");
+            return;
+        }
+        hideKeyboard();
+        request("pair " + digits, null);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.hasExtra("port")) {
+            setIntent(intent);
+            begin(intent);
+        }
+    }
+
+    private void begin(Intent intent) {
+        final int revision = ++generation;
+        if (dialog != null) dialog.dismiss();
+        busy = true;
+        polling = online = false;
+        token = null;
+        state = null;
+        port = 0;
+        launchTransport = "";
+        title.setText("cpyshare control");
+        code.setText("");
+        message.setText("");
+        summary.setText("Checking the PC link…");
+        render();
+        int launchPort = intent.getIntExtra("port", 0);
+        String pin = intent.getStringExtra("fingerprint");
+        boolean launch = launchPort >= 35000 && launchPort < 55000 && pin != null && pin.matches("[0-9a-f]{64}");
+        worker.execute(() -> {
+            String[] saved = SessionStore.load(getApplicationContext());
+            boolean restore = saved != null && (!launch || (launchPort == Integer.parseInt(saved[0]) && pin.equals(saved[1])));
+            if (launch && !restore) SessionStore.clear(getApplicationContext());
+            ui.post(() -> {
+                if (revision != generation) return;
+                busy = false;
+                if (restore) {
+                    port = Integer.parseInt(saved[0]);
+                    fingerprint = saved[1];
+                    token = saved[2];
+                    summary.setText("Reconnecting to your PC…");
+                    command("status");
+                } else {
+                    if (launch) {
+                        stopService(new Intent(this, SpeakerService.class));
+                        port = launchPort;
+                        fingerprint = pin;
+                        String route = intent.getStringExtra("transport");
+                        launchTransport = "legacy".equals(route) ? "Legacy 5555"
+                                : "unverified".equals(route) ? "Unverified Wi-Fi"
+                                : "wifi".equals(route) ? "Wi-Fi" : "USB";
+                    }
+                    summary.setText(launch ? launchTransport + " link ready to pair" : "Start pairing on the PC over USB or Wi-Fi.");
+                }
+                render();
+            });
+        });
+    }
+
+    private void choose(String key, boolean value) {
+        if (!key.equals("audio")) {
+            command(key + (value ? ".on" : ".off"));
+        } else if (value) {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+            }
+            startForegroundService(new Intent(this, SpeakerService.class)
+                    .putExtra("port", port).putExtra("token", token).putExtra("fingerprint", fingerprint));
+        } else {
+            stopService(new Intent(this, SpeakerService.class));
+        }
+    }
+
+    private void command(String cmd) {
+        if (token != null && (online || cmd.equals("status"))) request(token + " " + cmd, cmd);
+    }
+
+    private void endSession() {
+        launchTransport = "";
+        generation++;
+        token = null;
+        port = 0;
+        state = null;
+        online = polling = busy = false;
+        SessionStore.clear(getApplicationContext());
+        stopService(new Intent(this, SpeakerService.class));
+        title.setText("cpyshare control");
+        summary.setText("Session ended. Choose Pair device on the PC.");
+        message.setText("");
+        render();
+    }
+
+    private void renderAudio() {
+        boolean ready = !busy && online && state != null && state.optBoolean("share");
+        switches.get("audio").show(ready || SpeakerService.active, SpeakerService.active);
+        audioStatus.setText(SpeakerService.status);
+    }
+
+    private void render() {
+        boolean paired = token != null;
+        forget.setVisibility(paired && !online && !polling ? View.VISIBLE : View.GONE);
+        pairing.setVisibility(paired ? View.GONE : View.VISIBLE);
+        controls.setVisibility(paired && state != null ? View.VISIBLE : View.GONE);
+        pair.setEnabled(!busy && port != 0);
+        paste.setEnabled(!busy && port != 0);
+        code.setEnabled(!busy && port != 0);
+        pair.setText(busy && port != 0 ? "Pairing…" : "Pair");
+        appearance.setEnabled(!busy);
+        String route = paired && state != null ? state.optString("transport") : launchTransport;
+        transport.setText(!paired ? "PAIRING" : online && state != null
+                ? "cpyshare control  ·  " + route : "Reconnecting…");
+        boolean legacy = "Legacy 5555".equals(route);
+        boolean warn = legacy || "Unverified Wi-Fi".equals(route);
+        networkWarning.setVisibility(warn ? View.VISIBLE : View.GONE);
+        if (warn) {
+            networkWarning.setText((legacy ? "Legacy ADB on port 5555 is unencrypted. "
+                    : "ADB encryption could not be verified. ")
+                    + "Use only a secure network you control. Avoid public, shared or someone else’s Wi-Fi.");
+        }
+        if (state != null) {
+            title.setText(state.optString("name"));
+            if (online) summary.setText(state.optString("status"));
+            boolean enabled = online && !busy;
+            for (Map.Entry<String, Toggle> item : switches.entrySet()) {
+                String key = item.getKey();
+                if (key.equals("audio")) continue;
+                boolean allowed = enabled;
+                if (key.equals("borderless")) allowed &= !state.optBoolean("fullscreen");
+                if (key.equals("preview")) allowed &= state.optBoolean("webcam");
+                if (key.equals("share")) allowed &= state.optBoolean("server") || state.optBoolean("share");
+                item.getValue().show(allowed, state.optBoolean(key));
+            }
+            for (Map.Entry<String, Button> item : choices.entrySet()) {
+                String key = item.getKey().split("[.]")[0];
+                String value = state.optString(key.equals("rotate") ? "rotation" : key);
+                boolean selected = item.getKey().equals(key + "." + value);
+                Button b = item.getValue();
+                b.setEnabled(enabled && !selected);
+                b.setSelected(selected);
+                b.setBackground(shape(selected ? accent : soft, 12));
+                b.setTextColor(selected ? actionText : muted);
+            }
+            JSONArray stream = state.optJSONArray("stream");
+            if (stream != null) streamStatus.setText(stream.optString(0) + " px · " + stream.optString(1)
+                    + " FPS · " + stream.optString(2) + " video · " + stream.optString(3)
+                    + " audio · " + stream.optString(4) + " ms");
+            serverStatus.setText(state.optBoolean("server") ? "Choose cpyshare Speakers for the app on the PC. Both controls work while mirroring."
+                    : "Run ./install-audio-share.sh on the PC to enable playback.");
+            custom.setEnabled(enabled);
+            recover.setEnabled(enabled && state.optBoolean("mirror"));
+            recover.setAlpha(recover.isEnabled() ? 1f : .45f);
+        }
+        renderAudio();
+    }
+
+    private void confirm(String cmd, String explanation) {
+        if (isFinishing() || isDestroyed()) return;
+        dialog = new AlertDialog.Builder(this).setTitle("Apply change?").setMessage(explanation)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Apply", (d, which) -> command("confirm." + cmd)).show();
+    }
+
+    private void request(String text, String cmd) {
+        boolean poll = "status".equals(cmd);
+        if (busy || (poll && polling)) return;
+        if (poll) polling = true;
+        else {
+            busy = true;
+            message.setText("");
+            render();
+        }
+        final int requestPort = port;
+        final String pin = fingerprint;
+        final int session = generation;
+        worker.execute(() -> {
+            try (Socket socket = Link.socket(pin)) {
+                JSONObject data = Link.send(socket, requestPort, text);
+                if (cmd == null && data.has("token"))
+                    SessionStore.save(getApplicationContext(), requestPort, pin, data.getString("token"));
+                ui.post(() -> {
+                    if (session != generation) return;
+                    if (poll) polling = false;
+                    else busy = false;
+                    online = true;
+                    if (data.has("token")) {
+                        hideKeyboard();
+                        token = data.optString("token");
+                        code.setText("");
+                        summary.setText("Paired. Loading controls…");
+                        command("status");
+                    } else if (data.has("confirm")) {
+                        confirm(cmd, data.optString("confirm"));
+                    } else {
+                        state = data;
+                    }
+                    render();
+                });
+            } catch (Exception error) {
+                ui.post(() -> {
+                    if (session != generation) return;
+                    if (poll) polling = false;
+                    else busy = false;
+                    if (error instanceof Link.Rejected && ((Link.Rejected)error).expired) {
+                        endSession();
+                        return;
+                    } else if (token != null && !(error instanceof Link.Rejected)) {
+                        online = false;
+                        summary.setText("Reconnecting over USB or Wi-Fi… If the PC session ended, choose Pair device on the PC.");
+                        if (!poll) message.setText("Reply lost. Check the setting after reconnection.");
+                    } else {
+                        String detail = error instanceof Link.Rejected ? error.getMessage()
+                                : "Could not reach the PC. Disconnect and choose Pair device again on the PC.";
+                        message.setText(detail);
+                        if (!poll && token != null) Toast.makeText(this, detail, Toast.LENGTH_LONG).show();
+                    }
+                    render();
+                });
+            }
+        });
+    }
+
+    private final Runnable tick = new Runnable() {
+        int count;
+        public void run() {
+            if (!busy && !polling && token != null && count++ % 4 == 0) command("status");
+            renderAudio();
+            ui.postDelayed(this, 500);
+        }
+    };
+
+    @Override protected void onResume() { super.onResume(); tick.run(); }
+    @Override protected void onPause() { ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onDestroy() {
+        generation++;
+        if (dialog != null) dialog.dismiss();
+        worker.shutdownNow();
+        ui.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+}

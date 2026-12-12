@@ -1,0 +1,88 @@
+package local.tablet.companion;
+
+import static org.junit.Assert.*;
+
+import android.content.Context;
+import android.content.Intent;
+import android.view.View;
+import android.widget.TextView;
+import java.util.ArrayList;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
+
+/** Exercise both sides of the Android 11 switch to WindowInsetsController. */
+@RunWith(RobolectricTestRunner.class)
+@Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
+public class LaunchTest {
+    private static View find(View root, String text) {
+        ArrayList<View> matches = new ArrayList<>();
+        root.findViewsWithText(matches, text, View.FIND_VIEWS_WITH_TEXT);
+        for (View view : matches) {
+            if (view instanceof TextView && text.contentEquals(((TextView) view).getText())) return view;
+        }
+        return null;
+    }
+
+    private static void checkScreen(MainActivity activity, String route, String theme) throws Exception {
+        View root = activity.findViewById(android.R.id.content);
+        String status = route != null ? route + " link ready to pair" : "Start pairing on the PC over USB or Wi-Fi.";
+        // SessionStore reads on a worker thread and posts its result to the UI.
+        long deadline = System.nanoTime() + 2_000_000_000L;
+        while (find(root, status) == null && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+            ShadowLooper.idleMainLooper();
+        }
+        assertFalse(activity.isFinishing());
+        assertNotNull(status, find(root, status));
+        assertNotNull(find(root, "Theme · " + theme));
+        assertEquals(route != null, find(root, "Pair").isEnabled());
+        ArrayList<View> warnings = new ArrayList<>();
+        root.findViewsWithText(warnings, "someone else’s Wi-Fi", View.FIND_VIEWS_WITH_TEXT);
+        assertEquals("Legacy 5555".equals(route) || "Unverified Wi-Fi".equals(route),
+                warnings.stream().anyMatch(View::isShown));
+    }
+
+    private static void launch(boolean usb, int choice, String theme) throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("appearance", Context.MODE_PRIVATE).edit().putInt("theme", choice).commit();
+        Intent icon = new Intent(context, MainActivity.class)
+                .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        Intent pair = new Intent(context, MainActivity.class)
+                .putExtra("port", 40200).putExtra("fingerprint", "0".repeat(64));
+        try (ActivityController<MainActivity> controller =
+                     Robolectric.buildActivity(MainActivity.class, usb ? pair : icon).setup()) {
+            checkScreen(controller.get(), usb ? "USB" : null, theme);
+            if (!usb) {
+                // Pair device also needs to work while the singleTop activity is already open.
+                controller.newIntent(pair);
+                checkScreen(controller.get(), "USB", theme);
+            }
+        }
+    }
+
+    @Test public void wirelessAndLegacyPairing() throws Exception {
+        Intent pairing = new Intent(RuntimeEnvironment.getApplication(), MainActivity.class)
+                .putExtra("port", 40200).putExtra("fingerprint", "0".repeat(64));
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(
+                MainActivity.class, new Intent(pairing).putExtra("transport", "wifi")).setup()) {
+            checkScreen(controller.get(), "Wi-Fi", "System");
+            controller.newIntent(new Intent(pairing).putExtra("transport", "legacy"));
+            checkScreen(controller.get(), "Legacy 5555", "System");
+            controller.newIntent(new Intent(pairing).putExtra("transport", "unverified"));
+            checkScreen(controller.get(), "Unverified Wi-Fi", "System");
+            controller.newIntent(new Intent(pairing).putExtra("transport", "usb"));
+            checkScreen(controller.get(), "USB", "System");
+        }
+    }
+
+    @Test public void appIcon() throws Exception { launch(false, 0, "System"); }
+    @Test public void usbPairing() throws Exception { launch(true, 0, "System"); }
+    @Test public void savedLightMode() throws Exception { launch(true, 1, "Light"); }
+    @Test public void savedDarkMode() throws Exception { launch(false, 2, "Dark"); }
+}

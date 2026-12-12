@@ -1,0 +1,31 @@
+/target/
+*.bak
+*.bak[0-9]*
+
+# Local source backups
+*.before-*
+
+/companion/build/
+__pycache__/
+
+# Private settings, diagnostics and local signing material
+.env
+.env.*
+env
+devices.json
+webcams.json
+link.json
+adbkey*
+*.p12
+*.jks
+*.keystore
+*.key
+*.pem
+*.log
+*.core
+core
+core.[0-9]*
+*.apk.idsig
+*.zip
+/.vscode/
+/.idea/
