@@ -57,7 +57,9 @@ If a private copy was installed, verify it in the desktop terminal.
 "$HOME/.local/lib/cpyshare-control/bin/adb" help | grep 'pair HOST'
 ```
 
-If pairing still fails because an older ADB server is running, close other Android tools and end any active debugging sessions first. The following commands interrupt **all ADB connections on this PC**.
+If pairing reports `unknown host service`, an older server may still be running even after updating the client. USB and legacy connections can still work. Stop mirrors and close other Android tools. Choose **Restart ADB** when prompted in either pairing screen. This disconnects **all ADB sessions on this PC**. Choose **Cancel** to keep them running. If you configured a custom ADB server, update it manually.
+
+To restart the private copy from a terminal instead, close cpyshare control and other Android tools first. The following commands interrupt **all ADB connections on this PC**.
 
 ```bash
 "$HOME/.local/lib/cpyshare-control/bin/adb" kill-server

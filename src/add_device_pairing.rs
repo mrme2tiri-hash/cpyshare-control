@@ -22,8 +22,72 @@ fn adb(args: &[&str], timeout: &str) -> io::Result<Output> {
         .output()
 }
 
-fn pair(ip: &str, address: &str, code: &str) -> io::Result<Option<String>> {
-    let output = adb(&["pair", address, code], "15s")?;
+fn unsupported_server(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("unknown host service")
+}
+
+fn restart_server() -> io::Result<()> {
+    for command in ["kill-server", "start-server"] {
+        if !adb(&[command], "10s")?.status.success() {
+            return Err(io::Error::other(format!(
+                "ADB {command} failed. Close other Android tools and restart ADB from the terminal."
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn offer_restart(result: &gtk::Label) -> io::Result<()> {
+    let Some(parent) = result
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    else {
+        return Err(io::Error::other(
+            "The running ADB server does not support pairing.",
+        ));
+    };
+    if [
+        "ADB_SERVER_SOCKET",
+        "ANDROID_ADB_SERVER_ADDRESS",
+        "ANDROID_ADB_SERVER_PORT",
+    ]
+    .iter()
+    .any(|key| std::env::var_os(key).is_some())
+    {
+        return Err(io::Error::other(
+            "The configured ADB server does not support pairing. Update that server manually.",
+        ));
+    }
+    let dialog = gtk::MessageDialog::builder()
+        .transient_for(&parent).modal(true).destroy_with_parent(true)
+        .text("Restart the ADB server?")
+        .secondary_text("The running ADB server did not recognize wireless pairing. Restarting it with cpyshare’s ADB will disconnect all ADB sessions on this PC, including USB and scrcpy. Close other Android tools first.")
+        .build();
+    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+    dialog.add_button("Restart ADB", gtk::ResponseType::Accept);
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let response = dialog.run_future().await;
+    dialog.close();
+    if response != gtk::ResponseType::Accept {
+        return Err(io::Error::other(
+            "Pairing failed. The running ADB server does not support pairing. Restart cancelled.",
+        ));
+    }
+    result.set_text("Restarting ADB…");
+    gio::spawn_blocking(restart_server)
+        .await
+        .map_err(|_| io::Error::other("ADB restart task failed."))??;
+    Err(io::Error::other(
+        "ADB restarted. Open a fresh pairing dialog on Android, enter its new port and code, then press Pair again.",
+    ))
+}
+
+pub async fn pair_code(result: &gtk::Label, address: String, code: String) -> io::Result<()> {
+    let (output, code) =
+        gio::spawn_blocking(move || (adb(&["pair", &address, &code], "15s"), code))
+            .await
+            .map_err(|_| io::Error::other("Pairing task failed unexpectedly."))?;
+    let output = output?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
@@ -38,7 +102,10 @@ fn pair(ip: &str, address: &str, code: &str) -> io::Result<Option<String>> {
         if text.contains("unknown command pair") {
             return Err(io::Error::other(crate::OLD_ADB));
         }
-        let detail = text.trim().replace(code, "[redacted]");
+        if unsupported_server(&text) {
+            return offer_restart(result).await;
+        }
+        let detail = text.trim().replace(&code, "[redacted]");
         return Err(io::Error::other(if detail.is_empty() {
             "Pairing failed. Check the pairing IP, port and code.".to_string()
         } else {
@@ -48,6 +115,10 @@ fn pair(ip: &str, address: &str, code: &str) -> io::Result<Option<String>> {
             )
         }));
     }
+    Ok(())
+}
+
+fn connection_address(ip: &str) -> io::Result<Option<String>> {
     let advertised = adb(&["mdns", "services"], "3s")
         .ok()
         .filter(|output| output.status.success())
@@ -135,7 +206,10 @@ pub fn row(wireless: &gtk::Entry) -> gtk::Expander {
             let (weak_form, result, wireless, code) =
                 (weak_form.clone(), result.clone(), wireless.clone(), code.clone());
             glib::spawn_future_local(async move {
-                let outcome = gio::spawn_blocking(move || pair(&host, &address, &secret)).await;
+                let outcome = match pair_code(&result, address, secret).await {
+                    Ok(()) => gio::spawn_blocking(move || connection_address(&host)).await,
+                    Err(error) => Ok(Err(error)),
+                };
                 let Some(form) = weak_form.upgrade() else { return; };
                 if form.root().is_none() { return; }
                 form.set_sensitive(true);
@@ -175,6 +249,15 @@ pub fn row(wireless: &gtk::Entry) -> gtk::Expander {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_prompt_for_incompatible_server() {
+        assert!(unsupported_server("adb: error: unknown host service"));
+        assert!(!unsupported_server("adb: unknown command pair"));
+        assert!(!unsupported_server(
+            "Failed: Wrong password or connection was dropped"
+        ));
+        assert!(!unsupported_server("Connection refused"));
+    }
     #[test]
     fn pairing_input_keeps_pairing_port() {
         assert_eq!(

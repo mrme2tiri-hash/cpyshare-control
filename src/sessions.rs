@@ -258,12 +258,6 @@ pub fn remove_device(device_id: &str) -> io::Result<()> {
                 "Device profile does not exist",
             ));
         }
-        if store.devices.len() <= 1 {
-            return Err(io::Error::other(
-                "Cannot remove the last device. Add another device first.",
-            ));
-        }
-
         let dir = crate::profiles::directory()?;
         std::fs::copy(
             dir.join("devices.json"),
@@ -271,10 +265,7 @@ pub fn remove_device(device_id: &str) -> io::Result<()> {
         )?;
 
         systemctl(&["disable", "--now", &name])?;
-        store.devices.retain(|device| device.id != device_id);
-        if store.active_device == device_id {
-            store.active_device = store.devices[0].id.clone();
-        }
+        forget_profile(store, device_id);
         Ok(())
     })?;
 
@@ -285,4 +276,39 @@ pub fn remove_device(device_id: &str) -> io::Result<()> {
         eprintln!("Profile removed, but status cleanup failed: {e}");
     }
     Ok(())
+}
+
+fn forget_profile(store: &mut crate::profiles::DeviceStore, id: &str) {
+    store.devices.retain(|device| device.id != id);
+    if store.active_device == id {
+        store.active_device = store
+            .devices
+            .first()
+            .map(|device| device.id.clone())
+            .unwrap_or_default();
+    }
+}
+
+#[test]
+fn removal_selects_a_remaining_device_or_returns_to_setup() {
+    use crate::profiles::{DeviceProfile, DeviceStore};
+    let mut store = DeviceStore {
+        version: 1,
+        active_device: "second".into(),
+        devices: ["first", "second", "third"]
+            .into_iter()
+            .map(|id| DeviceProfile {
+                id: id.into(),
+                name: id.into(),
+                settings: Default::default(),
+            })
+            .collect(),
+    };
+    forget_profile(&mut store, "third");
+    assert_eq!(store.active_device, "second");
+    forget_profile(&mut store, "second");
+    assert_eq!(store.active().unwrap().id, "first");
+    forget_profile(&mut store, "first");
+    assert!(store.devices.is_empty() && store.active_device.is_empty());
+    store.validate().unwrap();
 }

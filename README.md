@@ -83,6 +83,8 @@ Run `python3 -I uninstall.py` to remove the app. Add `--purge` to **permanently 
 
 **Network safety.** USB has priority. Starting a mirror over USB also prepares legacy ADB port 5555 for automatic fallback. Legacy ADB is unencrypted. Only use it on a secure network you control. We strongly advise against using it on someone else’s Wi-Fi or on public or shared networks. Prefer Android Wireless debugging or USB.
 
+To forget a device, choose **Preferences → Device → Remove selected device** and confirm. Removing the last profile returns you to the first-device screen. This stops its mirror and leaves Android’s ADB authorization intact. The app keeps a local recovery copy in `~/.config/cpyshare-control/devices.before-remove.json` until the next removal.
+
 ## Session controls
 
 - **Cursor ON** captures the mouse and shows the Android pointer. Tap **Alt** or **Super** to release it. **OFF** keeps the pointer on Linux and allows clicks and drags in the mirror.

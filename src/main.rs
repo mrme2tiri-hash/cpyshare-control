@@ -438,28 +438,23 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                     return;
                 }
             };
-            let code = code.text().trim().to_string();
-            if code.len() != 6 || !code.bytes().all(|c| c.is_ascii_digit()) {
+            let secret = code.text().trim().to_string();
+            if secret.len() != 6 || !secret.bytes().all(|c| c.is_ascii_digit()) {
                 result.set_text("Enter the six-digit pairing code shown on the device.");
                 return;
             }
             button.set_sensitive(false);
             result.set_text("Pairing...");
-            let (button, result) = (button.clone(), result.clone());
+            let (button, result, code) = (button.clone(), result.clone(), code.clone());
             glib::spawn_future_local(async move {
-                let out = gio::spawn_blocking(move || {
-                    let text = adb_all(&["pair", &addr, &code]);
-                    if text.contains("unknown command pair") {
-                        OLD_ADB.to_string()
-                    } else {
-                        text.replace(&code, "[redacted]")
-                    }
-                })
-                .await;
+                let outcome = add_device_pairing::pair_code(&result, addr, secret).await;
                 button.set_sensitive(true);
-                match out {
-                    Ok(text) => result.set_text(&text),
-                    Err(_) => result.set_text("Pairing task failed unexpectedly."),
+                match outcome {
+                    Ok(()) => {
+                        code.set_text("");
+                        result.set_text("Paired. Use the connection port on Android’s Wireless debugging screen to connect.");
+                    }
+                    Err(error) => result.set_text(&error.to_string()),
                 }
             });
         });
@@ -1528,16 +1523,6 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
 
     let remove = gtk::Button::with_label("Remove selected device");
     remove.add_css_class("destructive-action");
-    match profiles::DeviceStore::load().map(|store| store.devices.len()) {
-        Ok(count) => {
-            remove.set_sensitive(count > 1);
-            if count <= 1 {
-                remove
-                    .set_tooltip_text(Some("Add another device before removing the last profile."));
-            }
-        }
-        Err(_) => remove.set_sensitive(false),
-    }
     {
         let r = result.clone();
         remove.connect_clicked(move |button| confirm_device_removal(button, &r));
