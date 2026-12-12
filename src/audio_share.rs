@@ -85,13 +85,32 @@ impl State {
         if self.running {
             "Sharing cpyshare Speakers. Turn on PC → device in the companion to listen."
         } else if !self.server {
-            "To enable playback, run ./install-audio-share.sh in the project folder."
+            "Download the Audio Share server from GitHub to this PC (x86-64 Linux)."
         } else if self.ready() {
             "Ready. Turn on playback here, then on the device."
         } else {
             "Playback unlocks after installation and pairing."
         }
     }
+}
+
+// Keep the desktop and command-line installers on the same pinned release.
+// Online installs discard the checkout, so embed the script in the binary.
+fn install_audio_share() -> Result<(), String> {
+    let output = Command::new("bash")
+        .args(["-c", include_str!("../install-audio-share.sh")])
+        .output()
+        .map_err(|error| format!("Could not start the Audio Share installer: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let detail = stderr
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("Check the network and try again.");
+    Err(format!("Audio Share installation failed. {detail}"))
 }
 
 fn request(action: &str, id: &str, target: &str) -> Result<State, String> {
@@ -126,6 +145,9 @@ struct Panel {
     code: gtk::Label,
     copy: gtk::Button,
     audio: gio::SimpleAction,
+    install_audio: gtk::Button,
+    installing_audio: Cell<bool>,
+    audio_error: gtk::Label,
     hint: gtk::Label,
     error: gtk::Label,
     busy: Cell<bool>,
@@ -169,7 +191,46 @@ impl Panel {
         on_off::set(&self.audio, s.running);
         // Never block OFF, even if a cable was just unplugged.
         self.audio.set_enabled(s.running || s.ready());
+        self.install_audio.set_visible(!s.server);
+        self.audio_error
+            .set_visible(!s.server && !self.audio_error.text().is_empty());
         self.hint.set_text(s.hint());
+    }
+
+    fn install_server(self: &Rc<Self>) {
+        if self.state.borrow().server || self.installing_audio.replace(true) {
+            return;
+        }
+        self.audio_error.set_text("");
+        self.audio_error.set_visible(false);
+        self.install_audio.set_sensitive(false);
+        self.install_audio.set_label("Installing Audio Share…");
+        let panel = self.clone();
+        glib::spawn_future_local(async move {
+            let result = gio::spawn_blocking(install_audio_share).await;
+            panel.installing_audio.set(false);
+            panel.install_audio.set_label("Install Audio Share");
+            panel.install_audio.set_sensitive(true);
+            match result {
+                Ok(Ok(())) => {
+                    // Ignore any inspection that began before the server was installed.
+                    panel.revision.set(panel.revision.get().wrapping_add(1));
+                    panel.install_audio.set_visible(false);
+                    panel
+                        .hint
+                        .set_text("Audio Share installed. Checking playback…");
+                    panel.run("inspect");
+                }
+                failed => {
+                    let message = match failed {
+                        Ok(Err(message)) => message,
+                        _ => "Audio Share installation failed. Please try again.".into(),
+                    };
+                    panel.audio_error.set_text(&message);
+                    panel.audio_error.set_visible(true);
+                }
+            }
+        });
     }
 
     fn setup(self: &Rc<Self>, action: &'static str) {
@@ -344,6 +405,14 @@ pub fn panel() -> gtk::Box {
     title.add_css_class("heading");
     title.set_margin_top(6);
     page.append(&title);
+    let install_audio = gtk::Button::with_label("Install Audio Share");
+    install_audio.add_css_class("suggested-action");
+    install_audio.set_visible(false);
+    page.append(&install_audio);
+    let audio_error = label("");
+    audio_error.add_css_class("error");
+    audio_error.set_visible(false);
+    page.append(&audio_error);
     let (buttons, audio) = on_off::new("PC to device", false);
     audio.set_enabled(false);
     let row = crate::control_row("PC → device", &buttons);
@@ -369,12 +438,21 @@ pub fn panel() -> gtk::Box {
         code,
         copy,
         audio,
+        install_audio,
+        installing_audio: Cell::new(false),
+        audio_error,
         hint,
         error,
         busy: Cell::new(false),
         polling: Cell::new(false),
         revision: Cell::new(0),
         state: RefCell::new(State::default()),
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.install_audio.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            p.install_server();
+        }
     });
     let weak = Rc::downgrade(&panel);
     panel.install.connect_clicked(move |_| {

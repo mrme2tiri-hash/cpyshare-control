@@ -96,6 +96,8 @@ To forget a device, choose **Preferences → Device → Remove selected device**
 
 In **Preferences → Share**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
+For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear.
+
 [Companion, Audio Share and troubleshooting guide](docs/audio-share.md)
 
 ## Local data

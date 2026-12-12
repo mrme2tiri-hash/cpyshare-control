@@ -754,7 +754,7 @@ def control(action, device, selected=""):
     elif action == "start":
         verified_link(device)
         if not os.access(SERVER, os.X_OK):
-            raise RuntimeError("Run ./install-audio-share.sh first.")
+            raise RuntimeError("Choose Preferences → Share → Install Audio Share on the PC first.")
         service("start", AUDIO_UNIT)
     elif action != "inspect":
         raise RuntimeError("Unsupported action.")

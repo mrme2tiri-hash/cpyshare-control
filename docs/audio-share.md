@@ -23,6 +23,8 @@ Then update the Android app over USB or Wi-Fi using **Update companion** in step
 
 ## 2. Check the optional audio server
 
+On Linux, open **Preferences → Share → Install Audio Share**. The button disappears after installation. Playback stays off until you enable it. If you need a per-app mixer, install `pavucontrol` from your distribution.
+
 Audio Share currently uses the upstream x86_64 Linux build. Use a working PipeWire desktop with PulseAudio compatibility. The installer verifies the release checksum and installs the server in `~/.local/lib/cpyshare-control/audio-share/`. If `pactl info` fails, check `systemctl --user status pipewire pipewire-pulse wireplumber`.
 
 ## 3. Connect the device
@@ -138,7 +140,7 @@ Audio Share uses a dedicated PipeWire sink, 48 kHz stereo 16-bit PCM, and TCP an
 | APK installation fails | Read the Android prompt and the error on Linux. The app ID is `local.tablet.companion`. A build signed with a different key cannot update it. The installer never uninstalls an app or clears app data. |
 | Verification fails | Check `adb -s YOUR_ADB_SERIAL shell pm path --user current local.tablet.companion`. Use the serial or address shown by `adb devices`. Android must allow the ADB shell to read the installed base APK for checksum verification. |
 | Pairing expires or the screen turns off | Turn **Device screen** on and unlock the device. For an expired code, choose **Disconnect** if shown, then **Pair device** to get a new code. A brief ADB restart should recover automatically. |
-| Audio is locked | Confirm **Installed**, a verified USB or Wi-Fi pairing and a successful run of `./install-audio-share.sh`. |
+| Audio is locked | Confirm **Installed**, a verified USB or Wi-Fi pairing and a successful **Install Audio Share** on the PC. |
 | No sound | Check both ON controls, Android media volume and the specific app’s output in pavucontrol. Check that the selected app is playing and port 65530 is free. |
 
 For local diagnostics, run the following.
