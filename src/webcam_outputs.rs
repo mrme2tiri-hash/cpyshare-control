@@ -33,6 +33,15 @@ pub(crate) fn ensure(id: &str) -> io::Result<()> {
     let device = crate::profiles::profile_by_id(id)?;
     helper("prepare", id)?;
     let expected = format!("{} Webcam", device.name);
+    if crate::webcam_setup::static_camera() {
+        let record = resolve(id).map_err(|e| io::Error::other(format!(
+            "One webcam per boot on this driver. Reboot and install for this device to switch. {e}"
+        )))?;
+        if record["static"] != true {
+            return Err(io::Error::other("Missing single-camera reservation"));
+        }
+        return Ok(());
+    }
     if let Ok(record) = resolve(id) {
         if record["label"].as_str() == Some(expected.as_str()) {
             return Ok(());

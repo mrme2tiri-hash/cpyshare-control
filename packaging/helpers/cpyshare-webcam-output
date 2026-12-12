@@ -11,6 +11,7 @@ import stat
 import sys
 import tempfile
 
+STATIC = Path('/run/cpyshare-static-webcam.json')
 RUNTIME = Path('/run/cpyshare-control-v4l2')
 # Reuse the pre-rename administrator-installed helper and its protected registry.
 if not Path('/usr/local/libexec/cpyshare-control-v4l2').exists() and Path('/usr/local/libexec/tablet-gui-v4l2').is_file():
@@ -39,8 +40,8 @@ def secure_info(info, directory=False):
 
 
 def load_record(uid, profile):
-    secure_info(RUNTIME.lstat(), directory=True)
-    path = record_path(uid, profile)
+    path = STATIC if STATIC.exists() else record_path(uid, profile)
+    secure_info(path.parent.lstat(), directory=True)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         secure_info(os.fstat(fd))

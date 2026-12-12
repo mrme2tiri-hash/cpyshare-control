@@ -171,8 +171,9 @@ fn apply(id: &str, enable: bool, replace: &[String], provision: bool) -> io::Res
 pub(crate) fn companion_ready(id: &str, name: &str) -> bool {
     let expected = format!("{name} Webcam");
     crate::webcam_setup::ready()
-        && crate::webcam_outputs::resolve(id)
-            .is_ok_and(|record| record["label"].as_str() == Some(expected.as_str()))
+        && crate::webcam_outputs::resolve(id).is_ok_and(|record| {
+            record["static"] == true || record["label"].as_str() == Some(expected.as_str())
+        })
 }
 
 pub(crate) fn companion_active(id: &str) -> io::Result<bool> {

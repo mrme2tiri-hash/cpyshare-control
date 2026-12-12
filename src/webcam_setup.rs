@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 #[derive(Deserialize)]
 struct Plan {
+    mode: String,
     helper: bool,
     load: bool,
     packages: Vec<String>,
@@ -25,7 +26,10 @@ impl Plan {
             ));
         }
         if self.load {
-            lines.push("Load the v4l2loopback kernel driver".into())
+            lines.push("Load the v4l2loopback kernel driver".into());
+            if matches!(self.mode.as_str(), "static" | "missing") {
+                lines.push("On older drivers, reserve one camera for the selected device until reboot. The paired companion can use it after approval.".into());
+            }
         }
         if self.helper {
             lines.push("Install the system webcam helper and its Polkit policy".into())
@@ -34,7 +38,19 @@ impl Plan {
     }
 }
 
+pub(crate) fn static_camera() -> bool {
+    Path::new("/run/cpyshare-static-webcam.json")
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o022 == 0)
+}
+
 pub fn ready() -> bool {
+    if !Path::new("/usr/bin/v4l2-ctl").is_file() {
+        return false;
+    }
+    if static_camera() {
+        return Path::new("/sys/module/v4l2loopback").exists();
+    }
     let Some(launcher) = crate::webcam_outputs::allocator() else {
         return false;
     };
@@ -54,7 +70,6 @@ pub fn ready() -> bool {
     trusted(launcher, true)
         && trusted(&format!("{launcher}-core.py"), false)
         && trusted(policy, false)
-        && Path::new("/usr/bin/v4l2-ctl").is_file()
         && Path::new("/usr/bin/v4l2loopback-ctl").is_file()
         && Path::new("/dev/v4l2loopback").exists()
 }
@@ -74,11 +89,11 @@ fn script(install: bool) -> String {
     // Use the CLI installer's validation and no-overwrite logic, but take
     // all content from the compiled application, never the current directory.
     format!(
-        "__name__ = 'desktop_setup'\n{allocator}\n{probe}\napply(json.loads(sys.argv[1]), {payload}, install_allocator)\n"
+        "__name__ = 'desktop_setup'\n{allocator}\n{probe}\napply(json.loads(sys.argv[1]), {payload}, install_allocator, sys.argv[2])\n"
     )
 }
 
-fn run(plan: Option<&str>) -> Result<String, String> {
+fn run(plan: Option<(&str, &str)>) -> Result<String, String> {
     let mut command = if plan.is_some() {
         let mut pk = Command::new("/usr/bin/pkexec");
         pk.args(["--disable-internal-agent", "/usr/bin/python3"]);
@@ -87,8 +102,8 @@ fn run(plan: Option<&str>) -> Result<String, String> {
         Command::new("/usr/bin/python3")
     };
     command.args(["-I", "-"]);
-    if let Some(plan) = plan {
-        command.arg(plan);
+    if let Some((review, profile)) = plan {
+        command.arg(review).arg(profile);
     }
     let mut child = command
         .stdin(Stdio::piped())
@@ -113,7 +128,12 @@ fn run(plan: Option<&str>) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-async fn setup(button: &gtk::Button, status: &gtk::Label, remote: bool) -> Result<(), String> {
+async fn setup(
+    button: &gtk::Button,
+    status: &gtk::Label,
+    remote: bool,
+    profile: String,
+) -> Result<(), String> {
     status.set_text("Checking webcam support…");
     let raw = gio::spawn_blocking(|| run(None))
         .await
@@ -156,9 +176,16 @@ async fn setup(button: &gtk::Button, status: &gtk::Label, remote: bool) -> Resul
         return Err("Webcam setup cancelled.".into());
     }
     status.set_text("Installing webcam support… Approve the system prompt on this PC. Driver builds can take several minutes.");
-    gio::spawn_blocking(move || run(Some(&raw)))
-        .await
-        .map_err(|_| "Webcam installation interrupted.")??;
+    gio::spawn_blocking(move || {
+        run(Some((&raw, &profile)))?;
+        if static_camera() {
+            crate::webcam_outputs::prepare_settings(&profile).map_err(|e| e.to_string())?;
+            crate::webcam_outputs::resolve(&profile).map_err(|e| e.to_string())?;
+        }
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|_| "Webcam installation interrupted.")??;
     if !ready() {
         return Err("Webcam setup is incomplete. Check your kernel driver and try again.".into());
     }
@@ -248,16 +275,18 @@ pub fn button(
     });
     window.add_action(&prompt);
     let (action, status) = (action.clone(), status.clone());
+    let profile = id.to_owned();
     install.connect_clicked(move |button| {
         if busy.replace(true) {
             return;
         }
         button.set_sensitive(false);
         action.set_enabled(false);
+        let profile = profile.clone();
         let from_companion = remote.get();
         let (button, status, busy) = (button.clone(), status.clone(), busy.clone());
         glib::spawn_future_local(async move {
-            match setup(&button, &status, from_companion).await {
+            match setup(&button, &status, from_companion, profile).await {
                 Ok(()) => {
                     status.set_text("Webcam support is ready. Turn Webcam ON to start capture.")
                 }
@@ -277,6 +306,7 @@ mod tests {
     #[test]
     fn only_missing_components_are_shown() {
         let mut p = Plan {
+            mode: "dynamic".into(),
             helper: false,
             load: false,
             packages: vec![],
@@ -284,6 +314,8 @@ mod tests {
         assert_eq!(p.summary(), "");
         p.load = true;
         assert_eq!(p.summary(), "Load the v4l2loopback kernel driver");
+        p.mode = "static".into();
+        assert!(p.summary().contains("until reboot"));
         p.helper = true;
         p.packages.push("v4l2loopback-utils".into());
         assert!(p.summary().contains("Polkit"));

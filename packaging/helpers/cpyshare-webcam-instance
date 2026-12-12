@@ -41,7 +41,7 @@ def main():
         )
     record = json.loads(resolved.stdout)
     sink = record["identity"]["node"]
-    if record["label"] != f"{device['name']} Webcam":
+    if not record.get("static") and record["label"] != f"{device['name']} Webcam":
         raise SystemExit("Allocated webcam name differs from profile; relabelling needs review")
 
     runtime = Path(os.environ["XDG_RUNTIME_DIR"]) / "cpyshare-control"

@@ -3,7 +3,10 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
+import stat
+import tempfile
 import subprocess
 import sys
 import time
@@ -11,6 +14,10 @@ import time
 SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin"
 CONTROL = Path("/dev/v4l2loopback")
 DRIVER = "v4l2loopback"
+MODULE = Path("/sys/module/v4l2loopback")
+MISC = Path("/sys/class/misc/v4l2loopback")
+STATIC = Path("/run/cpyshare-static-webcam.json")
+VIRTUAL = Path("/sys/devices/virtual/video4linux")
 MANAGERS = {
     "apt-get": ("v4l2loopback-utils", "v4l2loopback-dkms"),
     "dnf": ("v4l2loopback", "akmod-v4l2loopback"),
@@ -66,15 +73,35 @@ def packages(manager, kernel, tool, driver, headers):
     return result
 
 
-def probe():
-    helper = helper_missing()
-    tool = not os.access("/usr/bin/v4l2loopback-ctl", os.X_OK)
-    load = not CONTROL.exists()
-    if load and Path("/sys/module/v4l2loopback").exists():
-        raise SystemExit("The loaded driver has no control device. Check the v4l2loopback version and reboot after updating it.")
+def driver_mode():
+    if CONTROL.exists():
+        return "dynamic"
+    if STATIC.exists() and MODULE.exists():
+        return "reserved"
+    if MISC.exists():
+        raise SystemExit("Webcam control node missing. Check udev and reboot the PC.")
+    if MODULE.exists() or STATIC.exists():
+        raise SystemExit("Webcam driver already loaded without a usable output. Reboot and click Install Webcam before opening other camera apps. Check for automatic driver loading if this repeats.")
     modinfo = system("modinfo")
-    driver = load and not (modinfo and subprocess.run(
-        [modinfo, DRIVER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0)
+    if not modinfo:
+        raise SystemExit("Install kmod to check the webcam driver.")
+    result = subprocess.run([modinfo, "-F", "version", DRIVER], capture_output=True, text=True)
+    if result.returncode:
+        return "missing"
+    # 0.12.x can omit MODULE_VERSION entirely. It only creates outputs at load time.
+    version = result.stdout.strip()
+    match = re.match(r"^(\d+)\.(\d+)", version)
+    if not version or (match and tuple(map(int, match.groups())) < (0, 13)):
+        return "static"
+    return "dynamic"
+
+
+def probe():
+    mode = driver_mode()
+    helper = mode not in ("static", "reserved") and helper_missing()
+    tool = mode not in ("static", "reserved") and not os.access("/usr/bin/v4l2loopback-ctl", os.X_OK)
+    load = mode != "reserved" and not CONTROL.exists()
+    driver = mode == "missing"
     kernel = os.uname().release
     manager = next((m for m in MANAGERS if system(m)), None)
     wanted = packages(manager, kernel, tool, driver, Path("/lib/modules", kernel, "build").is_dir())
@@ -82,7 +109,7 @@ def probe():
         if not manager:
             raise SystemExit("Install v4l-utils with your distribution first.")
         wanted.append("v4l-utils")
-    return dict(helper=helper, load=load, manager=manager, packages=wanted)
+    return dict(mode=mode, helper=helper, load=load, manager=manager, packages=wanted)
 
 
 def execute(*args):
@@ -99,7 +126,49 @@ def execute(*args):
         raise SystemExit(args[0] + " failed." + hint + "\n" + result.stdout.strip()[-360:])
 
 
-def apply(plan, bundle, install):
+def new_camera(previous, label):
+    for entry in VIRTUAL.glob("video*"):
+        if entry in previous or not re.fullmatch(r"video[0-9]+", entry.name):
+            continue
+        try:
+            if (entry / "name").read_text().strip() != label:
+                continue
+            node = Path("/dev") / entry.name
+            device = node.lstat()
+            info = entry.stat()
+            if stat.S_ISCHR(device.st_mode) and (entry / "dev").read_text().strip() == (
+                    f"{os.major(device.st_rdev)}:{os.minor(device.st_rdev)}"):
+                return dict(node=str(node), label=label, rdev=device.st_rdev,
+                            sysfs_dev=info.st_dev, sysfs_ino=info.st_ino)
+        except FileNotFoundError:
+            continue
+
+
+def reserve_camera(profile):
+    uid = os.environ.get("PKEXEC_UID", "")
+    if not re.fullmatch(r"[1-9][0-9]*", uid) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", profile):
+        raise SystemExit("Select a device and authorize webcam setup on the PC.")
+    label = "cpyshare-" + secrets.token_hex(6)
+    previous = set(VIRTUAL.glob("video*"))
+    execute("modprobe", "--first-time", DRIVER, "devices=1", "exclusive_caps=1",
+            "max_buffers=2", "card_label=" + label)
+    for _ in range(30):
+        identity = new_camera(previous, label)
+        if identity:
+            break
+        time.sleep(0.1)
+    else:
+        raise SystemExit("No new cpyshare camera appeared. Check driver options and reboot before retrying.")
+    record = dict(version=1, static=True, uid=int(uid), profile=profile, label=label,
+                  boot_id=Path("/proc/sys/kernel/random/boot_id").read_text().strip(), identity=identity)
+    with tempfile.NamedTemporaryFile(mode="w", dir=STATIC.parent) as stream:
+        json.dump(record, stream)
+        stream.flush()
+        os.fchmod(stream.fileno(), 0o644)
+        os.link(stream.name, STATIC)
+
+
+def apply(plan, bundle, install, profile=""):
     if os.geteuid() != 0:
         raise SystemExit("Local administrator authentication required.")
     # Recompute after authorization. Never execute package names from the caller.
@@ -122,6 +191,16 @@ def apply(plan, bundle, install):
             execute(manager, "--non-interactive", "install", *wanted)
     if not os.access("/usr/bin/v4l2-ctl", os.X_OK):
         raise SystemExit("The distribution did not provide /usr/bin/v4l2-ctl.")
+    mode = current["mode"]
+    if mode == "missing":
+        mode = driver_mode()
+        if mode == "missing":
+            raise SystemExit("No driver built for the running kernel. Check DKMS and matching headers.")
+    if mode == "static":
+        reserve_camera(profile)
+        return
+    if mode == "reserved":
+        return
     if not os.access("/usr/bin/v4l2loopback-ctl", os.X_OK):
         raise SystemExit("The distribution did not provide /usr/bin/v4l2loopback-ctl.")
     if current["load"] and not CONTROL.exists():

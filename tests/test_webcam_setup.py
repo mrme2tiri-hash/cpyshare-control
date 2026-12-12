@@ -1,6 +1,8 @@
 """Plan and simulate desktop webcam setup. No root calls or package transactions."""
 import importlib.util
 from pathlib import Path
+import json
+import tempfile
 import unittest
 from unittest.mock import Mock, patch, call
 
@@ -29,7 +31,7 @@ class WebcamSetupTests(unittest.TestCase):
             self.assertEqual(setup.packages(manager, kernel, True, True, False), expected)
 
     def setUp(self):
-        self.plan = dict(manager="apt-get", packages=[], helper=False, load=False)
+        self.plan = dict(mode="dynamic", manager="apt-get", packages=[], helper=False, load=False)
         self.install = Mock()
         self.command = Mock()
         for ctx in (patch.object(setup, "probe", return_value=self.plan),
@@ -75,3 +77,56 @@ class WebcamSetupTests(unittest.TestCase):
             control.exists.return_value = False
             self.apply()
         self.install.assert_not_called()
+
+    def test_driver_detection(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(
+                setup, **{k: Path(tmp) / k for k in ("STATIC", "CONTROL", "MISC", "MODULE")}), \
+                patch.object(setup, "system", return_value="/usr/sbin/modinfo"), \
+                patch.object(setup.subprocess, "run") as query:
+            for version, mode in [("", "static"), ("0.12.7", "static"), ("0.13.2", "dynamic"),
+                                  ("0.15.0", "dynamic")]:
+                query.return_value = Mock(returncode=0, stdout=version)
+                self.assertEqual(setup.driver_mode(), mode)
+            query.return_value.returncode = 1
+            self.assertEqual(setup.driver_mode(), "missing")
+            setup.MODULE.touch()
+            with self.assertRaisesRegex(SystemExit, "Reboot"):
+                setup.driver_mode()
+            setup.MISC.touch()
+            with self.assertRaisesRegex(SystemExit, "udev"):
+                setup.driver_mode()
+            setup.CONTROL.touch()
+            self.assertEqual(setup.driver_mode(), "dynamic")
+        self.command.assert_not_called()
+
+    def test_legacy_output(self):
+        self.plan.update(mode="static", load=True)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, "STATIC", Path(tmp) / "record"), \
+                patch.dict(setup.os.environ, PKEXEC_UID="1001"), \
+                patch.object(setup, "new_camera", return_value={"node": "/dev/video7"}), \
+                patch.object(setup.secrets, "token_hex", return_value="abc123"):
+            with self.assertRaises(SystemExit):
+                setup.apply(self.plan, [], self.install, "../invalid")
+            self.command.assert_not_called()
+            setup.apply(self.plan, [], self.install, "device-1")
+            self.command.assert_called_once_with("modprobe", "--first-time", "v4l2loopback",
+                "devices=1", "exclusive_caps=1", "max_buffers=2", "card_label=cpyshare-abc123")
+            record = json.loads(setup.STATIC.read_text())
+            self.assertEqual(record["uid"], 1001)
+            self.assertEqual(record["profile"], "device-1")
+            self.assertTrue(record["static"])
+            self.install.assert_not_called()
+
+    def test_only_new_matching_camera(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(setup, "VIRTUAL", Path(tmp)):
+            camera = Path(tmp) / "video7"
+            camera.mkdir()
+            (camera / "name").write_text("cpyshare-test")
+            (camera / "dev").write_text("81:7")
+            device = Mock(st_mode=setup.stat.S_IFCHR, st_rdev=setup.os.makedev(81, 7))
+            with patch.object(Path, "lstat", return_value=device):
+                self.assertIsNone(setup.new_camera({camera}, "cpyshare-test"))
+                self.assertIsNone(setup.new_camera(set(), "wrong"))
+                self.assertEqual(setup.new_camera(set(), "cpyshare-test")["node"], "/dev/video7")
+                device.st_rdev = setup.os.makedev(81, 8)
+                self.assertIsNone(setup.new_camera(set(), "cpyshare-test"))
