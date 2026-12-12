@@ -46,14 +46,9 @@ pub(crate) fn ensure(id: &str) -> io::Result<()> {
     uid.parse::<u32>().map_err(io::Error::other)?;
 
     // This runs in the existing blocking worker, never inside the user service.
-    let current = "/usr/local/libexec/cpyshare-control-v4l2";
-    let legacy = "/usr/local/libexec/tablet-gui-v4l2";
-    let allocator =
-        if !std::path::Path::new(current).exists() && std::path::Path::new(legacy).is_file() {
-            legacy
-        } else {
-            current
-        };
+    let allocator = allocator().ok_or_else(|| {
+        io::Error::other("Webcam helper missing. Run ./install.sh --with-webcam on the PC.")
+    })?;
     let authorization = Command::new("/usr/bin/pkexec")
         .args([
             allocator,
@@ -80,4 +75,13 @@ pub(crate) fn ensure(id: &str) -> io::Result<()> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn allocator() -> Option<&'static str> {
+    [
+        "/usr/local/libexec/cpyshare-control-v4l2",
+        "/usr/local/libexec/tablet-gui-v4l2",
+    ]
+    .into_iter()
+    .find(|p| std::path::Path::new(p).is_file())
 }

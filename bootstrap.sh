@@ -108,4 +108,10 @@ if ((audio)) && [[ ! -x "$lib/audio-share/as-cmd" ]]; then ./install-audio-share
 if ((webcam)) && [[ ! -x /usr/local/libexec/cpyshare-control-v4l2 && ! -x /usr/local/libexec/tablet-gui-v4l2 ]]; then
     as_admin /usr/bin/python3 -I packaging/install-v4l2-helper.py
 fi
+if ((webcam)) && [[ ! -e /dev/v4l2loopback ]]; then
+    echo "Webcam driver unavailable. Run sudo modprobe v4l2loopback before turning Webcam on."
+    if [[ $manager == apt-get ]]; then
+        echo 'If the module is missing, install matching headers and the driver with sudo apt install "linux-headers-$(uname -r)" v4l2loopback-dkms and retry modprobe.'
+    fi
+fi
 echo "Launch cpyshare control from the app menu or run $HOME/.local/bin/cpyshare-control"

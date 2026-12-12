@@ -219,6 +219,84 @@ fn finish(
     });
 }
 
+const SETUP: &str = "curl -qfsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/mrme2tiri-hash/cpyshare-control/master/install-online.sh -o install-online.sh && bash install-online.sh mrme2tiri-hash/cpyshare-control --curl --with-webcam";
+
+fn setup_help(helper: bool, tool: bool, module: bool) -> Option<(&'static str, &'static str)> {
+    if !helper || !tool {
+        Some((
+            "Webcam support needs a one-time installation on this PC. Close cpyshare control, then run this command in a terminal as your normal user. Review the administrator prompt for the system webcam helper. Reopen the app when it finishes.",
+            SETUP,
+        ))
+    } else if !module {
+        Some((
+            "The virtual camera driver is unavailable. Load it in a terminal and retry. If the module is missing on Zorin or Ubuntu, install v4l2loopback-dkms and the headers for your running kernel first.",
+            "sudo modprobe v4l2loopback",
+        ))
+    } else {
+        None
+    }
+}
+
+fn show_setup(buttons: &gtk::Box, explanation: &str, command: &'static str) {
+    let dialog = gtk::Dialog::builder()
+        .title("Set up webcam")
+        .modal(true)
+        .default_width(420)
+        .build();
+    if let Some(window) = buttons
+        .root()
+        .and_then(|root| root.downcast::<gtk::Window>().ok())
+    {
+        dialog.set_transient_for(Some(&window));
+    }
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    body.set_margin_start(18);
+    body.set_margin_end(18);
+    body.set_margin_top(16);
+    body.set_margin_bottom(16);
+    for text in [explanation, command] {
+        let line = gtk::Label::builder()
+            .label(text)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .xalign(0.)
+            .selectable(true)
+            .build();
+        body.append(&line);
+    }
+    dialog.content_area().append(&body);
+    dialog.add_button("Close", gtk::ResponseType::Close);
+    dialog.add_button("Copy command", gtk::ResponseType::Accept);
+    dialog.connect_response(move |dialog, response| {
+        if response == gtk::ResponseType::Accept {
+            dialog.clipboard().set_text(command);
+        }
+        dialog.close();
+    });
+    dialog.present();
+}
+
+#[test]
+fn setup_distinguishes_optional_tools_and_driver() {
+    for flags in [
+        (false, true, true),
+        (false, false, false),
+        (true, false, true),
+    ] {
+        assert!(
+            setup_help(flags.0, flags.1, flags.2)
+                .unwrap()
+                .1
+                .ends_with("--with-webcam")
+        );
+    }
+    assert_eq!(
+        setup_help(true, true, false).unwrap().1,
+        "sudo modprobe v4l2loopback"
+    );
+    assert!(setup_help(true, true, true).is_none());
+}
+
 pub fn row(status: &gtk::Label) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let label = gtk::Label::new(Some("Webcam"));
@@ -241,6 +319,17 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
                 }
             };
 
+            if enable
+                && let Some((message, command)) = setup_help(
+                    crate::webcam_outputs::allocator().is_some(),
+                    std::path::Path::new("/usr/bin/v4l2loopback-ctl").is_file(),
+                    std::path::Path::new("/dev/v4l2loopback").exists(),
+                )
+                && let Some(buttons) = parent.upgrade()
+            {
+                show_setup(&buttons, message, command);
+                return;
+            }
             busy.set(true);
             action.set_enabled(false);
             let action = action.clone();

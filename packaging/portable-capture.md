@@ -10,6 +10,25 @@ Run `~/.local/bin/cpyshare-control-doctor` to inspect prerequisites. A working o
 
 Run `./install.sh --with-webcam` for the distribution's loopback utility and first-time privileged allocator setup. Review [allocator authorization](allocator-authorization.md) before approving. The kernel module must be compatible with your running kernel. Your distribution may require a separate package source, kernel headers or Secure Boot signing. The installer leaves kernel and boot security settings to the administrator.
 
+### Zorin OS and Ubuntu
+
+If **Webcam ON** reports that `/usr/local/libexec/cpyshare-control-v4l2` is missing (exit 127), close the app and run the optional setup as your desktop user. The normal install skips this privileged helper.
+
+```bash
+curl -qfsSL https://raw.githubusercontent.com/mrme2tiri-hash/cpyshare-control/master/install-online.sh -o install-online.sh &&
+bash install-online.sh mrme2tiri-hash/cpyshare-control --curl --with-webcam
+```
+
+If `/dev/v4l2loopback` is absent, try `sudo modprobe v4l2loopback`. If it reports **Module not found**, run the following and retry Webcam ON.
+
+```bash
+sudo apt update
+sudo apt install "linux-headers-$(uname -r)" v4l2loopback-dkms
+sudo modprobe v4l2loopback
+```
+
+If Secure Boot rejects the module, follow your distribution’s module signing and key enrollment instructions. A reboot may be needed. Keep Secure Boot enabled. A loaded module without the control device may require a newer matching driver and utility with dynamic device creation support.
+
 Check the new authorization action and user installation with the following commands.
 
     pkaction --action-id org.cpyshare.control.v4l2.ensure --verbose
