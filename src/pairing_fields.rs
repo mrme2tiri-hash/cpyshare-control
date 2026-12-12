@@ -113,7 +113,8 @@ pub struct PortReport {
 
 fn port_adb(args: &[&str]) -> Result<String, String> {
     let output = std::process::Command::new("/usr/bin/timeout")
-        .args(["--kill-after=1s", "3s", "adb"])
+        .args(["--kill-after=1s", "3s"])
+        .arg(crate::adb_path())
         .args(args)
         .output()
         .map_err(|error| error.to_string())?;

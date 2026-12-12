@@ -72,11 +72,12 @@ def user_files(home, runtime, purge):
     for folder in lib.glob("scrcpy-linux-x86_64-v*"):
         if re.fullmatch(r"scrcpy-linux-x86_64-v\d+\.\d+(?:\.\d+)?", folder.name):
             paths.extend(folder / name for name in
-                         ("scrcpy", "scrcpy-server", "scrcpy.png", "disconnected.png", "LICENSE"))
+                         ("adb", "scrcpy", "scrcpy-server", "scrcpy.png", "disconnected.png", "LICENSE"))
             dirs.append(folder)
-    link = lib / "bin/scrcpy"
-    if link.is_symlink() and re.fullmatch(r"\.\./scrcpy-linux-x86_64-v[\d.]+/scrcpy", os.readlink(link)):
-        paths.append(link)
+    for tool in ("adb", "scrcpy"):
+        link = lib / "bin" / tool
+        if link.is_symlink() and re.fullmatch(r"\.\./scrcpy-linux-x86_64-v[\d.]+/" + tool, os.readlink(link)):
+            paths.append(link)
     # Also handle stale login links when the service manager is unavailable.
     wants = units / "graphical-session.target.wants"
     for path in wants.glob("cpyshare-scrcpy*.service"):
@@ -165,7 +166,9 @@ def remove_companion(serial, apk):
     package = "local.tablet.companion"
     if not apk.is_file() or apk.is_symlink():
         raise RuntimeError("The PC APK is missing. Remove the companion in Android Settings.")
-    devices = subprocess.check_output(["adb", "devices", "-l"], text=True, timeout=15)
+    private = Path.home() / ".local/lib/cpyshare-control/bin/adb"
+    adb = str(private) if private.is_file() else "adb"
+    devices = subprocess.check_output([adb, "devices", "-l"], text=True, timeout=15)
     transports = []
     for line in devices.splitlines():
         parts = line.split()
@@ -176,7 +179,7 @@ def remove_companion(serial, apk):
         raise RuntimeError("Check the exact authorized device in adb devices -l.")
 
     def shell(*args):
-        return subprocess.check_output(["adb", "-t", transports[0], "shell", *args],
+        return subprocess.check_output([adb, "-t", transports[0], "shell", *args],
                                        text=True, timeout=30).strip()
 
     user = shell("am", "get-current-user")

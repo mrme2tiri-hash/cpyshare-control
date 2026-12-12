@@ -41,7 +41,7 @@ Run these commands from the project folder in a Linux desktop terminal as your n
 "$HOME/.local/bin/cpyshare-control"
 ```
 
-The installer checks commands, GTK development files, Rust and scrcpy capabilities. It requests missing system packages, runs the test suites, builds a release and installs the launcher and systemd user services. Existing installations can use the same command to update. [Using VSCodium or restoring a checkout](docs/vscodium.md)
+The installer checks commands, GTK development files, Rust, scrcpy and support for `adb pair`. On x86_64, if the system ADB cannot pair, the installer takes a private ADB copy from the verified scrcpy release. [Fix wireless pairing on older Linux distributions](docs/audio-share.md#older-adb-on-linux). It requests missing system packages, runs the test suites, builds a release and installs the launcher and systemd user services. Existing installations can use the same command to update. [Using VSCodium or restoring a checkout](docs/vscodium.md)
 
 | Option | Behavior |
 | --- | --- |
@@ -50,7 +50,7 @@ The installer checks commands, GTK development files, Rust and scrcpy capabiliti
 | `./install.sh --with-audio-share` | Also install the optional x86_64 Audio Share server and the per-app output mixer. |
 | `./install.sh --with-webcam` | Also request the loopback utility and install the privileged webcam allocator if missing. Review [capture setup](packaging/portable-capture.md) first. |
 
-The installer supports recent **systemd desktops** using APT (Debian, Ubuntu and Mint), DNF (Fedora family), pacman (Arch family) and Zypper (openSUSE). Package availability varies by distribution. It needs Bash, Python 3.10+, a working systemd user session, GTK 4 and libadwaita. It uses Rust 1.92+ and can install a stable toolchain through rustup. If a current scrcpy is missing on x86_64, it installs a verified upstream build in the application directory. Other architectures use distribution scrcpy packages. Immutable systems, containers and desktops without systemd may need manual setup.
+The installer supports recent **systemd desktops** using APT (Debian, Ubuntu, Zorin OS and Mint), DNF (Fedora family), pacman (Arch family) and Zypper (openSUSE). Package availability varies by distribution. It needs Bash, Python 3.10+, a working systemd user session, GTK 4 and libadwaita. It uses Rust 1.92+ and can install a stable toolchain through rustup. If a current scrcpy is missing on x86_64, it installs a verified upstream build in the application directory. Other architectures use distribution scrcpy packages. Immutable systems, containers and desktops without systemd may need manual setup.
 
 ## Uninstall
 
@@ -61,7 +61,7 @@ Close the control panel. In a desktop terminal, preview removal and then run the
 ~/.local/bin/cpyshare-uninstall
 ```
 
-The uninstaller stops the app’s user services, disables automatic startup and removes the launcher, app, helpers, bundled APK, and app-local copies of scrcpy and Audio Share. It asks for confirmation and keeps your profiles by default.
+The uninstaller stops the app’s user services, disables automatic startup and removes the launcher, app, helpers, bundled APK, and app-local copies of ADB, scrcpy and Audio Share. It asks for confirmation and keeps your profiles by default.
 
 **Installed an earlier version?** Run `./uninstall.py` from the current source checkout, or download [the standalone script](uninstall.py) into an empty folder and review it first.
 

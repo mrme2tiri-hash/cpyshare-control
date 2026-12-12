@@ -22,7 +22,17 @@ mod webcams;
 
 const UNIT: &str = "cpyshare-scrcpy.service";
 
-fn run(cmd: &str, args: &[&str]) -> String {
+// A desktop launcher may not inherit the same PATH as the systemd units.
+fn adb_path() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join(".local/lib/cpyshare-control/bin/adb"))
+        .filter(|path| path.is_file())
+        .unwrap_or_else(|| PathBuf::from("adb"))
+}
+
+const OLD_ADB: &str = "This PC’s ADB lacks wireless pairing. Run the latest ./install.sh and reopen cpyshare control, or install current Android Platform Tools.";
+
+fn run(cmd: impl AsRef<std::ffi::OsStr>, args: &[&str]) -> String {
     Command::new(cmd)
         .args(args)
         .output()
@@ -119,7 +129,7 @@ fn status_text() -> String {
         selected.name,
         state,
         extra,
-        run("adb", &["devices", "-l"])
+        run(adb_path(), &["devices", "-l"])
     )
 }
 
@@ -360,7 +370,7 @@ fn settings_box(
 }
 
 fn adb_all(args: &[&str]) -> String {
-    Command::new("adb")
+    Command::new(adb_path())
         .args(args)
         .output()
         .map(|o| {
@@ -437,7 +447,15 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             result.set_text("Pairing...");
             let (button, result) = (button.clone(), result.clone());
             glib::spawn_future_local(async move {
-                let out = gio::spawn_blocking(move || adb_all(&["pair", &addr, &code])).await;
+                let out = gio::spawn_blocking(move || {
+                    let text = adb_all(&["pair", &addr, &code]);
+                    if text.contains("unknown command pair") {
+                        OLD_ADB.to_string()
+                    } else {
+                        text.replace(&code, "[redacted]")
+                    }
+                })
+                .await;
                 button.set_sensitive(true);
                 match out {
                     Ok(text) => result.set_text(&text),
@@ -569,7 +587,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             glib::spawn_future_local(async move {
                 let outcome = gio::spawn_blocking(move || -> std::io::Result<String> {
                     let out = adb_all(&["connect", &addr]);
-                    let connected = run("adb", &["devices"]).lines().skip(1).any(|line| {
+                    let connected = run(adb_path(), &["devices"]).lines().skip(1).any(|line| {
                         let mut fields = line.split_whitespace();
                         fields.next() == Some(addr.as_str()) && fields.next() == Some("device")
                     });

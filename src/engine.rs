@@ -20,7 +20,7 @@ fn load_env() -> HashMap<String, String> {
 }
 
 fn adb(args: &[&str]) -> String {
-    Command::new("adb")
+    Command::new(crate::adb_path())
         .args(args)
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())

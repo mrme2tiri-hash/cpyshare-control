@@ -64,6 +64,16 @@ class InstallerTests(unittest.TestCase):
                 """)
                 self.assertEqual(result, expected)
 
+    def test_adb_pair_support_uses_help_instead_of_protocol_version(self):
+        script("""
+            adb() { echo 'Android Debug Bridge version 1.0.41'; echo ' connect HOST[:PORT]'; }
+            ! adb_pair_ready || exit 1
+            adb() { echo ' pair HOST[:PORT] [PAIRING CODE]' >&2; }
+            adb_pair_ready
+            adb() { echo ' pair HOST[:PORT]'; return 1; }
+            ! adb_pair_ready || exit 1
+        """)
+
     def test_scrcpy_features_and_rust_minimum(self):
         script("""
             scrcpy() { echo '--no-mouse-hover --audio-dup --no-window --keyboard= --mouse= --camera-facing --v4l2-sink'; }

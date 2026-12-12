@@ -8,7 +8,7 @@ The project maintainer designed cpyshare control, built the original Linux appli
 
 ### [scrcpy](https://github.com/Genymobile/scrcpy)
 
-Thank you to Genymobile, Romain Vimont and the scrcpy contributors. The Linux app launches scrcpy for mirroring, input, audio capture and camera streaming. The installer uses a compatible local version when available. On x86_64 it can download the official [scrcpy 5.0.1 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1).
+Thank you to Genymobile, Romain Vimont and the scrcpy contributors. The Linux app launches scrcpy for mirroring, input, audio capture and camera streaming. The installer uses a compatible local version when available. On x86_64 it can install scrcpy or the bundled Android Debug Bridge (ADB) from the official [scrcpy 5.0.1 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1).
 
 - Copyright (C) 2018 Genymobile
 - Copyright (C) 2018–2026 Romain Vimont

@@ -17,7 +17,7 @@ pub struct DiscoveredDevice {
 fn adb(args: &[&str]) -> io::Result<String> {
     let output = Command::new("timeout")
         .arg("6")
-        .arg("adb")
+        .arg(crate::adb_path())
         .args(args)
         .output()?;
     if !output.status.success() {

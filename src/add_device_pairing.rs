@@ -16,7 +16,8 @@ fn input(ip: &str, port: &str, code: &str) -> Result<(String, String), &'static 
 
 fn adb(args: &[&str], timeout: &str) -> io::Result<Output> {
     Command::new("/usr/bin/timeout")
-        .args(["--kill-after=1s", timeout, "adb"])
+        .args(["--kill-after=1s", timeout])
+        .arg(crate::adb_path())
         .args(args)
         .output()
 }
@@ -33,6 +34,9 @@ fn pair(ip: &str, address: &str, code: &str) -> io::Result<Option<String>> {
             return Err(io::Error::other(
                 "Pairing timed out. Reopen Android's pairing-code dialog and try again.",
             ));
+        }
+        if text.contains("unknown command pair") {
+            return Err(io::Error::other(crate::OLD_ADB));
         }
         let detail = text.trim().replace(code, "[redacted]");
         return Err(io::Error::other(if detail.is_empty() {

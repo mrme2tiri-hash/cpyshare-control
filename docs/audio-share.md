@@ -45,6 +45,27 @@ If legacy ADB is already enabled, use **Preferences → Device → Connect** wit
 
 Disconnecting the companion leaves Android’s debugging settings in place. Before joining an untrusted network, stop the mirror, disconnect the companion and turn off USB debugging and Wireless debugging on Android. Starting a mirror over USB can enable port 5555 again.
 
+### Older ADB on Linux
+
+If **Add device** or **Preferences → Device** reports `adb: unknown command pair`, the ADB client lacks the wireless pairing command. Some Linux packages report version 1.0.41 even when this command is missing.
+
+Close cpyshare control, update your public checkout and rerun `./install.sh`. On an x86_64 PC the installer can use the ADB binary from the same checksum-verified scrcpy archive even if scrcpy was already installed. System ADB stays in place. On other architectures, install a recent distribution build that lists `pair HOST` in `adb help`.
+
+If a private copy was installed, verify it in the desktop terminal.
+
+```bash
+"$HOME/.local/lib/cpyshare-control/bin/adb" help | grep 'pair HOST'
+```
+
+If pairing still fails because an older ADB server is running, close other Android tools and end any active debugging sessions first. The following commands interrupt **all ADB connections on this PC**.
+
+```bash
+"$HOME/.local/lib/cpyshare-control/bin/adb" kill-server
+"$HOME/.local/lib/cpyshare-control/bin/adb" start-server
+```
+
+Reopen the app and request a fresh Android pairing code. Use the temporary pairing port for **Pair**, then use the connection port on the main Wireless debugging screen for **Connect**.
+
 ## 4. Install and pair from the PC
 
 ![Share tab with the Install companion button and locked audio control](share.png)

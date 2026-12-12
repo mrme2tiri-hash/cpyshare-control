@@ -47,7 +47,7 @@ Only add `--with-webcam` if no other user needs the allocator. The uninstaller c
 
 ## Linux packages and files that remain
 
-The standard uninstall stops the mirror, per-device capture services, preview timers, companion and Audio Share. It disables login startup and removes the user units, launcher, helpers, local APK and private scrcpy and Audio Share downloads. Run it in the logged-in desktop session so the services can release audio and camera resources.
+The standard uninstall stops the mirror, per-device capture services, preview timers, companion and Audio Share. It disables login startup and removes the user units, launcher, helpers, local APK and private ADB, scrcpy and Audio Share downloads. Run it in the logged-in desktop session so the services can release audio and camera resources.
 
 New installations record directly requested Linux packages that were absent before installation. Use `--dry-run --remove-packages` to view candidates. If you also want a purge, include both flags in the final command so the package manager can read the records before they are erased.
 

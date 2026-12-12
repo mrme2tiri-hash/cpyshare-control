@@ -51,6 +51,12 @@ need_package() {
     if [[ " ${packages[*]} " != *" $pkg "* ]]; then packages+=("$pkg"); fi
 }
 
+adb_pair_ready() {
+    local help
+    help=$("${1:-adb}" help 2>&1) || return 1
+    grep -Eq '^[[:space:]]*pair[[:space:]]+HOST' <<<"$help"
+}
+
 scrcpy_ready() {
     local help option
     help=$(scrcpy --help 2>&1) || return 1
@@ -78,6 +84,8 @@ probe_dependencies() {
     packages=()
     need_rust=0
     need_scrcpy=0
+    need_adb=0
+    adb_pair_ready || need_adb=1
     need_python=0
     local tool
     for tool in cc pkg-config adb python3 systemctl systemd-run jq awk timeout openssl \
@@ -182,7 +190,7 @@ install_rust() {
     export RUSTUP_TOOLCHAIN=stable
 }
 
-install_scrcpy() {
+install_android_tools() {
     # Official static Linux release and checksum from Genymobile/scrcpy v5.0.1.
     local name=scrcpy-linux-x86_64-v5.0.1
     local digest=9f969d30cc574816077edecda65719c1c70b0aee1df1ba5fa00779ac07b8fd6e
@@ -191,11 +199,18 @@ install_scrcpy() {
     mkdir -p "$lib/bin" "$lib/$name"
     tar -xzf "$work/scrcpy.tar.gz" --no-same-owner -C "$work" "$name"
     local item
-    for item in scrcpy scrcpy-server scrcpy.png disconnected.png LICENSE; do
+    local -a items=(LICENSE)
+    if ((need_scrcpy)); then items+=(scrcpy scrcpy-server scrcpy.png disconnected.png); fi
+    if ((need_adb)); then
+        adb_pair_ready "$work/$name/adb" || { echo "Bundled ADB cannot pair on this system." >&2; return 1; }
+        items+=(adb)
+    fi
+    for item in "${items[@]}"; do
         install -m 644 "$work/$name/$item" "$lib/$name/$item.new"
-        if [[ "$item" == scrcpy ]]; then chmod 755 "$lib/$name/$item.new"; fi
+        if [[ $item == scrcpy || $item == adb ]]; then chmod 755 "$lib/$name/$item.new"; fi
         mv -f "$lib/$name/$item.new" "$lib/$name/$item"
     done
-    ln -sfn "../$name/scrcpy" "$lib/bin/scrcpy"
+    if ((need_scrcpy)); then ln -sfn "../$name/scrcpy" "$lib/bin/scrcpy"; fi
+    if ((need_adb)); then ln -sfn "../$name/adb" "$lib/bin/adb"; fi
     hash -r
 }

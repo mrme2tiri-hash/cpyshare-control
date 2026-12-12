@@ -17,7 +17,9 @@ struct Snapshot {
 fn snapshot() -> io::Result<Snapshot> {
     let device = crate::profiles::active_profile()?;
     let output = std::process::Command::new("/usr/bin/timeout")
-        .args(["--kill-after=1s", "3s", "adb", "devices"])
+        .args(["--kill-after=1s", "3s"])
+        .arg(crate::adb_path())
+        .arg("devices")
         .output()?;
     if !output.status.success() {
         return Err(io::Error::other("Cannot read connected ADB devices"));

@@ -762,6 +762,9 @@ def control(action, device, selected=""):
 
 
 if __name__ == "__main__":
+    # The Share panel also runs this helper directly from the desktop.
+    tools = Path.home() / ".local/lib/cpyshare-control/bin"
+    os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)
     try:
         if sys.argv[1:] == ["serve"]:
             serve()

@@ -90,6 +90,10 @@ esac
         link = private.parent.parent / "bin/scrcpy"
         link.parent.mkdir()
         link.symlink_to("../scrcpy-linux-x86_64-v5.0.1/scrcpy")
+        adb = private.with_name("adb")
+        adb.write_text("bundled adb")
+        adb_link = link.with_name("adb")
+        adb_link.symlink_to("../scrcpy-linux-x86_64-v5.0.1/adb")
         lock = self.file("runtime/cpyshare-control/mic-demo-1.lock")
         keep = [self.file(".local/bin/cpyshare-other"), self.file(".config/tablet-gui/devices.json"),
                 self.file(".local/share/cpyshare-control/companion-debug.p12"), self.file(".adb/adbkey"),
@@ -104,7 +108,7 @@ esac
         self.assertNotIn("else.service", actions)
         self.assertNotIn("sudo ", actions)
         self.assertFalse(any(p.exists() for p in (launcher, unit, audio, private, self.app, self.apk, lock)))
-        self.assertFalse(link.is_symlink())
+        self.assertFalse(link.is_symlink() or adb_link.is_symlink() or adb.exists())
         self.assertFalse(list(wants.iterdir()))
         self.assertTrue(self.config.exists() and self.backup.exists())
         self.invoke("--yes", "--purge")

@@ -39,6 +39,14 @@ if ((${#packages[@]})); then echo "Missing system packages: ${packages[*]}"; fi
 if ((need_python)); then echo "Python 3.10+ and SSL support are required."; fi
 if ((need_rust)); then echo "Missing Rust or Cargo 1.92+. Will install stable Rust locally."; fi
 if ((need_scrcpy)); then echo "Missing compatible scrcpy. Will install verified scrcpy 5.0.1 privately for this app."; fi
+if ((need_adb)); then
+    echo "ADB is missing or lacks the pair command for Wireless debugging."
+    if [[ $(uname -m) == x86_64 ]]; then
+        echo "Will use a verified app-local ADB if needed."
+    else
+        echo "Install Android Platform Tools with adb pair support for wireless setup."
+    fi
+fi
 session=0
 if systemctl --user show-environment >/dev/null 2>&1; then session=1; fi
 if ((!session)); then echo "A systemd user session is required. Run from a logged-in Linux desktop."; fi
@@ -56,7 +64,7 @@ if ((webcam)) && [[ ! -e /dev/v4l2loopback ]]; then
     echo "Webcam capture also needs the distribution's v4l2loopback kernel module loaded."
 fi
 if ((check)); then
-    if ((${#packages[@]} + need_rust + need_scrcpy + need_python + extras || !session)); then exit 1; fi
+    if ((${#packages[@]} + need_rust + need_scrcpy + need_python + need_adb + extras || !session)); then exit 1; fi
     echo "Build and desktop prerequisites are available."
     exit 0
 fi
@@ -74,8 +82,17 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 if ((need_rust)); then install_rust; fi
-if ((need_scrcpy)); then install_scrcpy; fi
+# The distro transaction may already have supplied a capable ADB.
+if [[ $(uname -m) == x86_64 ]]; then
+    need_adb=0
+    adb_pair_ready || need_adb=1
+    if ((need_scrcpy || need_adb)); then install_android_tools; fi
+fi
 probe_dependencies
+if ((need_adb)) && [[ $(uname -m) == x86_64 ]]; then
+    echo "ADB still lacks wireless pairing support. Check adb help." >&2
+    exit 1
+fi
 if ((${#packages[@]} || need_rust || need_scrcpy)); then
     echo "Dependency verification failed. Still missing: ${packages[*]}" >&2
     if ((need_python)); then echo "Python 3.10+ and SSL support are required."; fi
