@@ -28,6 +28,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.widget.SeekBar;
+import android.widget.ProgressBar;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.net.Socket;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -102,6 +105,96 @@ public final class MainActivity extends Activity {
     private String token, fingerprint;
     private JSONObject state;
     private AlertDialog dialog;
+    private Channel deviceVolume, shareVolume;
+    private volatile int mixerRevision;
+    private boolean resumed, mixing;
+
+    private final class Channel {
+        final String key;
+        final SeekBar volume;
+        final ProgressBar level;
+        final TextView value;
+        final AtomicInteger pending = new AtomicInteger(-1);
+        boolean dragging;
+
+        Channel(LinearLayout parent, String key, String title) {
+            this.key = key;
+            LinearLayout row = line(parent);
+            TextView name = label(row, title, 15, ink, true);
+            name.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            value = label(row, "Inactive", 14, muted, false);
+            volume = new SeekBar(MainActivity.this);
+            volume.setContentDescription(title + " volume");
+            volume.setEnabled(false);
+            volume.setMax(100);
+            parent.addView(volume, new LinearLayout.LayoutParams(-1, dp(40)));
+            level = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+            level.setMax(100);
+            level.setContentDescription(title + " level");
+            parent.addView(level, new LinearLayout.LayoutParams(-1, dp(12)));
+            volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+                public void onStopTrackingTouch(SeekBar bar) { dragging = false; }
+                public void onProgressChanged(SeekBar bar, int n, boolean user) {
+                    if (user) {
+                        pending.set(n);
+                        value.setText(n + "%");
+                    }
+                }
+            });
+        }
+
+        void show(JSONObject reading) {
+            level.setProgress(reading == null ? 0 : reading.optInt("level"));
+            if (reading != null && (dragging || pending.get() >= 0)) return;
+            volume.setEnabled(reading != null);
+            int n = reading == null ? 0 : reading.optInt("volume");
+            volume.setProgress(n);
+            value.setText(reading == null ? "Inactive" : n + "%");
+        }
+    }
+
+    private void stopMixer() {
+        mixerRevision++;
+        mixing = false;
+        for (Channel channel : new Channel[]{deviceVolume, shareVolume}) {
+            channel.pending.set(-1);
+            channel.show(null);
+        }
+    }
+
+    // One persistent authenticated connection, separate from controls and PCM.
+    private void startMixer() {
+        if (mixing || !resumed || !online || token == null || state == null) return;
+        mixing = true;
+        final int revision = ++mixerRevision;
+        final String pin = fingerprint, key = token;
+        final int endpoint = port;
+        new Thread(() -> {
+            try (Socket socket = Link.socket(pin)) {
+                if (!Link.send(socket, endpoint, key + " mixer").optBoolean("mixer")) return;
+                socket.setSoTimeout(5000);
+                while (revision == mixerRevision) {
+                    String command = "mix";
+                    for (Channel channel : new Channel[]{deviceVolume, shareVolume}) {
+                        int n = channel.pending.getAndSet(-1);
+                        if (n >= 0) { command = channel.key + "." + n; break; }
+                    }
+                    JSONObject sample = Link.exchange(socket, command);
+                    ui.post(() -> {
+                        if (revision != mixerRevision) return;
+                        deviceVolume.show(sample.optJSONObject("device"));
+                        shareVolume.show(sample.optJSONObject("share"));
+                    });
+                    Thread.sleep(sample.has("device") || sample.has("share") ? 160 : 800);
+                }
+            } catch (Exception unavailable) {
+                // A missing meter must never unpair the control session.
+            } finally {
+                ui.post(() -> { if (revision == mixerRevision) stopMixer(); });
+            }
+        }, "cpyshare-levels").start();
+    }
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
@@ -272,6 +365,10 @@ public final class MainActivity extends Activity {
         new Toggle(sound, "Share on PC", "share");
         new Toggle(sound, "PC → device", "audio");
         audioStatus = label(sound, "", 14, muted, false);
+        LinearLayout mixer = box(controls, true);
+        label(mixer, "Volume", 19, ink, true);
+        deviceVolume = new Channel(mixer, "device", "Device → PC");
+        shareVolume = new Channel(mixer, "share", "PC → device");
 
         LinearLayout capture = box(controls, true);
         label(capture, "Capture on PC", 19, ink, true);
@@ -292,7 +389,7 @@ public final class MainActivity extends Activity {
         new Toggle(stream, "Video and input", "video");
         new Toggle(stream, "Play device audio on PC", "playback");
         new Toggle(stream, "Duplicate audio", "duplicate");
-        label(stream, "With playback on, OFF sends sound to the PC only. ON also plays here (Android 13+). Some apps block duplication.", 14, muted, false);
+        label(stream, "With playback on, OFF sends sound to the PC only. ON also plays here (Android 13+). If Spotify or another app is silent on the PC, turn duplication OFF.", 14, muted, false);
         optionRow(stream, "preset", "Latency", "Quality");
         streamStatus = label(stream, "", 14, muted, false);
         custom = button(stream, "Edit stream settings", v -> editStream());
@@ -413,6 +510,7 @@ public final class MainActivity extends Activity {
     }
 
     private void begin(Intent intent) {
+        stopMixer();
         final int revision = ++generation;
         if (dialog != null) dialog.dismiss();
         busy = true;
@@ -479,6 +577,7 @@ public final class MainActivity extends Activity {
     }
 
     private void endSession() {
+        stopMixer();
         launchTransport = "";
         generation++;
         token = null;
@@ -632,14 +731,15 @@ public final class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         int count;
         public void run() {
+            if (online) startMixer(); else if (mixing) stopMixer();
             if (!busy && !polling && token != null && count++ % 4 == 0) command("status");
             renderAudio();
             ui.postDelayed(this, 500);
         }
     };
 
-    @Override protected void onResume() { super.onResume(); tick.run(); }
-    @Override protected void onPause() { ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); resumed = true; tick.run(); }
+    @Override protected void onPause() { resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
         generation++;
         if (dialog != null) dialog.dismiss();

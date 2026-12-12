@@ -36,7 +36,11 @@ fn up(serial: &str) -> bool {
 
 const UNLOCK_RATIO: &str = "--no-window-aspect-ratio-lock";
 
-fn scrcpy(mut args: Vec<String>) -> Option<Child> {
+fn scrcpy(args: Vec<String>) -> Option<Child> {
+    launch(args, None)
+}
+
+fn launch(mut args: Vec<String>, audio_profile: Option<&str>) -> Option<Child> {
     // Older scrcpy releases have no aspect-ratio lock option. Probe once,
     // only when fullscreen is actually requested.
     static SUPPORTS_UNLOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -54,6 +58,14 @@ fn scrcpy(mut args: Vec<String>) -> Option<Child> {
         args.retain(|arg| arg != UNLOCK_RATIO);
     }
     let mut command = Command::new("scrcpy");
+    if let Some(id) = audio_profile.filter(|id| crate::sessions::unit(id).is_ok()) {
+        // Both SDL audio backends expose this per-profile marker through pactl.
+        command.env("PULSE_PROP", format!("cpyshare.device={id}"));
+        command.env(
+            "PIPEWIRE_PROPS",
+            format!("{{ cpyshare.device = \"{id}\" }}"),
+        );
+    }
     crate::fullscreen::configure(&mut command, args.iter().any(|arg| arg == "--fullscreen"));
     command
         .args(args)
@@ -292,7 +304,12 @@ pub fn run(device_id: Option<String>) -> ! {
         }
 
         let audio_enabled = g("ENABLE_AUDIO", "1") == "1";
-        let launch_audio = || scrcpy(audio_arguments(&serial, &device_name, &env));
+        let launch_audio = || {
+            launch(
+                audio_arguments(&serial, &device_name, &env),
+                Some(&device.id),
+            )
+        };
         let mut audio = if audio_enabled { launch_audio() } else { None };
         let mut retry = AudioRetry::default();
         let mut audio_started = Instant::now();

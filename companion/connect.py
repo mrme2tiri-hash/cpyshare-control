@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -306,6 +307,125 @@ def stream_audio(client, closed):
                 last_pcm = time.monotonic()
 
 
+# Monitor only a tagged scrcpy sink input or the dedicated Audio Share sink.
+# Neither PCM nor arbitrary pactl arguments cross the companion link.
+SHARE_SINK = "cpyshare_control_share"
+MIX_WRITE = re.compile(r"(device|share)\.(100|[1-9]?[0-9])")
+
+
+class Meter:
+    def __init__(self):
+        self.target = self.reader = None
+
+    def close(self):
+        if self.reader:
+            self.reader.kill()
+            self.reader.wait()
+            self.reader.stdout.close()
+            self.reader = None
+        self.target = None
+
+    def level(self, monitor, index):
+        if not monitor or not monitor.endswith(".monitor"):
+            self.close()
+            return None
+        target = (monitor, index)
+        if target != self.target:
+            self.close()
+            args = ["parec", "-d", monitor, "--raw", "--format=s16le", "--rate=16000",
+                    "--channels=2", "--latency-msec=50"]
+            if index is not None:
+                args.append(f"--monitor-stream={index}")
+            self.reader = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            os.set_blocking(self.reader.stdout.fileno(), False)
+            self.target = target
+        if self.reader.poll() is not None:
+            self.close()
+            return None
+        pcm = self.reader.stdout.read()
+        if not pcm:
+            return 0
+        peak = max(abs(v[0]) for v in struct.iter_unpack("<h", pcm[:len(pcm) & ~1]))
+        return max(0, min(100, round(100 + 100 / 60 * 20 * math.log10(max(1, peak) / 32768))))
+
+
+class Mixer:
+    def __init__(self, device):
+        self.device = device
+        self.meters = {key: Meter() for key in ("device", "share")}
+        self.refresh = 0
+        self.targets = {}
+
+    def close(self):
+        for meter in self.meters.values():
+            meter.close()
+
+    def discover(self):
+        def objects(kind):
+            return json.loads(run("pactl", "-f", "json", "list", kind, timeout=2))
+        sinks = {s["index"]: s for s in objects("sinks")}
+        inputs = [i for i in objects("sink-inputs")
+                  if i.get("properties", {}).get("cpyshare.device") == self.device]
+        targets = {}
+        if len(inputs) == 1 and inputs[0]["sink"] in sinks:
+            stream = inputs[0]
+            targets["device"] = (stream, sinks[stream["sink"]])
+        link = link_info()
+        if link.get("device") == self.device and link.get("pin") == "":
+            for sink in sinks.values():
+                if sink["name"] == SHARE_SINK:
+                    targets["share"] = (sink, sink)
+        self.targets = targets
+        self.refresh = time.monotonic() + 0.9
+
+    def sample(self, command):
+        change = MIX_WRITE.fullmatch(command)
+        if not change and command != "mix":
+            raise ValueError("Invalid mixer command")
+        if change or time.monotonic() >= self.refresh:
+            self.discover()
+        if change:
+            key, value = change.groups()
+            if key not in self.targets:
+                raise RuntimeError("Audio stream unavailable.")
+            obj = self.targets[key][0]
+            kind = "sink-input" if key == "device" else "sink"
+            index = str(int(obj["index"]))
+            run("pactl", f"set-{kind}-volume", index, value + "%", timeout=2)
+            if obj.get("mute") and int(value):
+                run("pactl", f"set-{kind}-mute", index, "0", timeout=2)
+            self.discover()
+        result = {}
+        for key, meter in self.meters.items():
+            if key not in self.targets:
+                meter.close()
+                continue
+            obj, sink = self.targets[key]
+            volume = max((v["value"] for v in obj["volume"].values()), default=0)
+            level = meter.level(sink.get("monitor_source"), obj["index"] if key == "device" else None)
+            result[key] = {"volume": 0 if obj["mute"] else round(volume * 100 / 65536),
+                           "level": level}
+        return result
+
+
+def mix_session(device, reader, send, permitted):
+    mixer = Mixer(device)
+    try:
+        while permitted():
+            line = reader.readline(32)
+            if not line.endswith(b"\n") or not permitted():
+                return
+            try:
+                result = mixer.sample(line.decode("ascii").strip())
+            except (ValueError, KeyError, *TRANSIENT):
+                mixer.close()
+                mixer.refresh = 0
+                result = {"unavailable": True}
+            send(result)
+    finally:
+        mixer.close()
+
+
 class AudioInstall:
     """Keep downloads off the control socket and out of the status polling lock."""
     def __init__(self):
@@ -354,6 +474,20 @@ class Handler(socketserver.StreamRequestHandler):
                 reply(client, {"token": token} if token else {"error": "Check the code or choose Pair device again on the PC."})
             elif not srv.auth.accepts(key):
                 reply(client, {"error": "Session ended. Pair again on the PC.", "expired": True})
+            elif verb == "mixer":
+                def permitted():
+                    if srv.closed.is_set() or not srv.route or not srv.auth.accepts(key):
+                        return False
+                    _, usb, settings = profile(srv.device)
+                    return usb == srv.usb and settings.get("COMPANION_ID") == srv.target.device_id
+                if permitted() and srv.mixing.acquire(blocking=False):
+                    try:
+                        reply(client, {"mixer": True})
+                        mix_session(srv.device, self.rfile, lambda data: reply(client, data), permitted)
+                    finally:
+                        srv.mixing.release()
+                else:
+                    reply(client, {"retry": True})
             elif command in CONTROLS or CUSTOM.fullmatch(command):
                 with srv.action:
                     if srv.closed.is_set() or not srv.route:
@@ -414,6 +548,7 @@ class Bridge(socketserver.ThreadingTCPServer):
         self.tls, self.fingerprint = credentials()
         self.auth = Pairing()
         self.closed = threading.Event()
+        self.mixing = threading.Lock()
         self.listening = threading.Lock()
         self.listener = None
         self.action = threading.Lock()
@@ -802,6 +937,10 @@ if __name__ == "__main__":
             serve()
         elif sys.argv[1:] == ["require"]:
             verified_link()
+        elif len(sys.argv) == 3 and sys.argv[1] == "mixer":
+            device = sys.argv[2]
+            mix_session(device, sys.stdin.buffer, lambda data: print(json.dumps(data), flush=True),
+                        lambda: profile(device)[0] == device)
         elif len(sys.argv) in (3, 4):
             print(json.dumps(control(*sys.argv[1:])))
         else:

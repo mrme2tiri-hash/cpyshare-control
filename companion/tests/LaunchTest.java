@@ -98,6 +98,8 @@ public class LaunchTest {
             View button = find(root, "Install Audio Share on PC");
             assertTrue(button.isShown() && button.isEnabled());
             assertTrue(find(root, "Duplicate audio").isShown());
+            assertTrue(find(root, "Device → PC").isShown());
+            assertTrue(find(root, "Volume").isShown());
             state.put("installing", true);
             render.invoke(activity);
             assertFalse(button.isEnabled());

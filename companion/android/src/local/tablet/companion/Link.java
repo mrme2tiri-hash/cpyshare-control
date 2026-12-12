@@ -59,6 +59,10 @@ final class Link {
         socket.setSoTimeout(5000);
         ((SSLSocket)socket).startHandshake();
         socket.setSoTimeout(request.endsWith(" status") || request.startsWith("pair ") ? 6000 : 50000);
+        return exchange(socket, request);
+    }
+
+    static JSONObject exchange(Socket socket, String request) throws IOException, JSONException {
         socket.getOutputStream().write((request + "\n").getBytes(StandardCharsets.US_ASCII));
         InputStream input = socket.getInputStream();
         // Keep the first PCM bytes in the socket for AudioTrack.

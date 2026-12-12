@@ -12,6 +12,7 @@ mod engine;
 mod fullscreen;
 mod mic_meter;
 mod microphones;
+mod mixer;
 mod on_off;
 mod pairing_fields;
 mod profiles;

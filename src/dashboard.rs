@@ -362,7 +362,7 @@ fn preferences(status: &gtk::Label, devices: &DeviceControls, advanced: &gtk::Bo
         &crate::flag_row("Duplicate audio", "AUDIO_DUP", status),
     );
     stream.append(&sound);
-    stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+ and some apps may block capture. Changing this restarts the mirror."));
+    stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+. If Spotify or another app is silent on the PC, turn duplication OFF. Changing this restarts the mirror."));
     let heading = label("Streaming settings");
     heading.add_css_class("heading");
     stream.append(&heading);
@@ -451,7 +451,15 @@ pub fn show(app: &adw::Application) {
 
     summary.set_margin_start(6);
     summary.set_max_width_chars(30);
-    identity.append(&devices.picker);
+    let picker_row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    let remove = gtk::Button::from_icon_name("user-trash-symbolic");
+    remove.set_tooltip_text(Some("Remove selected device…"));
+    remove.add_css_class("flat");
+    let feedback = devices.result.clone();
+    remove.connect_clicked(move |button| crate::confirm_device_removal(button, &feedback));
+    picker_row.append(&devices.picker);
+    picker_row.append(&remove);
+    identity.append(&picker_row);
     identity.append(&summary);
     let hint_text = label(&connection_hint(&device));
     let action = session(device.id.clone(), &summary, &hint_text, &status);
@@ -488,6 +496,7 @@ pub fn show(app: &adw::Application) {
     let (cursor, _) = crate::window_preference_row("Cursor", "MOUSE_FREE", &status);
     item(&list, "input-mouse-symbolic", &cursor);
     body.append(&list);
+    body.append(&crate::mixer::panel(device.id.clone()));
 
     let capture = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     capture.set_homogeneous(true);
