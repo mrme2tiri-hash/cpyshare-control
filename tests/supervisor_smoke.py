@@ -50,7 +50,7 @@ exec sleep 180
         return [s for s in path.read_text().splitlines() if flag in s] if path.exists() else []
 
     process = subprocess.Popen([str(Path(sys.argv[1]).resolve()), "--supervise", "--device", "demo"],
-                               env=dict(os.environ, HOME=root, PATH=root + ":/usr/bin:/bin", NOTIFY_SOCKET=""),
+                               env=dict(os.environ, HOME=root, PATH=root + ":/bin", NOTIFY_SOCKET=""),
                                start_new_session=True)
     try:
         wait_for(lambda: streams("--no-audio") and streams("--audio-source=output"))
@@ -60,6 +60,9 @@ exec sleep 180
             normal = "--audio-dup" if duplicate else "--audio-source=output"
             wait_for(lambda: normal in streams("--no-video")[-1])
             original = streams("--no-video")
+            assert "--no-window" not in original[-1] and "--no-control" not in original[-1]
+            assert "--window-title=Demo Audio" in original[-1]
+            assert ("--audio-dup" in original[-1]) == bool(duplicate)
             volume.write_text("0")
             time.sleep(3)
             assert streams("--no-video") == original

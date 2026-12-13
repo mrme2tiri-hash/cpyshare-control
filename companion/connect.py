@@ -361,7 +361,8 @@ def profile_audio_process(pid, device, proc=Path("/proc")):
         args = (process / "cmdline").read_bytes().split(b"\0")
         if (os.path.basename(args[0]) != b"scrcpy"
                 or b"--no-video" not in args or b"--no-audio" in args
-                or not (b"--audio-dup" in args or {b"--no-window", b"--no-control"}.issubset(args))):
+                or not (b"--audio-dup" in args or b"--audio-source=output" in args
+                        or {b"--no-window", b"--no-control"}.issubset(args))):
             return False
         parent = re.search(r"^PPid:\s*([0-9]+)$", (process / "status").read_text(), re.M)
         if not parent:

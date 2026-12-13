@@ -50,6 +50,8 @@ class MixerTests(unittest.TestCase):
                 (proc / "99/cmdline").write_bytes(b"/usr/bin/scrcpy\0--no-video\0--audio-dup\0")
                 self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), streams)
                 self.assertEqual(bridge.playback_inputs(streams, "other", lambda _: clients), [])
+                (proc / "99/cmdline").write_bytes(b"scrcpy\0--no-video\0--audio-source=output\0")
+                self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), streams)
                 (proc / "99/cmdline").write_bytes(b"scrcpy\0--no-audio\0")
                 self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), [])
 

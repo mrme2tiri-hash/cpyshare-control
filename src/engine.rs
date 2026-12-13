@@ -36,6 +36,55 @@ fn up(serial: &str) -> bool {
 
 const UNLOCK_RATIO: &str = "--no-window-aspect-ratio-lock";
 
+// Prefer the distribution client and its matching server for both children.
+// Keep the private toolchain on PATH for older distro packages and ADB.
+fn scrcpy_program() -> &'static std::path::Path {
+    static PROGRAM: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    PROGRAM.get_or_init(|| {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let system = std::path::Path::new("/usr/bin/scrcpy");
+        if std::env::split_paths(&path).any(|dir| dir == std::path::Path::new("/usr/bin"))
+            && system.is_file()
+            && Command::new(system)
+                .arg("--help")
+                .output()
+                .is_ok_and(|out| {
+                    let help = format!(
+                        "{}{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    out.status.success() && compatible_client(&help)
+                })
+        {
+            return system.to_owned();
+        }
+        use std::os::unix::fs::PermissionsExt;
+        std::env::split_paths(&path)
+            .map(|dir| dir.join("scrcpy"))
+            .find(|file| {
+                file.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
+            .unwrap_or_else(|| "scrcpy".into())
+    })
+}
+
+fn compatible_client(help: &str) -> bool {
+    [
+        "--audio-dup",
+        "--audio-source=",
+        "--audio-buffer=",
+        "--no-video",
+        "--no-audio",
+        "--no-mouse-hover",
+        "--keyboard=",
+        "--mouse=",
+    ]
+    .iter()
+    .all(|flag| help.contains(flag))
+}
+
 fn scrcpy(args: Vec<String>) -> Option<Child> {
     launch(args, None)
 }
@@ -46,7 +95,7 @@ fn launch(mut args: Vec<String>, audio_profile: Option<&str>) -> Option<Child> {
     static SUPPORTS_UNLOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if args.iter().any(|arg| arg == UNLOCK_RATIO)
         && !SUPPORTS_UNLOCK.get_or_init(|| {
-            Command::new("scrcpy")
+            Command::new(scrcpy_program())
                 .arg("--help")
                 .output()
                 .is_ok_and(|out| {
@@ -57,8 +106,22 @@ fn launch(mut args: Vec<String>, audio_profile: Option<&str>) -> Option<Child> {
     {
         args.retain(|arg| arg != UNLOCK_RATIO);
     }
-    let mut command = Command::new("scrcpy");
+    let mut command = Command::new(scrcpy_program());
     if let Some(id) = audio_profile.filter(|id| crate::sessions::unit(id).is_ok()) {
+        let mode = if args.iter().any(|a| a == "--audio-dup") {
+            "--audio-dup"
+        } else {
+            "--audio-source=output"
+        };
+        let client = scrcpy_program();
+        let source = if client.starts_with("/usr/bin") {
+            "/usr/bin/scrcpy"
+        } else if client.ends_with(".local/lib/cpyshare-control/bin/scrcpy") {
+            "bundled scrcpy"
+        } else {
+            "scrcpy from PATH"
+        };
+        eprintln!("Device audio: {source} {mode}");
         // Both SDL audio backends expose this per-profile marker through pactl.
         command.env("PULSE_PROP", format!("cpyshare.device={id}"));
         command.env(
@@ -178,11 +241,10 @@ fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> V
     let buffer = env.get("AUDIO_BUF").map(String::as_str).unwrap_or("100");
     let duplicate = env.get("AUDIO_DUP").is_none_or(|v| v == "1");
     // Preserve the pre-toggle audio invocation, including its control channel.
-    let mut args = vec!["-s".into(), serial.into(), "--no-video".into()];
-    if !duplicate {
-        args.extend(["--no-window".into(), "--no-control".into()]);
-    }
-    args.extend([
+    vec![
+        "-s".into(),
+        serial.into(),
+        "--no-video".into(),
         format!("--window-title={name} Audio"),
         format!("--audio-bit-rate={bitrate}"),
         format!("--audio-buffer={buffer}"),
@@ -191,8 +253,7 @@ fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> V
         } else {
             "--audio-source=output".into()
         },
-    ]);
-    args
+    ]
 }
 
 fn requested_audio(serial: &str, name: &str, env: &HashMap<String, String>) -> Option<Vec<String>> {
@@ -638,6 +699,14 @@ mod transport_tests {
     }
 
     #[test]
+    fn reject_legacy_system_scrcpy() {
+        assert!(!compatible_client("--no-video --no-audio"));
+        assert!(compatible_client(
+            "--audio-dup --audio-source= --audio-buffer= --no-video --no-audio --no-mouse-hover --keyboard= --mouse="
+        ));
+    }
+
+    #[test]
     fn original_duplication_arguments_are_preserved() {
         for env in [
             HashMap::new(),
@@ -666,11 +735,14 @@ mod transport_tests {
             ("AUDIO_BR".into(), "128K".into()),
         ]);
         let args = audio_arguments("chosen", "Test", &env);
+        assert!(
+            !args
+                .iter()
+                .any(|a| a == "--no-window" || a == "--no-control")
+        );
         for expected in [
             "chosen",
             "--no-video",
-            "--no-window",
-            "--no-control",
             "--audio-buffer=40",
             "--audio-bit-rate=128K",
             "--audio-source=output",

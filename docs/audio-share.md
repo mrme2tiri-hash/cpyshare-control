@@ -17,6 +17,14 @@ This direction uses scrcpy on Android 11 or later. Audio Share is only needed fo
 3. Start with low PC volume. Play a local music file. In **pavucontrol → Playback**, check the scrcpy volume, mute button, signal meter and output. Select your normal speakers or headphones. Routing scrcpy to cpyshare Speakers can send audio back to Android.
 4. To keep duplication active with the device speakers silent, turn **Duplicate audio ON**, start playback, and lower Android media volume to zero. Adjust **Device → PC** separately. The app keeps the same scrcpy duplication stream running at zero and never changes Android volume. The old muted-device fallback setting is ignored. If the device sends silent samples, the PC cannot recover them.
 
+The mirror supervisor prefers a compatible `/usr/bin/scrcpy` for both audio and video. Older installations can still use the app-local client. Both modes select the profile’s device explicitly and retain its window title and shared bitrate and buffer settings. For a comparison with the original duplication command, use 256K and 100 ms. In PC-only mode Android media volume can affect PC playback.
+
+After stopping and starting the mirror, check the most recent audio launches with this command. It filters out device addresses.
+
+```bash
+journalctl --user -b -o cat --no-pager | grep '^Device audio:' | tail -5
+```
+
 ### Live volume and signal levels
 
 Use **Preferences → Stream → Audio volume and levels** on Linux or **Audio** in the paired companion. Both adjust the same live Linux streams from 0 to 100%. A nonzero adjustment also unmutes that stream. These controls leave Android media volume and the PC’s master volume alone. The meter shows recent peak signal on a −60 to 0 dBFS scale. Zero volume or a silent source produces an empty meter.
