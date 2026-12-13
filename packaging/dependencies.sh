@@ -60,7 +60,7 @@ adb_pair_ready() {
 scrcpy_ready() {
     local help option
     help=$(scrcpy --help 2>&1) || return 1
-    for option in --no-mouse-hover --audio-dup --no-window --keyboard= --mouse= --camera-facing --v4l2-sink; do
+    for option in --no-mouse-hover --audio-dup --no-window --keyboard= --mouse= --camera-facing --v4l2-sink --capture-orientation --no-playback --audio-source= --audio-buffer=; do
         [[ "$help" == *"$option"* ]] || return 1
     done
 }
@@ -80,6 +80,8 @@ python_ready() {
     python3 -c 'import ssl,sys; sys.exit(sys.version_info < (3, 10))' 2>/dev/null
 }
 
+static_webcam_ready() { [[ -f /run/cpyshare-static-webcam.json && -d /sys/module/v4l2loopback ]]; }
+
 probe_dependencies() {
     packages=()
     need_rust=0
@@ -88,16 +90,22 @@ probe_dependencies() {
     adb_pair_ready || need_adb=1
     need_python=0
     local tool
-    for tool in cc pkg-config adb python3 systemctl systemd-run jq awk timeout openssl \
+    for tool in cc pkg-config adb python3 systemctl systemd-run awk timeout openssl \
             curl tar gzip sha256sum install update-desktop-database pactl parec pkexec wmctrl; do
         has_command "$tool" || need_package "$tool"
     done
+    # APT does not install recommended packages here. Include the Android
+    # USB rules when adb itself is being installed on an Ubuntu-based host.
+    if [[ $manager == apt-get && " ${packages[*]} " == *" adb "* ]] &&
+       [[ ! -e /lib/udev/rules.d/51-android.rules && ! -e /etc/udev/rules.d/51-android.rules ]]; then
+        need_package android-sdk-platform-tools-common
+    fi
     for tool in gtk4 libadwaita-1; do
         pkg-config --exists "$tool" 2>/dev/null || need_package "$tool"
     done
     if ((audio)) && ! has_command pavucontrol; then need_package pavucontrol; fi
     if ((webcam)) && ! has_command v4l2-ctl; then need_package v4l2-ctl; fi
-    if ((webcam)) && ! has_command v4l2loopback-ctl; then need_package v4l2loopback-ctl; fi
+    if ((webcam)) && ! static_webcam_ready && ! has_command v4l2loopback-ctl; then need_package v4l2loopback-ctl; fi
     python_ready || need_python=1
     rust_ready || need_rust=1
     if ! scrcpy_ready; then
@@ -118,7 +126,7 @@ install_packages() {
     case "$manager" in
         apt-get)
             as_admin apt-get update
-            as_admin apt-get install "${yes[@]}" --no-install-recommends "${packages[@]}" ;;
+            as_admin apt-get install "${yes[@]}" --no-remove --no-install-recommends "${packages[@]}" ;;
         dnf) as_admin dnf install "${yes[@]}" "${packages[@]}" ;;
         pacman)
             if ((assume_yes)); then yes=(--noconfirm); fi

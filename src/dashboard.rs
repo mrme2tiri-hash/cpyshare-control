@@ -417,8 +417,14 @@ fn preferences(
         "",
         &crate::flag_row("Duplicate audio", "AUDIO_DUP", status),
     );
+    item(
+        &sound,
+        "",
+        &crate::flag_row("Muted device fallback", "AUDIO_MUTE_FALLBACK", status),
+    );
     stream.append(&sound);
-    stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+. If Spotify or another app is silent on the PC, turn duplication OFF. Changing this restarts the mirror."));
+    stream.append(&label("On Android 13+, try playback capture when media volume is zero. This never raises the device volume. Apps can block playback capture."));
+    stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+. If Spotify or another app is silent on the PC, turn duplication OFF. Audio changes keep video running."));
     let heading = label("Streaming settings");
     heading.add_css_class("heading");
     stream.append(&heading);
@@ -481,7 +487,7 @@ pub fn show(app: &adw::Application) {
 
     let Ok(device) = profiles::active_profile() else {
         let welcome = adw::StatusPage::new();
-        welcome.set_icon_name(Some("tablet-symbolic"));
+        welcome.set_icon_name(Some("local.cpyshare.control"));
         welcome.set_title("Connect your first device");
         welcome.set_description(Some(
             "Add a USB serial or a Wi-Fi address to start mirroring.",

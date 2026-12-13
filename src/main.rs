@@ -141,7 +141,17 @@ fn clear_message(label: &gtk::Label) {
     label.set_text("");
 }
 
-fn apply_flags(label: &gtk::Label) {
+fn video_settings() -> [String; 4] {
+    ["ENABLE_VIDEO", "MAX_SIZE", "MAX_FPS", "VIDEO_BR"].map(|key| {
+        let default = STREAM_FIELDS
+            .iter()
+            .find(|f| f.1 == key)
+            .map_or("1", |f| f.2);
+        env_get(key).unwrap_or_else(|| default.to_owned())
+    })
+}
+
+fn apply_flags(label: &gtk::Label, previous: [String; 4]) {
     let device = match profiles::active_profile() {
         Ok(device) => device,
         Err(e) => {
@@ -149,6 +159,7 @@ fn apply_flags(label: &gtk::Label) {
             return;
         }
     };
+    let video_changed = previous != video_settings();
     let audio = env_get("ENABLE_AUDIO").unwrap_or_else(|| "1".into());
     let video = env_get("ENABLE_VIDEO").unwrap_or_else(|| "1".into());
     let label = label.clone();
@@ -156,8 +167,10 @@ fn apply_flags(label: &gtk::Label) {
         let outcome = gio::spawn_blocking(move || {
             if audio == "0" && video == "0" {
                 sessions::stop(&device.id)
-            } else {
+            } else if video_changed {
                 sessions::restart_if_running(&device.id)
+            } else {
+                Ok(())
             }
         })
         .await;
@@ -208,13 +221,14 @@ fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
     });
     on_off::connect(&action, move |action, state| {
         let value = if state { "1" } else { "0" };
+        let previous = video_settings();
         env_set(key, value);
         if env_get(key).as_deref() != Some(value) {
             st.set_text("Could not save the streaming preference.");
             return;
         }
         on_off::set(action, state);
-        apply_flags(&st);
+        apply_flags(&st, previous);
     });
     control_row(title, &buttons)
 }
@@ -294,13 +308,14 @@ fn apply_profile(
     entries: &[(&'static str, gtk::Entry)],
     values: &[(&'static str, &'static str)],
 ) {
+    let previous = video_settings();
     for (key, value) in values {
         env_set(key, value);
         if let Some((_, entry)) = entries.iter().find(|(k, _)| k == key) {
             entry.set_text(value);
         }
     }
-    apply_flags(status);
+    apply_flags(status, previous);
 }
 
 const STREAM_FIELDS: [(&str, &str, &str); 5] = [
@@ -359,6 +374,7 @@ fn settings_box(
     let saved_entries = entries.clone();
     let presets = presets.clone();
     save.connect_clicked(move |_| {
+        let previous = video_settings();
         for (k, e) in &saved_entries {
             let v = e.text().trim().to_string();
             if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
@@ -366,7 +382,7 @@ fn settings_box(
             }
         }
         presets.sync();
-        apply_flags(&st);
+        apply_flags(&st, previous);
     });
     b.append(&save);
     (b, entries)
@@ -1571,7 +1587,10 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id("local.cpyshare.control")
         .build();
-    app.connect_startup(|_| dashboard::install_style());
+    app.connect_startup(|_| {
+        gtk::Window::set_default_icon_name("local.cpyshare.control");
+        dashboard::install_style();
+    });
     app.connect_startup(webcam_setup::register);
     app.connect_activate(dashboard::show);
     app.run()

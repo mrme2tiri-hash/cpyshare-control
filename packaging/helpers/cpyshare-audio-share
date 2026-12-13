@@ -68,10 +68,22 @@ def text_objects(kind):
     return items
 
 
+def valid_item(kind, item):
+    if not isinstance(item, dict) or type(item.get("index")) is not int:
+        return False
+    if not isinstance(item.get("properties", {}), dict):
+        return False
+    if kind == "sinks":
+        return isinstance(item.get("name"), str)
+    if kind == "sink-inputs":
+        return type(item.get("sink")) is int and bool(item.get("properties"))
+    return True
+
+
 def objects(kind):
     try:
         items = json.loads(pactl("--format=json", "list", kind))
-        if isinstance(items, list):
+        if isinstance(items, list) and all(valid_item(kind, item) for item in items):
             return items
     except (ValueError, RuntimeError):
         pass
@@ -101,13 +113,26 @@ def owned_sink(module):
                  if s["name"] == SINK and str(s.get("owner_module")) == module), None)
 
 
+def default_sink():
+    try:
+        name = pactl("get-default-sink")
+        if name:
+            return name
+    except RuntimeError:
+        pass
+    for line in pactl("info").splitlines():
+        if line.startswith("Default Sink: ") and line[14:].strip():
+            return line[14:].strip()
+    raise RuntimeError("Cannot verify the default output. Check your desktop audio service.")
+
+
 def check_route(sink):
-    if pactl("get-default-sink") == SINK:
+    if default_sink() == SINK:
         raise RuntimeError("Keep the normal speakers as default. Route individual apps only.")
     for stream in objects("sink-inputs"):
         p = stream.get("properties", {})
         if stream["sink"] == sink["index"] and any(
-                "scrcpy" in p.get(key, "").lower()
+                "scrcpy" in str(p.get(key, "")).lower()
                 for key in ("application.process.binary", "application.name", "node.name")):
             raise RuntimeError("Move scrcpy playback off cpyshare Speakers to avoid feedback.")
 
@@ -153,6 +178,9 @@ def serve():
     for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
         with socket.socket(socket.AF_INET, kind) as sock:
             sock.bind((host, PORT))
+    if not any(line.startswith("Server Name:") and "pipewire" in line.lower()
+               for line in pactl("info").splitlines()):
+        raise RuntimeError("PC → device requires PipeWire with pipewire-pulse. Check pactl info on the PC.")
     if any(s["name"] == SINK for s in objects("sinks")):
         raise RuntimeError("cpyshare Speakers already exists. Check for an existing session.")
     stopping = False
@@ -179,7 +207,7 @@ def serve():
         if stopping:
             return
         check_route(sink)
-        serial = str(sink["properties"].get("object.serial", ""))
+        serial = str(sink.get("properties", {}).get("object.serial", ""))
         if not serial.isdecimal():
             raise RuntimeError("This output requires PipeWire with pipewire-pulse.")
         child = subprocess.Popen([SERVER, f"--bind={host}:{PORT}", f"--endpoint={serial}",
@@ -199,7 +227,7 @@ def serve():
                     time.sleep(0.15)
                     continue
             current = owned_sink(module)
-            if not current or str(current["properties"].get("object.serial")) != serial:
+            if not current or str(current.get("properties", {}).get("object.serial")) != serial:
                 raise RuntimeError("cpyshare Speakers was disconnected.")
             check_route(current)
             time.sleep(0.8)

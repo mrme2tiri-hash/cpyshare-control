@@ -77,6 +77,10 @@ if [[ -x "$old_audio/as-cmd" && ! -e "$audio_dir/as-cmd" ]]; then
     install -m 755 "$old_audio/as-cmd" "$audio_dir/as-cmd"
     if [[ -f "$old_audio/LICENSE" ]]; then install -m 644 "$old_audio/LICENSE" "$audio_dir/LICENSE"; fi
 fi
+icons="$HOME/.local/share/icons/hicolor/scalable/apps"
+mkdir -p "$icons"
+install_atomic 644 packaging/local.cpyshare.control.svg "$icons/local.cpyshare.control.svg" icons
+touch "$HOME/.local/share/icons/hicolor"
 apps="$HOME/.local/share/applications"
 python3 - "$apps" <<'PY'
 from pathlib import Path

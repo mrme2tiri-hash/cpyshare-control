@@ -30,6 +30,11 @@ final class LivePcm {
         output.setBufferFrames(target);
     }
 
+    void discardPending() {
+        used = 0;
+        nextCheck = 0;
+    }
+
     void play(byte[] block, long now) throws IOException {
         if (nextCheck == 0 || now - lastPacket > 100) {
             // Ignore starvation during a pause, including silent PC keepalives.

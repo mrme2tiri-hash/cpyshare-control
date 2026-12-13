@@ -55,6 +55,7 @@ if ! pactl list short sources | awk -v name="$SOURCE" '$2 == name { found=1 } EN
 fi
 
 PIPEWIRE_PROPS="{ application.name=\"cpyshareMic:$SINK\" node.description=$MIC_DESCRIPTION media.name=$MIC_DESCRIPTION target.object=\"$SINK\" }" \
+PULSE_PROP="application.name=cpyshareMic:$SINK" \
 PULSE_SINK="$SINK" \
 scrcpy -s "$SERIAL" "--window-title=$DEVICE_NAME Microphone" \
     --no-video --no-window --no-control --audio-source=mic --audio-buffer=100 &

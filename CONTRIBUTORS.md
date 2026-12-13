@@ -6,6 +6,10 @@ The project maintainer designed cpyshare control, built the original Linux appli
 
 ## Upstream projects
 
+### [Android Debug Bridge (ADB)](https://developer.android.com/tools/adb)
+
+Thank you to the Android Open Source Project and the ADB contributors. cpyshare control uses ADB to discover and authorize devices, connect over USB or Wi-Fi, install the Android companion and forward connections. The installer checks the local ADB client for wireless pairing support. The [ADB source tree](https://android.googlesource.com/platform/packages/modules/adb/) contains the upstream code and licensing information.
+
 ### [scrcpy](https://github.com/Genymobile/scrcpy)
 
 Thank you to Genymobile, Romain Vimont and the scrcpy contributors. The Linux app launches scrcpy for mirroring, input, audio capture and camera streaming. The installer uses a compatible local version when available. On x86_64 it can install scrcpy or the bundled Android Debug Bridge (ADB) from the official [scrcpy 5.0.1 release](https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1).

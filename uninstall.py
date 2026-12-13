@@ -42,7 +42,7 @@ MANAGERS = {
 # when the installer had to request one of them.
 OPTIONAL_PACKAGES = set("""
     gcc pkg-config pkgconf-pkg-config pkgconf libgtk-4-dev gtk4-devel gtk4
-    libadwaita-1-dev libadwaita-devel libadwaita adb android-tools jq gawk
+    libadwaita-1-dev libadwaita-devel libadwaita adb android-tools android-sdk-platform-tools-common jq gawk
     pulseaudio-utils libpulse v4l-utils v4l2loopback-utils v4l2loopback
     desktop-file-utils wmctrl pavucontrol scrcpy
 """.split())
@@ -66,6 +66,7 @@ def user_files(home, runtime, purge):
     paths = [home / ".local/bin" / name for name in BINARIES]
     paths.extend(units / name for name in UNITS)
     paths.extend([share / "cpyshare-companion.apk",
+                  home / ".local/share/icons/hicolor/scalable/apps/local.cpyshare.control.svg",
                   home / ".local/share/applications/local.cpyshare.control.desktop",
                   home / ".local/share/dbus-1/services/local.cpyshare.control.service",
                   lib / "audio-share/as-cmd", lib / "audio-share/LICENSE"])

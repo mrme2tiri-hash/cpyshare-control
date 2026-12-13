@@ -259,7 +259,12 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         };
         let next_video = next("ENABLE_VIDEO", video);
         let stop = !next_video && !next("ENABLE_AUDIO", audio);
-        if running && !confirmed {
+        let before = crate::video_settings();
+        let video_change = ["ENABLE_VIDEO", "MAX_SIZE", "MAX_FPS", "VIDEO_BR"]
+            .iter()
+            .zip(&before)
+            .any(|(key, old)| changes.iter().any(|(k, v)| k == key && *v != old));
+        if running && !confirmed && (stop || video_change) {
             return warning(if stop {
                 "Video and playback will both be off. This stops the scrcpy session and saves the shared PC settings."
             } else if next_video && !screen {
@@ -277,7 +282,7 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         if running {
             if stop {
                 sessions::stop(id)?;
-            } else {
+            } else if video_change {
                 sessions::restart_if_running(id)?;
             }
         }

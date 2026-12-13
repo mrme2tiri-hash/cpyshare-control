@@ -387,6 +387,21 @@ def playback_inputs(streams, device, objects):
     return matches
 
 
+def mixer_item(kind, item):
+    if (not isinstance(item, dict) or type(item.get("index")) is not int
+            or not isinstance(item.get("properties", {}), dict)):
+        return False
+    if kind == "clients":
+        return True
+    if kind == "sinks" and not isinstance(item.get("name"), str):
+        return False
+    if kind == "sink-inputs" and type(item.get("sink")) is not int:
+        return False
+    volume = item.get("volume")
+    return (isinstance(volume, dict) and isinstance(item.get("mute"), bool)
+            and all(isinstance(v, dict) and type(v.get("value")) is int for v in volume.values()))
+
+
 class Mixer:
     def __init__(self, device):
         self.device = device
@@ -402,7 +417,7 @@ class Mixer:
         def objects(kind):
             try:
                 items = json.loads(run("pactl", "-f", "json", "list", kind, timeout=2))
-                if isinstance(items, list):
+                if isinstance(items, list) and all(mixer_item(kind, i) for i in items):
                     return items
             except (ValueError, RuntimeError):
                 pass

@@ -28,6 +28,17 @@ public class LivePcmTest {
         return pcm;
     }
 
+    @Test public void pauseDropsUnplayedBytesEvenOnQuickResume() throws Exception {
+        Device device = new Device();
+        LivePcm live = new LivePcm(device, 192);
+        device.writable = 0;
+        live.play(block(1), 0);
+        live.discardPending();
+        device.writable = Integer.MAX_VALUE;
+        live.play(block(2), 4);
+        assertArrayEquals(block(2), device.heard.toByteArray());
+    }
+
     @Test public void stableUsbWritesImmediatelyAndKeepsPartialWritesInOrder() throws Exception {
         Device device = new Device();
         LivePcm live = new LivePcm(device, 192);

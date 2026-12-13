@@ -89,3 +89,28 @@ class AudioCompatibilityTests(unittest.TestCase):
                                   "properties": {"application.name": "cpyshareMic:demo"}}]}
         with patch.dict(mic.__globals__, pactl=lambda *args: json.dumps(items[args[-1]])):
             self.assertEqual(mic("demo", True), "0")
+
+    def test_partial_json_and_older_default_sink_command(self):
+        def pactl(*args):
+            if args[0] == "get-default-sink":
+                raise RuntimeError("Unknown command")
+            if args[0] == "info":
+                return "Default Sink: cpyshare_control_share"
+            if args[0] == "--format=json":
+                return '[{"properties":null}]'
+            return SINK
+        with patch.dict(audio["objects"].__globals__, pactl=pactl):
+            sink = audio["owned_sink"]("700")
+            with self.assertRaisesRegex(RuntimeError, "default"):
+                audio["check_route"](sink)
+
+    def test_native_pulseaudio_stops_before_loading_modules(self):
+        calls = []
+        def pactl(*args):
+            calls.append(args)
+            return "Server Name: pulseaudio"
+        with patch.dict(audio["serve"].__globals__, pactl=pactl), \
+                patch("os.access", return_value=True), patch("socket.socket"):
+            with self.assertRaisesRegex(RuntimeError, "pipewire-pulse"):
+                audio["serve"]()
+        self.assertEqual(calls, [("info",)])

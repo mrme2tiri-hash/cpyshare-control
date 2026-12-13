@@ -387,7 +387,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout stream = box(controls, true);
         label(stream, "Streaming", 19, ink, true);
-        label(stream, "These shared PC settings restart a running scrcpy session. Changes while stopped apply on the next start.", 14, muted, false);
+        label(stream, "Audio changes keep video running. Video changes can restart the session. Changes while stopped apply on the next start.", 14, muted, false);
         new Toggle(stream, "Video and input", "video");
         new Toggle(stream, "Play device audio on PC", "playback");
         new Toggle(stream, "Duplicate audio", "duplicate");
@@ -597,7 +597,7 @@ public final class MainActivity extends Activity {
     private void renderAudio() {
         boolean ready = !busy && online && state != null && state.optBoolean("share");
         switches.get("audio").show(ready || SpeakerService.active, SpeakerService.active);
-        audioStatus.setText(SpeakerService.status);
+        audioStatus.setText(SpeakerService.paused ? "PC audio paused. Tap Play in notifications to resume." : SpeakerService.status);
     }
 
     private void render() {

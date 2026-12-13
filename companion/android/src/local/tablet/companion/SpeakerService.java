@@ -20,7 +20,7 @@ import org.json.JSONObject;
 
 public final class SpeakerService extends Service {
     private static final String CHANNEL = "pc-playback";
-    static volatile boolean active;
+    static volatile boolean active, paused;
     static volatile String status = "Receive PC audio on this device.";
     private volatile Socket connection;
     private volatile boolean stopped;
@@ -29,21 +29,47 @@ public final class SpeakerService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    private PendingIntent action(String name) {
+        return PendingIntent.getService(this, 1, new Intent(this, SpeakerService.class)
+                .setAction(name), PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    Notification notification(boolean pause) {
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+                new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+                .setContentTitle("cpyshare control")
+                .setContentText(pause ? "PC audio paused" : "Receiving PC audio")
+                .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
+                .setSmallIcon(pause ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play)
+                .addAction(new Notification.Action.Builder(null, pause ? "Play" : "Pause",
+                        action(pause ? "play" : "pause")).build())
+                .addAction(new Notification.Action.Builder(null, "Stop audio", action("stop")).build())
+                .build();
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || "stop".equals(intent.getAction())) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if ("play".equals(intent.getAction()) || "pause".equals(intent.getAction())) {
+            // A stale notification must never start a new unauthenticated listener.
+            if (playback == null) {
+                stopSelf();
+            } else {
+                paused = "pause".equals(intent.getAction());
+                getSystemService(NotificationManager.class).notify(1, notification(paused));
+            }
             return START_NOT_STICKY;
         }
         if (playback != null) return START_NOT_STICKY;
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "PC audio",
                 NotificationManager.IMPORTANCE_LOW));
-        PendingIntent stop = PendingIntent.getService(this, 1,
-                new Intent(this, SpeakerService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
-        startForeground(1, new Notification.Builder(this, CHANNEL)
-                .setContentTitle("cpyshare control").setContentText("Receiving PC audio")
-                .setSmallIcon(android.R.drawable.ic_media_play).setOngoing(true)
-                .addAction(new Notification.Action.Builder(null, "Stop audio", stop).build()).build());
+        paused = false;
+        startForeground(1, notification(false));
         int port = intent.getIntExtra("port", 0);
         String token = intent.getStringExtra("token");
         String pin = intent.getStringExtra("fingerprint");
@@ -132,11 +158,25 @@ public final class SpeakerService extends Service {
             }, framesPerBurst());
             DataInputStream input = new DataInputStream(client.getInputStream());
             byte[] data = new byte[LivePcm.BLOCK_BYTES];
-            track.play();
+            boolean playing = false;
             while (!stopped) {
                 input.readFully(data);
                 long now = SystemClock.elapsedRealtime();
                 retryUntil = now + 120000;
+                // Keep draining the link so resuming starts at the live edge.
+                if (paused) {
+                    if (playing) {
+                        track.pause();
+                        track.flush();
+                        live.discardPending();
+                        playing = false;
+                    }
+                    continue;
+                }
+                if (!playing) {
+                    track.play();
+                    playing = true;
+                }
                 live.play(data, now);
             }
         } finally {
@@ -156,6 +196,7 @@ public final class SpeakerService extends Service {
             status = "Receive PC audio on this device.";
         }
         active = false;
+        paused = false;
         super.onDestroy();
     }
 }

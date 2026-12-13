@@ -1,6 +1,6 @@
 # cpyshare control
 
-A native GTK 4 control panel for Android mirroring on Linux. Start [scrcpy](https://github.com/Genymobile/scrcpy), switch between USB and Wi-Fi, and control the session from the optional Android companion. [Audio Share](https://github.com/mkckr0/audio-share) can send sound from selected PC apps to the device.
+A native GTK 4 control panel for Android mirroring on Linux. It uses [scrcpy](https://github.com/Genymobile/scrcpy) for mirroring and [Android Debug Bridge (ADB)](https://developer.android.com/tools/adb) from the Android Open Source Project for USB and Wi-Fi connections. The optional Android companion controls the session and receives audio from selected PC apps through [Audio Share](https://github.com/mkckr0/audio-share).
 
 ![cpyshare control with a demo device](docs/cpyshare-control.png)
 
@@ -51,6 +51,12 @@ The installer checks commands, GTK development files, Rust, scrcpy and support f
 | `./install.sh --with-webcam` | Also request the loopback utility and install the privileged webcam allocator if missing. Review [capture setup](packaging/portable-capture.md) first. |
 
 The installer supports recent **systemd desktops** using APT (Debian, Ubuntu, Zorin OS and Mint), DNF (Fedora family), pacman (Arch family) and Zypper (openSUSE). Package availability varies by distribution. It needs Bash, Python 3.10+, a working systemd user session, GTK 4 and libadwaita. It uses Rust 1.92+ and can install a stable toolchain through rustup. If a current scrcpy is missing on x86_64, it installs a verified upstream build in the application directory. Other architectures use distribution scrcpy packages. Immutable systems, containers and desktops without systemd may need manual setup.
+
+### Ubuntu, Zorin OS and Linux Mint
+
+Use a regular desktop terminal. Run `~/.local/bin/cpyshare-control-doctor` to check the installed helpers, desktop audio server and optional webcam support. PC → device Audio Share requires PipeWire with pipewire-pulse. The installer leaves your desktop audio server in place. Device → PC playback uses scrcpy and can work on PulseAudio. See [muted device playback and its limits](docs/audio-share.md#hear-android-audio-on-the-pc).
+
+For maintainers, `bash tests/ubuntu-compat.sh` uses disposable Ubuntu 22.04 and 24.04 Docker containers to check APT package resolution and run the Python suite as a desktop user. After a release build, run `python3 tests/supervisor_smoke.py target/release/cpyshare-control` to check audio recovery with simulated ADB and scrcpy processes.
 
 ## Optional webcam setup
 
@@ -108,7 +114,7 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 
 In **Preferences → Share**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
-For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear.
+For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear. Allow Android notifications to **Pause**, **Play** or **Stop audio** from the notification shade. Play resumes the live stream.
 
 [Companion, Audio Share and troubleshooting guide](docs/audio-share.md)
 
@@ -120,6 +126,7 @@ Settings stay in `~/.config/cpyshare-control/`. Updating from the earlier app co
 
 ## Credits
 
+- **[Android Debug Bridge (ADB)](https://developer.android.com/tools/adb)** by the Android Open Source Project and its contributors provides device discovery, USB and wireless debugging, companion installation and port forwarding.
 - **[scrcpy](https://github.com/Genymobile/scrcpy)** by Genymobile, Romain Vimont and contributors provides Android mirroring, input, audio capture and camera support.
 - **[Audio Share](https://github.com/mkckr0/audio-share)** by mkckr0 and contributors provides the optional Linux audio server and streaming protocol.
 - **[OpenAI Codex](https://openai.com/codex/)** contributed code, tests and documentation as an AI coding assistant.

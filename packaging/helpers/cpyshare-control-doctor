@@ -1,7 +1,5 @@
 #!/usr/bin/python3
 """Read-only installation checks; never enables capture, allocates or unloads devices."""
-import hashlib
-import json
 import os
 from pathlib import Path
 import shutil
@@ -14,19 +12,61 @@ def main():
     home = Path.home()
     os.environ['PATH'] = str(home / '.local/lib/cpyshare-control/bin') + os.pathsep + os.environ.get('PATH', '')
     print('=== Commands ===')
-    for name in ('adb','scrcpy','python3','jq','pactl','parec','timeout',
-                 'systemctl','systemd-run','pkexec','pkaction','v4l2-ctl','v4l2loopback-ctl'):
+    for name in ('adb','scrcpy','python3','openssl','pactl','parec','timeout',
+                 'systemctl','systemd-run','pkexec','wmctrl'):
         path=shutil.which(name)
         print(f'{name}: {"OK" if path else "MISSING"}')
         if path is None: warnings.append(f'Missing command: {name}')
     print('\n=== Installed application helpers ===')
-    for name in ('cpyshare-control','cpyshare-mic-sidecar','cpyshare-mic-instance',
+    for name in ('cpyshare-control','cpyshare-companion','cpyshare-audio-share','cpyshare-mic-sidecar','cpyshare-mic-instance',
                  'cpyshare-webcam-sidecar','cpyshare-webcam-instance',
                  'cpyshare-webcam-settings','cpyshare-webcam-output'):
         path=home/'.local/bin'/name
         okay=path.is_file() and os.access(path,os.X_OK)
         print(f'{name}: {"OK" if okay else "MISSING/NOT EXECUTABLE"}')
         if not okay: warnings.append(f'Helper not ready: {name}')
+    print('\n=== Audio compatibility ===')
+    try:
+        info = subprocess.run(['pactl', 'info'], capture_output=True, timeout=4,
+                              env=dict(os.environ, LC_ALL='C'), text=True, errors='replace')
+        if info.returncode:
+            warnings.append('Cannot reach the desktop audio server')
+        elif any(line.startswith('Server Name:') and 'pipewire' in line.lower()
+                 for line in info.stdout.splitlines()):
+            print('PipeWire PulseAudio interface detected')
+        else:
+            print('PC → device Audio Share requires pipewire-pulse. Other audio controls use pactl.')
+    except (OSError, subprocess.TimeoutExpired):
+        warnings.append('Cannot inspect the audio server')
+    print('\n=== Optional webcam ===')
+    module = Path('/sys/module/v4l2loopback').exists()
+    control = Path('/dev/v4l2loopback').exists()
+    if module and Path('/run/cpyshare-static-webcam.json').is_file():
+        print('Single-camera reservation present. A control node is unnecessary.')
+    elif control:
+        if not shutil.which('v4l2loopback-ctl'):
+            warnings.append('Dynamic camera setup requires v4l2loopback-ctl')
+        check_allocator(warnings)
+    elif module:
+        print('Already loaded without a reserved camera. Reboot before Install Webcam.')
+    else:
+        print('Webcam inactive. Choose Install Webcam if needed.')
+    if (control or module) and not shutil.which('v4l2-ctl'):
+        warnings.append('Webcam needs v4l2-ctl from v4l-utils')
+    print('\n=== User service templates ===')
+    for name in ('cpyshare-scrcpy@.service','cpyshare-mic@.service','cpyshare-webcam@.service'):
+        path=home/'.config/systemd/user'/name
+        print(f'{name}: {"present" if path.is_file() else "MISSING"}')
+        if not path.is_file(): warnings.append(f'Missing user service: {name}')
+    print('\n=== Summary ===')
+    if warnings:
+        for warning in warnings: print('WARN:',warning)
+    else:
+        print('Checked prerequisites are present. This is not a capture or fresh-host test.')
+    print('No system settings, sessions, devices or profiles were changed.')
+
+
+def check_allocator(warnings):
     print('\n=== Privileged allocator components ===')
     legacy = not Path('/usr/local/libexec/cpyshare-control-v4l2').exists() and Path('/usr/local/libexec/tablet-gui-v4l2').is_file()
     allocator = 'tablet-gui-v4l2' if legacy else 'cpyshare-control-v4l2'
@@ -47,24 +87,6 @@ def main():
         print('\n=== Polkit action ===')
         print(action.stdout.strip() or action.stderr.strip())
         if action.returncode: warnings.append('Dedicated allocator action not registered')
-    print('\n=== Kernel runtime ===')
-    module=Path('/sys/module/v4l2loopback').exists()
-    control=Path('/dev/v4l2loopback').exists()
-    print(f'v4l2loopback loaded: {module}')
-    print(f'Control device exists: {control}')
-    if not module or not control:
-        warnings.append('Loopback module/control device not ready; no attempt to load it was made')
-    print('\n=== User service templates ===')
-    for name in ('cpyshare-scrcpy@.service','cpyshare-mic@.service','cpyshare-webcam@.service'):
-        path=home/'.config/systemd/user'/name
-        print(f'{name}: {"present" if path.is_file() else "MISSING"}')
-        if not path.is_file(): warnings.append(f'Missing user service: {name}')
-    print('\n=== Summary ===')
-    if warnings:
-        for warning in warnings: print('WARN:',warning)
-    else:
-        print('Checked prerequisites are present. This is not a capture or fresh-host test.')
-    print('No system settings, sessions, devices or profiles were changed.')
 
 
 if __name__=='__main__': main()

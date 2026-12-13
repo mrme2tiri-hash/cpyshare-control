@@ -3,6 +3,6 @@ Type=Application
 Name=cpyshare control
 Comment=Mirror Android devices and share audio, microphones and cameras
 Exec=cpyshare-control
-Icon=input-tablet
+Icon=local.cpyshare.control
 Terminal=false
 Categories=Utility;

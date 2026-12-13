@@ -55,11 +55,11 @@ if ((audio)) && [[ ! -x "$lib/audio-share/as-cmd" && ! -x "$HOME/.local/lib/tabl
     echo "The optional Audio Share server needs installation."
     extras=1
 fi
-if ((webcam)) && [[ ! -x /usr/local/libexec/cpyshare-control-v4l2 && ! -x /usr/local/libexec/tablet-gui-v4l2 ]]; then
+if ((webcam)) && ! static_webcam_ready && [[ ! -x /usr/local/libexec/cpyshare-control-v4l2 && ! -x /usr/local/libexec/tablet-gui-v4l2 ]]; then
     echo "The optional webcam allocator needs first-time authorization."
     extras=1
 fi
-if ((webcam)) && [[ ! -e /dev/v4l2loopback ]]; then
+if ((webcam)) && ! static_webcam_ready && [[ ! -e /dev/v4l2loopback ]]; then
     extras=1
     echo "Webcam capture also needs the distribution's v4l2loopback kernel module loaded."
 fi
@@ -105,13 +105,10 @@ if ((need_python)); then
 fi
 bash packaging/install-user.sh
 if ((audio)) && [[ ! -x "$lib/audio-share/as-cmd" ]]; then ./install-audio-share.sh; fi
-if ((webcam)) && [[ ! -x /usr/local/libexec/cpyshare-control-v4l2 && ! -x /usr/local/libexec/tablet-gui-v4l2 ]]; then
+if ((webcam)) && ! static_webcam_ready && [[ ! -x /usr/local/libexec/cpyshare-control-v4l2 && ! -x /usr/local/libexec/tablet-gui-v4l2 ]]; then
     as_admin /usr/bin/python3 -I packaging/install-v4l2-helper.py
 fi
-if ((webcam)) && [[ ! -e /dev/v4l2loopback ]]; then
-    echo "Webcam driver unavailable. Run sudo modprobe v4l2loopback before turning Webcam on."
-    if [[ $manager == apt-get ]]; then
-        echo 'If the module is missing, install matching headers and the driver with sudo apt install "linux-headers-$(uname -r)" v4l2loopback-dkms and retry modprobe.'
-    fi
+if ((webcam)) && ! static_webcam_ready && [[ ! -e /dev/v4l2loopback ]]; then
+    echo "Open cpyshare control, select a device and choose Install Webcam. Older drivers need setup before loading the module."
 fi
 echo "Launch cpyshare control from the app menu or run $HOME/.local/bin/cpyshare-control"

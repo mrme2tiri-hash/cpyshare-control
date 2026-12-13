@@ -56,6 +56,16 @@ class MixerTests(unittest.TestCase):
         self.assertIsNone(data["device"]["level"])
         self.assertEqual(self.writes, [("set-sink-input-volume", "8", "30%")])
 
+    def test_partial_json_uses_text_for_mixer(self):
+        def partial(command, *args, **kwargs):
+            if command == "pactl":
+                return '[{"index":1,"volume":null}]'
+            self.assertEqual(command.name, "cpyshare-audio-share")
+            return json.dumps(self.sinks if args[-1] == "sinks" else self.streams)
+        with patch.object(bridge, "run", partial), patch.object(bridge, "link_info", return_value=self.link):
+            self.mixer.discover()
+            self.assertEqual(self.mixer.targets["device"][0]["index"], 8)
+
     def test_scoped_volume(self):
         self.streams[1]["mute"] = True
         self.assertEqual(self.sample("mix")["device"]["volume"], 0)
