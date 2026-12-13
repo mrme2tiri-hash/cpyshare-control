@@ -99,6 +99,20 @@ public class LaunchTest {
             assertTrue(button.isShown() && button.isEnabled());
             assertTrue(find(root, "Duplicate audio").isShown());
             assertTrue(find(root, "Device → PC").isShown());
+            android.view.ViewGroup floor = (android.view.ViewGroup) find(root, "Keep volume above 0").getParent();
+            assertSame(find(root, "Audio").getParent(), floor.getParent());
+            View on = find(floor, "ON"), off = find(floor, "OFF");
+            assertFalse(on.isEnabled() || off.isEnabled()); // Older PC
+            state.put("floor", false);
+            render.invoke(activity);
+            assertTrue(on.isEnabled() && off.isSelected());
+            state.put("floor", true);
+            render.invoke(activity);
+            assertTrue(off.isEnabled() && on.isSelected());
+            state.put("floorOverride", true);
+            render.invoke(activity);
+            assertTrue(on.isSelected());
+            assertFalse(on.isEnabled() || off.isEnabled());
             View mirror = (View) find(root, "PC mirror").getParent();
             View streaming = (View) find(root, "Streaming").getParent();
             android.view.ViewGroup cards = (android.view.ViewGroup) mirror.getParent();

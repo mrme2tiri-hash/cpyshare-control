@@ -131,6 +131,7 @@ fn enabled(device: &profiles::DeviceProfile, key: &str) -> bool {
 
 fn status(id: &str) -> io::Result<Value> {
     let device = profiles::profile_by_id(id)?;
+    let shared = crate::engine::load_env();
     let state = sessions::display_state(id)?;
     let flag = |key| enabled(&device, key);
     let preset = if has_settings(LATENCY) {
@@ -149,6 +150,8 @@ fn status(id: &str) -> io::Result<Value> {
         "borderless":flag("WINDOW_BORDERLESS"), "screen":flag("DEVICE_SCREEN_ON"),
         "video":env_get("ENABLE_VIDEO").as_deref()!=Some("0"),
         "duplicate":env_get("AUDIO_DUP").is_none_or(|value| value == "1"),
+        "floor":crate::volume_floor::enabled(&shared, &device.settings),
+        "floorOverride":shared.contains_key(crate::volume_floor::KEY),
         "playback":env_get("ENABLE_AUDIO").as_deref()!=Some("0"),
         "preset":preset, "stream":crate::stream_values(),
         "mic":microphones::companion_active(id).unwrap_or(false),
@@ -238,6 +241,11 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         return Ok(json!({"installed":true}));
     }
     if command == "status" {
+        return status(id);
+    }
+    if matches!(command, "floor.on" | "floor.off") {
+        // The supervisor reads this per-device setting live, even in audio-only mode.
+        crate::volume_floor::save(id, command == "floor.on")?;
         return status(id);
     }
     let running = sessions::is_running(id)?;

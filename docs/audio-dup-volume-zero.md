@@ -11,8 +11,10 @@ The cause of the difference is unknown.
 2. Play a local song continuously. Lower Android media volume to zero.
    If the PC keeps playing, leave **Keep volume above 0** off. This is the default.
 3. If both go silent, check that **Device → PC** is active and its Linux
-   playback volume is above zero. Enable **Keep volume above 0** only if a
-   small amount of sound from the Android device is acceptable.
+   playback volume is above zero. Enable **Keep volume above 0** in
+   **Preferences → Stream** on Linux or **Audio → Device → PC** in the
+   paired companion only if some sound from the device is acceptable.
+   Both switches control the same saved preference for this device.
 4. To stop the workaround, turn it off while the device is connected.
    Lower the Android volume yourself if you want to mute the speaker again.
 
@@ -27,14 +29,31 @@ The setting also works with video off. Changing it leaves scrcpy running.
 It has no effect on PC-only output, the PC volume slider or PC → device
 Audio Share. It cannot make an app that excludes playback capture audible.
 
-When **Stream** is open, a hint may appear after three checks at zero if the
+## Volume reminders on Linux
+
+The desktop can show one notification per device session, even with Preferences
+closed. Two consecutive checks must find the same problem. Audio restarts,
+switching between USB and Wi-Fi, or another drop to zero do not reset this
+limit. Stopping the session and starting it again resets the limit.
+
+- If the device playback stream or the Linux output is muted or at zero,
+  raise the indicated PC volume control.
+- During duplication with the workaround off, Linux also checks Android media
+  volume. At zero, it briefly samples only that device’s scrcpy stream in
+  memory. If the samples are silent, the notification suggests raising Android
+  volume one step or enabling **Keep volume above 0**. No recording is saved.
+  An audible signal at zero needs no workaround.
+
+The notification never changes a setting. Paused media can also be silent.
+When **Stream** is open, an inline hint may appear after three checks at zero if the
 selected device has a silent playback meter and a positive PC playback volume.
-Paused media can look the same. The hint waits for you to choose **Enable**.
+The hint waits for you to choose **Enable**.
 A missing meter, a muted PC stream or an unreadable volume cannot trigger it.
 
 ### If you tested the earlier branch
 
-An explicit line in the shared configuration file overrides all device choices.
+An explicit line in `~/.config/cpyshare-control/env` overrides all device choices
+and locks the switch on both Linux and Android.
 `AUDIO_FLOOR=1` forces the workaround on and `AUDIO_FLOOR=0` forces it off.
 Remove the line to use the per-device switches. Stop mirroring before changing
 the shared setting. Existing profile choices are preserved.
@@ -69,7 +88,7 @@ Switching from output capture to duplication briefly preserved audio at
 zero, then the stream went silent without a process restart. The workaround
 does not switch capture modes.
 
-## Checks before merging
+## Checking your device
 
 - On the affected device, confirm the default behavior first. Enable the
   workaround during playback. Verify that one volume step restores sound

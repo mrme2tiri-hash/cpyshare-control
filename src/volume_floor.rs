@@ -7,7 +7,7 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-const KEY: &str = "AUDIO_FLOOR";
+pub(crate) const KEY: &str = "AUDIO_FLOOR";
 const TITLE: &str = "Keep volume above 0";
 const NOTE: &str = "During duplication, one Volume Up press at zero can make the device audible at its lowest step.";
 
@@ -66,7 +66,7 @@ fn state(id: &str, check_volume: bool) -> io::Result<State> {
     })
 }
 
-fn save(id: &str, requested: bool) -> io::Result<()> {
+pub(crate) fn save(id: &str, requested: bool) -> io::Result<()> {
     let current = state(id, false)?;
     if !current.connected {
         return Err(io::Error::other("Connect the selected device first."));

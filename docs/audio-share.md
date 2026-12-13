@@ -15,7 +15,7 @@ This direction uses scrcpy on Android 11 or later. Audio Share is only needed fo
 1. Enable **Play audio** on Linux or **Play device audio on PC** in the companion. Choose **Preferences → Stream → Duplicate audio** on Linux or **Audio → Duplicate audio** on Android. Changing playback, duplication, audio bitrate or buffering restarts only audio. Video stays open.
 2. Choose duplication **OFF** for Android 11–12 or for PC-only output. scrcpy uses Android output capture and silences the device speakers while forwarding. On Android 13 or later, **ON** uses the original audio command with `--no-video --audio-dup`. New installs default to ON. Updates preserve saved choices. scrcpy 5 may show a separate audio control window. Some apps block this capture mode.
 3. Start with low PC volume. Play a local music file. In **pavucontrol → Playback**, check the scrcpy volume, mute button, signal meter and output. Select your normal speakers or headphones. Routing scrcpy to cpyshare Speakers can send audio back to Android.
-4. With **Duplicate audio ON**, try lowering Android media volume to zero. If the PC keeps playing, leave **Keep volume above 0** off. If the PC also goes silent, try the [per-device volume workaround](audio-dup-volume-zero.md) in **Preferences → Stream**. It sends a Volume Up key at zero, so the device may be audible. The **Device → PC** slider still controls Linux playback independently.
+4. With **Duplicate audio ON**, try lowering Android media volume to zero. If the PC keeps playing, leave **Keep volume above 0** off. If the PC also goes silent, try the [per-device volume workaround](audio-dup-volume-zero.md) in **Preferences → Stream** or the companion’s **Audio** card. It sends a Volume Up key at zero, so the device may be audible. The **Device → PC** slider still controls Linux playback independently.
 
 The mirror supervisor prefers a compatible `/usr/bin/scrcpy` for both audio and video. Older installations can still use the app-local client. Both modes select the profile’s device explicitly and retain its window title and shared bitrate and buffer settings. For a comparison with the original duplication command, use 256K and 100 ms. In PC-only mode Android media volume can affect PC playback.
 
@@ -98,7 +98,7 @@ Reopen the app and request a fresh Android pairing code. Use the temporary pairi
 
 ![Share tab with the Install companion button and locked audio control](share.png)
 
-1. Open **Preferences → Share**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.4.6 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
+1. Open **Preferences → Share**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.4.7 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
 2. Wait for **Installed**. The PC checks the installed package on the selected device and compares the SHA-256 of its base APK with the bundled file. A missing, different or unreadable APK keeps audio locked.
 3. Click **Pair device**. cpyshare control opens on the device. This step uses its own eight-digit code, separate from Android’s six-digit ADB code. Click **Copy code** on Linux. Focus the pairing field inside the scrcpy window and press **Ctrl+V**. If the keyboard is in UHID mode, try **Alt+V** or **Super+V** (scrcpy’s paste shortcut). On the device, **Paste code** uses the Android clipboard when it already contains the digits. You can also type the eight digits. Press **Enter**, **Done** or **Pair** within 90 seconds. The keyboard should close. After five incorrect attempts, disconnect and pair again.
 4. Wait for the paired status to show the active connection. The desktop control unlocks when verification, pairing and the optional server are all ready. Pairing alone never starts audio.
@@ -107,10 +107,20 @@ Choose **Theme** in the upper corner of the Android app. **System** follows Andr
 
 ## 5. Play the first sound
 
-1. Enable **PC → device** on Linux or **Share on PC** in cpyshare control. These operate the same PC service. Then turn **PC → device ON** in the companion to start listening. Allow notifications and expand the Android notification to see **Pause** or **Play** and **Stop audio**. Pause silences the receiver while keeping the connection open. Play resumes live audio. These controls leave PC apps and the mirror running. Stop audio ends the receiver and its network traffic. Start with the device volume low.
+1. Enable **PC → device** on Linux or **Share on PC** in cpyshare control. These operate the same PC service. Start with the device volume low. Turn **PC → device ON** in the companion and allow notifications.
 2. Play music in a Linux app. Open a second terminal and run `pavucontrol`.
 3. Under **Playback**, change that app’s output to **cpyshare Speakers**. A silent or paused app may only appear once it starts playing. Keep your regular speakers or headphones as default and leave scrcpy on them. The service stops if the device output becomes the default or receives scrcpy playback.
 4. To finish, move the app back to its original output and switch **PC → device OFF** on Linux. **Disconnect** also ends the companion session and stops its audio service. Stopping the mirror alone leaves the companion available.
+
+### Android media controls
+
+Look for **Audio Share** in Android’s media player or notification shade. Android can also show the player on the lock screen and route headset controls to the active media session. The exact layout depends on your device and system settings.
+
+- **Pause** silences the receiver and keeps the connection open.
+- **Play** resumes the live stream. There is no seek bar or stored audio.
+- **Stop audio** closes the receiver and ends the media session. To listen again, turn **PC → device** back on in the companion.
+
+These controls leave the Linux app playing and the mirror running.
 
 ## Keeping sound in sync with PC video
 
@@ -180,7 +190,7 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. No microphone, camera, storage or accessibility permissions are requested.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `9731eb499e4a370730ab2ddbc6bdcdf1a7ca2399d66ecae3531cce8723e5d54c`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `bffc16d200efcf93477961e44965c6a40a2298904624abc804c0f26a3daab3f7`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
 For your own builds install a JDK, zip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
 
@@ -196,7 +206,7 @@ The output is `companion/build/cpyshare-companion.apk`. The build script reuses 
 
 [LaunchTest](../companion/tests/LaunchTest.java) runs launcher, USB, wireless and legacy pairing paths with saved System, Light and Dark settings on simulated Android 10, 11, 14 and 15. It also sends the pairing intent to an already open activity. These tests run separately from the Linux installer and APK build.
 
-[SpeakerServiceTest](../companion/tests/SpeakerServiceTest.java) checks the notification actions and opens a simulated stereo track on the same Android versions. [LivePcmTest](../companion/tests/LivePcmTest.java) covers partial writes, stalls, pauses and adaptive buffering.
+[SpeakerServiceTest](../companion/tests/SpeakerServiceTest.java) checks the media session callbacks, notification actions and teardown with a simulated system media service. It also opens a simulated stereo track on the same Android versions. [LivePcmTest](../companion/tests/LivePcmTest.java) covers partial writes, stalls, pauses and adaptive buffering.
 
 Use JDK 21 and Android SDK Platform 35. Set `ROBOLECTRIC_CP` to a Java classpath containing JUnit 4.13.2, Robolectric 4.14.1 and their dependencies, including the `classes.jar` files from the AndroidX Test Monitor and Espresso Idling Resource AARs. Robolectric downloads its Android framework jars on first use. Run from the project root.
 

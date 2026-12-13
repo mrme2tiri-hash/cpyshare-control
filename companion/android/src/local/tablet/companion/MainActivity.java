@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout pairing, controls;
     private EditText code;
-    private TextView webcamHint, transport, title, summary, message, audioStatus, videoSettings, soundSettings, serverStatus, networkWarning;
+    private TextView webcamHint, floorHint, transport, title, summary, message, audioStatus, videoSettings, soundSettings, serverStatus, networkWarning;
     private String launchTransport = "";
     private Button pair, paste, recover, editVideo, editAudio, forget, installAudio, installWebcam;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
@@ -387,7 +387,9 @@ public final class MainActivity extends Activity {
         label(sound, "Device → PC", 16, ink, true);
         new Toggle(sound, "Play device audio on PC", "playback");
         new Toggle(sound, "Duplicate audio", "duplicate");
-        label(sound, "ON keeps playback on Android 13+ even when you turn its volume down. OFF sends sound to the PC only.", 14, muted, false);
+        label(sound, "ON plays on both Android 13+ and the PC. OFF sends sound to the PC only.", 14, muted, false);
+        new Toggle(sound, "Keep volume above 0", "floor");
+        floorHint = label(sound, "", 14, muted, false);
         deviceVolume = new Channel(sound, "device", "Device → PC");
         soundSettings = label(sound, "", 14, muted, false);
         editAudio = button(sound, "Edit audio settings", v -> editStream(true));
@@ -601,7 +603,7 @@ public final class MainActivity extends Activity {
     private void renderAudio() {
         boolean ready = !busy && online && state != null && state.optBoolean("share");
         switches.get("audio").show(ready || SpeakerService.active, SpeakerService.active);
-        audioStatus.setText(SpeakerService.paused ? "PC audio paused. Tap Play in notifications to resume." : SpeakerService.status);
+        audioStatus.setText(SpeakerService.paused ? "PC audio paused. Tap Play in Android’s media controls to listen live." : SpeakerService.status);
     }
 
     private void render() {
@@ -637,10 +639,16 @@ public final class MainActivity extends Activity {
                     : "Review installation and approve root access on the PC only. Use at your own risk. Prefer USB or secure Wireless debugging.");
             installWebcam.setVisibility(installedCamera ? View.GONE : View.VISIBLE);
             installWebcam.setEnabled(enabled && !installedCamera);
+            boolean hasFloor = state.has("floor");
+            boolean floorLocked = state.optBoolean("floorOverride");
+            floorHint.setText(!hasFloor ? "Update cpyshare control on the PC to use this option."
+                    : floorLocked ? "The PC’s shared AUDIO_FLOOR setting controls all devices."
+                    : "If the PC goes silent at zero, turn this on for this device. During duplication, one Volume Up press at zero may make the speaker audible.");
             for (Map.Entry<String, Toggle> item : switches.entrySet()) {
                 String key = item.getKey();
                 if (key.equals("audio")) continue;
                 boolean allowed = enabled;
+                if (key.equals("floor")) allowed &= hasFloor && !floorLocked;
                 if (key.equals("borderless")) allowed &= !state.optBoolean("fullscreen");
                 if (key.equals("webcam")) allowed &= cameraReady;
                 if (key.equals("preview")) allowed &= state.optBoolean("webcam");

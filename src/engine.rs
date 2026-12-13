@@ -367,6 +367,7 @@ fn exited(child: &mut Option<Child>) -> bool {
 
 pub fn run(device_id: Option<String>) -> ! {
     adb(&["start-server"]);
+    let mut reminder = crate::volume_notice::Session::default();
     loop {
         report("Checking connections…");
         let env = load_env();
@@ -533,16 +534,30 @@ pub fn run(device_id: Option<String>) -> ! {
                 }
             }
             let profile = crate::profiles::profile_by_id(&device.id).ok();
-            if audio.is_some()
+            let playback = if let Some(child) = &audio
                 && !current.is_empty()
                 && let (Some(device), Some(args)) = (&profile, &applied_audio)
-                && floor_enabled(&current, &device.settings, args)
             {
+                Some((
+                    child.id(),
+                    floor_enabled(&current, &device.settings, args),
+                    args.iter().any(|a| a == "--audio-dup"),
+                ))
+            } else {
+                None
+            };
+            if playback.is_some_and(|(_, floor_on, _)| floor_on) {
                 floor.poll(&serial, tick);
             } else {
                 // Discard any outstanding read when disabled or disconnected.
                 floor = FloorPoll::default();
             }
+            reminder.poll(
+                &device.id,
+                &serial,
+                playback.map(|(pid, floor_on, duplicate)| (pid, duplicate && !floor_on)),
+                current.contains_key(crate::volume_floor::KEY),
+            );
             let stream = if video.is_some() {
                 "Mirroring"
             } else {

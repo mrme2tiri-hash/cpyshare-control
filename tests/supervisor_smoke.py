@@ -22,10 +22,10 @@ with tempfile.TemporaryDirectory() as root:
     config = home / ".config/cpyshare-control"
     config.mkdir(parents=True)
 
-    def profile(**options):
+    def profile(active="other", **options):
         temp = config / "new.json"
         temp.write_text(json.dumps({
-            "version": 1, "active_device": "other",
+            "version": 1, "active_device": active,
             "devices": [
                 {"id": "demo", "name": "Demo", "settings": {"USB": "fixture", **options}},
                 {"id": "other", "name": "Other", "settings": {"USB": "second", "AUDIO_FLOOR": "1"}},
@@ -52,7 +52,14 @@ esac
 echo "$$ $*" >> "$HOME/launches"
 exec sleep 180
 """)
-    for tool in ("adb", "scrcpy"):
+    (home / "systemctl").write_text("""#!/bin/sh
+case "$*" in
+    *ActiveState,StatusText*) echo 'ActiveState=active';;
+    *ActiveState*) echo active;;
+    *restart*|*stop*|*start*) touch "$HOME/unexpected-service-action";;
+esac
+""")
+    for tool in ("adb", "scrcpy", "systemctl"):
         (home / tool).chmod(0o700)
     volume = home / "volume"
     volume.write_text("6")
@@ -67,9 +74,15 @@ exec sleep 180
         path = home / name
         return path.read_text().splitlines() if path.exists() else []
 
-    process = subprocess.Popen([str(Path(sys.argv[1]).resolve()), "--supervise", "--device", "demo"],
-                               env=dict(os.environ, HOME=root, PATH=root + ":/bin", NOTIFY_SOCKET=""),
-                               start_new_session=True)
+    binary = str(Path(sys.argv[1]).resolve())
+    env = dict(os.environ, HOME=root, PATH=root + ":/bin", NOTIFY_SOCKET="")
+
+    def companion(command, binding="fixture"):
+        return json.loads(subprocess.check_output(
+            [binary, "--companion", "demo", binding, command], env=env, timeout=5))
+
+    process = subprocess.Popen([binary, "--supervise", "--device", "demo"],
+                               env=env, start_new_session=True)
     try:
         wait_for(lambda: streams("--no-audio") and streams("--audio-source=output"))
         video = streams("--no-audio")
@@ -127,10 +140,32 @@ exec sleep 180
         profile(AUDIO_FLOOR="0")
         settings.write_text("ENABLE_AUDIO=1\nAUDIO_DUP=1\nAUDIO_FLOOR=1\n")
         wait_for(lambda: len(log("keys")) == 3)
+        audio = streams("--no-video")
+        assert "error" in companion("floor.on")  # Different selected profile
+        profile(active="demo")
+        assert "error" in companion("floor.on", "wrong")
+        override = companion("status")
+        assert override["floor"] and override["floorOverride"]
+        assert "error" in companion("floor.off")
+        settings.write_text("ENABLE_AUDIO=1\nAUDIO_DUP=1\n")
+        status = companion("status")
+        assert not status["floor"] and not status["floorOverride"]
+        volume.write_text("10")
+        assert companion("floor.on")["floor"]
+        assert companion("status")["floor"]
+        wait_for(lambda: log("queries")[-1] == "10")
+        volume.write_text("0")
+        wait_for(lambda: len(log("keys")) == 4)
+        assert not companion("floor.off")["floor"]
+        saved = json.loads((config / "devices.json").read_text())["devices"]
+        assert "AUDIO_FLOOR" not in saved[0]["settings"]
+        assert saved[1]["settings"]["AUDIO_FLOOR"] == "1"
+        assert streams("--no-video") == audio
+        assert not (home / "unexpected-service-action").exists()
         assert streams("--no-audio") == video and len(video) == 1
         os.kill(int(video[0].split()[0]), 0)
         assert not (home / "unexpected-volume-write").exists()
-        print("PASS: live video, independent playback, per-device volume floor and stale ADB reads")
+        print("PASS: live video, independent playback, companion floor controls and stale ADB reads")
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)

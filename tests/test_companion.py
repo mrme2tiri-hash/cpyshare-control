@@ -33,10 +33,11 @@ class CompanionTests(unittest.TestCase):
 
     def test_paired_commands_are_limited(self):
         for name in ("cursor", "screen", "mirror", "borderless", "video", "playback", "duplicate",
-                     "fullscreen", "mic", "webcam", "preview", "flip", "reflect", "share"):
+                     "floor", "fullscreen", "mic", "webcam", "preview", "flip", "reflect", "share"):
             for action in (".on", ".off"):
                 self.assertIn(name + action, bridge.CONTROLS)
         for invalid in ("shell", "USB", "install", "mirror.on;stop", "rotate.45", "share.start",
+                        "floor.1", "floor.raise", "floor.on;stop", "playback-check",
                         "stream.800,30,4M,128K,40;adb", "stream.800,30,4M,128K,-1"):
             self.assertNotIn(invalid, bridge.CONTROLS)
             self.assertIsNone(bridge.CUSTOM.fullmatch(invalid))
