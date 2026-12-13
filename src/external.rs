@@ -102,15 +102,18 @@ pub fn display(id: &str) -> io::Result<(sessions::DisplayState, Streams)> {
     let mut state = sessions::display_state(id)?;
     let mut streams = scan(id)?;
     if streams.video() {
+        let device = profiles::profile_by_id(id)?;
         // A separate playback child owned by the supervisor follows ENABLE_AUDIO.
         let playing = streams.audio()
-            || (state.running && crate::env_get("ENABLE_AUDIO").as_deref() != Some("0"));
+            || (state.running
+                && crate::engine::session_env(&device)
+                    .get("ENABLE_AUDIO")
+                    .is_none_or(|v| v != "0"));
         streams.options.insert("playback".into(), playing);
         state.running = true;
         state.summary = streams.summary();
         // An external flag fills in a missing preference. A saved choice,
         // including an explicit OFF, always wins on subsequent polls.
-        let device = profiles::profile_by_id(id)?;
         streams.fullscreen_pending = device
             .settings
             .get("WINDOW_FULLSCREEN")
@@ -180,13 +183,7 @@ pub fn replace(id: &str, expected: &str, video: bool, playback: Option<bool>) ->
         return Err(io::Error::other("The selected video changed. Try again."));
     }
     let audio = playback.unwrap_or(live.options["playback"]);
-    if sessions::running()?.iter().any(|other| other != id)
-        && (crate::env_get("ENABLE_AUDIO").as_deref() != Some("0")) != audio
-    {
-        return Err(io::Error::other(
-            "Another mirror uses the shared playback setting. Stop it before changing playback.",
-        ));
-    }
+
     if video {
         let defaults: Vec<_> = WINDOW_OPTIONS
             .iter()
@@ -207,7 +204,7 @@ pub fn replace(id: &str, expected: &str, video: bool, playback: Option<bool>) ->
         }
     }
     save("ENABLE_VIDEO", video)?;
-    save("ENABLE_AUDIO", audio)?;
+    profiles::update_device_settings(id, &[("ENABLE_AUDIO", if audio { "1" } else { "0" })])?;
     if video || (audio && !live.separate) {
         // Check the user service before closing the external window. Starting
         // an already running supervisor doesn't disturb its audio child.
@@ -235,19 +232,13 @@ pub fn playback(id: &str, on: bool) -> io::Result<()> {
         return Err(io::Error::other("Selected device changed."));
     }
     let live = scan(id)?;
-    if sessions::running()?.iter().any(|other| other != id)
-        && (crate::env_get("ENABLE_AUDIO").as_deref() != Some("0")) != on
-    {
-        return Err(io::Error::other(
-            "Another mirror uses the shared playback setting.",
-        ));
-    }
+
     if !on && live.bundled {
         return Err(io::Error::other(
             "Restart video to detach the external audio.",
         ));
     }
-    save("ENABLE_AUDIO", on)?;
+    profiles::update_device_settings(id, &[("ENABLE_AUDIO", if on { "1" } else { "0" })])?;
     if !on && live.separate {
         clients(id, "audio", "")?;
     }

@@ -105,7 +105,7 @@ fn arrival(id: &str, state: &mut Attachment) -> io::Result<()> {
     if live.usb.is_empty() {
         return Ok(());
     }
-    let env = crate::engine::load_env();
+    let env = crate::engine::session_env(&profiles::profile_by_id(id)?);
     if env.is_empty() {
         return Ok(());
     }

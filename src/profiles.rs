@@ -6,6 +6,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub const AUDIO_KEYS: &[&str] = &["ENABLE_AUDIO", "AUDIO_DUP", "AUDIO_BR", "AUDIO_BUF"];
+
+pub fn device_key(key: &str) -> bool {
+    DEVICE_KEYS.contains(&key) || AUDIO_KEYS.contains(&key)
+}
+
 pub const DEVICE_KEYS: &[&str] = &[
     "DEVICE_SCREEN_ON",
     "AUDIO_FLOOR",
@@ -66,11 +72,7 @@ impl DeviceStore {
             if !ids.insert(&device.id) {
                 return Err(invalid("Duplicate device profile ID"));
             }
-            if device
-                .settings
-                .keys()
-                .any(|k| !DEVICE_KEYS.contains(&k.as_str()))
-            {
+            if device.settings.keys().any(|k| !device_key(k)) {
                 return Err(invalid("Unknown device setting"));
             }
         }
@@ -216,7 +218,7 @@ pub fn with_store<T>(operation: impl FnOnce(&mut DeviceStore) -> io::Result<T>) 
 }
 
 pub fn update_device_settings(device_id: &str, updates: &[(&str, &str)]) -> io::Result<()> {
-    if updates.iter().any(|(key, _)| !DEVICE_KEYS.contains(key)) {
+    if updates.iter().any(|(key, _)| !device_key(key)) {
         return Err(invalid("Unknown device setting"));
     }
 

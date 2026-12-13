@@ -17,6 +17,19 @@ pub(crate) fn load_env() -> HashMap<String, String> {
         .collect()
 }
 
+// Existing installations keep their shared defaults until a device overrides them.
+pub(crate) fn session_env(device: &crate::profiles::DeviceProfile) -> HashMap<String, String> {
+    let mut env = load_env();
+    if !env.is_empty() {
+        for &key in crate::profiles::AUDIO_KEYS {
+            if let Some(value) = device.settings.get(key) {
+                env.insert(key.to_owned(), value.clone());
+            }
+        }
+    }
+    env
+}
+
 fn adb(args: &[&str]) -> String {
     Command::new(crate::adb_path())
         .args(args)
@@ -381,9 +394,6 @@ pub fn run(device_id: Option<String>) -> ! {
     let mut reminder = crate::volume_notice::Session::default();
     loop {
         report("Checking connections…");
-        let mut env = load_env();
-        let g = |k: &str, d: &str| env.get(k).cloned().unwrap_or_else(|| d.to_string());
-
         let device = match device_id.as_deref() {
             Some(id) => crate::profiles::profile_by_id(id),
             None => crate::profiles::active_profile(),
@@ -396,6 +406,9 @@ pub fn run(device_id: Option<String>) -> ! {
                 continue;
             }
         };
+
+        let mut env = session_env(&device);
+        let g = |k: &str, d: &str| env.get(k).cloned().unwrap_or_else(|| d.to_string());
 
         let Ok(existing) = crate::external::scan(&device.id) else {
             report("Checking for existing video…");
@@ -533,7 +546,8 @@ pub fn run(device_id: Option<String>) -> ! {
             }
             // Reload audio independently of video. An empty file can occur
             // during a settings write and must not reset a live stream.
-            let current = load_env();
+            let profile = crate::profiles::profile_by_id(&device.id).ok();
+            let current = profile.as_ref().map(session_env).unwrap_or_default();
             // The same service can run audio alongside an existing mirror.
             // When the user replaces that mirror, start only the video child.
             // USB plug-in and login launchers may start after this service.
@@ -630,7 +644,6 @@ pub fn run(device_id: Option<String>) -> ! {
                     _ => {}
                 }
             }
-            let profile = crate::profiles::profile_by_id(&device.id).ok();
             let playback = if let Some(child) = &audio
                 && !current.is_empty()
                 && let (Some(device), Some(args)) = (&profile, &applied_audio)

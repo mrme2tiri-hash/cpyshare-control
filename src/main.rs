@@ -52,12 +52,17 @@ fn env_path() -> PathBuf {
 }
 
 fn env_get(key: &str) -> Option<String> {
-    if profiles::DEVICE_KEYS.contains(&key) {
-        return match profiles::active_profile() {
-            Ok(device) => device.settings.get(key).cloned(),
+    if profiles::device_key(key) {
+        match profiles::active_profile() {
+            Ok(device) => {
+                let value = device.settings.get(key);
+                if value.is_some() || !profiles::AUDIO_KEYS.contains(&key) {
+                    return value.cloned();
+                }
+            }
             Err(e) => {
                 eprintln!("Cannot read device settings: {e}");
-                None
+                return None;
             }
         };
     }
@@ -69,7 +74,7 @@ fn env_get(key: &str) -> Option<String> {
 }
 
 fn env_set(key: &str, val: &str) {
-    if profiles::DEVICE_KEYS.contains(&key) {
+    if profiles::device_key(key) {
         let result = profiles::with_store(|store| {
             let id = store.active_device.clone();
             let device = store
@@ -203,11 +208,17 @@ fn control_row(title: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
 // Companion writes arrive from another process. Refresh the actions without
 // invoking their click handlers or restarting the session a second time.
 fn watch_stream(widget: &gtk::Box, refresh: impl Fn() + 'static) {
-    if let Ok(monitor) = gio::File::for_path(env_path())
-        .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
+    if let Ok(monitor) = gio::File::for_path(env_path().parent().unwrap())
+        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
     {
-        monitor.connect_changed(move |_, _, _, event| {
-            if event == gio::FileMonitorEvent::ChangesDoneHint {
+        monitor.connect_changed(move |_, file, _, event| {
+            if matches!(
+                event,
+                gio::FileMonitorEvent::ChangesDoneHint | gio::FileMonitorEvent::Created
+            ) && file
+                .basename()
+                .is_some_and(|name| matches!(name.to_str(), Some("env" | "devices.json")))
+            {
                 refresh();
             }
         });

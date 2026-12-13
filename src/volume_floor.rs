@@ -46,7 +46,7 @@ fn state(id: &str, check_volume: bool) -> io::Result<State> {
         return Err(io::Error::other("Selected device changed."));
     }
     let serial = device_screen::connected_serial(&device)?;
-    let shared = engine::load_env();
+    let shared = engine::session_env(&device);
     let global = shared.contains_key(KEY);
     let on = enabled(&shared, &device.settings);
     let duplicating = ["ENABLE_AUDIO", "AUDIO_DUP"]

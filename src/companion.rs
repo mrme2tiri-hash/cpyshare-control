@@ -321,7 +321,10 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         {
             return status(id);
         }
-        if sessions::running()?.iter().any(|other| other != id) {
+        let audio_only = changes
+            .iter()
+            .all(|(key, _)| profiles::AUDIO_KEYS.contains(key));
+        if !audio_only && sessions::running()?.iter().any(|other| other != id) {
             return Err(io::Error::other(
                 "Other mirrors are using these shared settings. Change them on the PC.",
             ));
@@ -348,10 +351,14 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
                 "This saves shared PC settings and restarts the entire scrcpy session. Video and playback may pause."
             });
         }
-        for (key, value) in changes {
-            env_set(key, value);
-            if env_get(key).as_deref() != Some(value) {
-                return Err(io::Error::other("Could not save stream settings."));
+        if audio_only {
+            profiles::update_device_settings(id, &changes)?;
+        } else {
+            for (key, value) in changes {
+                env_set(key, value);
+                if env_get(key).as_deref() != Some(value) {
+                    return Err(io::Error::other("Could not save stream settings."));
+                }
             }
         }
         if running {
