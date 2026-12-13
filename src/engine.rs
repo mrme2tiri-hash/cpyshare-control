@@ -8,10 +8,8 @@ fn secs(s: u64) {
     sleep(Duration::from_secs(s));
 }
 
-fn load_env() -> HashMap<String, String> {
-    let path = std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default())
-        .join(".config/cpyshare-control/env");
-    std::fs::read_to_string(path)
+pub(crate) fn load_env() -> HashMap<String, String> {
+    std::fs::read_to_string(crate::env_path())
         .unwrap_or_default()
         .lines()
         .filter_map(|l| l.split_once('='))
@@ -35,46 +33,86 @@ fn up(serial: &str) -> bool {
 }
 
 fn parse_volume_index(output: &str) -> Option<u32> {
-    output
-        .split("volume is ")
-        .nth(1)?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
+    // Fail closed on diagnostics, a truncated range or conflicting readings.
+    let mut readings = output.lines().filter_map(|line| {
+        let line = line.trim();
+        line.strip_prefix("[V] ")
+            .or_else(|| line.strip_prefix("[v] "))
+            .unwrap_or(line)
+            .strip_prefix("volume is ")
+    });
+    let (index, range) = readings.next()?.split_once(" in range [")?;
+    let (min, max) = range.strip_suffix(']')?.split_once("..")?;
+    let (min, max) = (min.parse::<u32>().ok()?, max.parse::<u32>().ok()?);
+    let index = index.parse().ok()?;
+    (readings.next().is_none() && min < max && (min..=max).contains(&index)).then_some(index)
 }
 
-fn volume_index(serial: &str) -> Option<u32> {
-    parse_volume_index(&adb(&[
-        "-s",
-        serial,
-        "shell",
-        "cmd",
-        "media_session",
-        "volume",
-        "--stream",
-        "3",
-        "--get",
-    ]))
+fn volume_command(serial: &str) -> Command {
+    let mut cmd = Command::new("timeout");
+    cmd.args(["--kill-after=1s", "2s"])
+        .arg(crate::adb_path())
+        .args(["-s", serial, "shell"]);
+    cmd
 }
 
-// Some device firmware captures silence while the media volume is 0.
-// With AUDIO_FLOOR=1 and duplication on, raise it by one hardware step.
-fn floor_enabled(env: &HashMap<String, String>, audio_args: &[String]) -> bool {
-    env.get("AUDIO_FLOOR").is_some_and(|v| v == "1")
-        && audio_args.iter().any(|a| a == "--audio-dup")
+pub(crate) fn volume_index(serial: &str) -> Option<u32> {
+    let out = volume_command(serial)
+        .args(["cmd", "media_session", "volume", "--stream", "3", "--get"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_volume_index(&String::from_utf8_lossy(&out.stdout))
 }
 
-fn lift_media_floor(serial: &str) {
-    if volume_index(serial) == Some(0) {
-        adb(&[
-            "-s",
-            serial,
-            "shell",
-            "input",
-            "keyevent",
-            "KEYCODE_VOLUME_UP",
-        ]);
+fn floor_enabled(
+    env: &HashMap<String, String>,
+    settings: &HashMap<String, String>,
+    audio_args: &[String],
+) -> bool {
+    crate::volume_floor::enabled(env, settings) && audio_args.iter().any(|a| a == "--audio-dup")
+}
+
+// Only this supervisor owns the audio child. A worker can read an index,
+// but only a still-live, opted-in session can act on its result.
+#[derive(Default)]
+struct FloorPoll {
+    pending: Option<std::thread::JoinHandle<Option<u32>>>,
+    pressed: bool,
+}
+
+impl FloorPoll {
+    fn observe(&mut self, index: Option<u32>) -> bool {
+        // A volume key can target another stream. Never keep sending keys
+        // if Android ignores it or continues to report zero.
+        match index {
+            Some(0) => !std::mem::replace(&mut self.pressed, true),
+            Some(_) => {
+                self.pressed = false;
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn poll(&mut self, serial: &str, tick: u32) {
+        if self.pending.as_ref().is_some_and(|task| task.is_finished()) {
+            let index = self.pending.take().unwrap().join().ok().flatten();
+            if self.observe(index) {
+                let mut cmd = volume_command(serial);
+                std::thread::spawn(move || {
+                    let _ = cmd
+                        .args(["input", "keyevent", "KEYCODE_VOLUME_UP"])
+                        .output();
+                });
+            }
+        }
+        if tick.is_multiple_of(4) && self.pending.is_none() {
+            let serial = serial.to_owned();
+            self.pending = Some(std::thread::spawn(move || volume_index(&serial)));
+        }
     }
 }
 
@@ -421,6 +459,7 @@ pub fn run(device_id: Option<String>) -> ! {
             .clone()
             .and_then(|args| launch(args, Some(&device.id)));
         let mut retry = AudioRetry::default();
+        let mut floor = FloorPoll::default();
         let mut audio_started = Instant::now();
         let video_enabled = g("ENABLE_VIDEO", "1") == "1";
         let mut applied_video = video_arguments(&serial, &device_name, &device.settings, &env);
@@ -453,6 +492,7 @@ pub fn run(device_id: Option<String>) -> ! {
             if !current.is_empty() {
                 let requested = requested_audio(&serial, &device_name, &current);
                 if requested != applied_audio {
+                    floor = FloorPoll::default();
                     stop_child(&mut audio);
                     applied_audio = requested;
                     retry = AudioRetry::default();
@@ -492,15 +532,16 @@ pub fn run(device_id: Option<String>) -> ! {
                     _ => {}
                 }
             }
-            // Opt-in: keep the media volume off 0 while duplicating audio, for
-            // firmware that captures silence at volume 0 (AUDIO_FLOOR=1).
-            if tick.is_multiple_of(4)
-                && audio.is_some()
-                && applied_audio
-                    .as_deref()
-                    .is_some_and(|args| floor_enabled(&current, args))
+            let profile = crate::profiles::profile_by_id(&device.id).ok();
+            if audio.is_some()
+                && !current.is_empty()
+                && let (Some(device), Some(args)) = (&profile, &applied_audio)
+                && floor_enabled(&current, &device.settings, args)
             {
-                lift_media_floor(&serial);
+                floor.poll(&serial, tick);
+            } else {
+                // Discard any outstanding read when disabled or disconnected.
+                floor = FloorPoll::default();
             }
             let stream = if video.is_some() {
                 "Mirroring"
@@ -534,7 +575,7 @@ pub fn run(device_id: Option<String>) -> ! {
             }
             // Compare effective arguments so changing an inactive preference
             // (e.g. borderless under fullscreen) never restarts the mirror.
-            if video_enabled && let Ok(current) = crate::profiles::profile_by_id(&device.id) {
+            if video_enabled && let Some(current) = profile {
                 let requested = video_arguments(&serial, &current.name, &current.settings, &env);
                 if requested != applied_video {
                     println!("Applying video preferences");
@@ -821,6 +862,16 @@ mod floor_tests {
             Some(0)
         );
         assert_eq!(parse_volume_index("error"), None);
+        for invalid in [
+            "error: volume is 0 in range [0..160]",
+            "[V] volume is 0",
+            "volume is 0 in range [0..0]",
+            "volume is 0 in range [1..160]",
+            "volume is 9 in range [0..8]",
+            "volume is 0 in range [0..160]\nvolume is 2 in range [0..160]",
+        ] {
+            assert_eq!(parse_volume_index(invalid), None);
+        }
     }
 
     #[test]
@@ -828,8 +879,26 @@ mod floor_tests {
         let dup = vec!["--audio-dup".to_string()];
         let output = vec!["--audio-source=output".to_string()];
         let on = HashMap::from([("AUDIO_FLOOR".to_string(), "1".to_string())]);
-        assert!(floor_enabled(&on, &dup));
-        assert!(!floor_enabled(&on, &output));
-        assert!(!floor_enabled(&HashMap::new(), &dup));
+        let empty = HashMap::new();
+        let off = HashMap::from([("AUDIO_FLOOR".to_string(), "0".to_string())]);
+        assert!(floor_enabled(&on, &empty, &dup));
+        assert!(floor_enabled(&empty, &on, &dup));
+        assert!(floor_enabled(&on, &off, &dup));
+        assert!(!floor_enabled(&off, &on, &dup));
+        assert!(!floor_enabled(&on, &empty, &output));
+        assert!(!floor_enabled(&empty, &on, &output));
+        assert!(!floor_enabled(&empty, &empty, &dup));
+    }
+
+    #[test]
+    fn one_press_per_zero_even_after_failed_reads() {
+        let mut poll = FloorPoll::default();
+        assert!(!poll.observe(None));
+        assert!(poll.observe(Some(0)));
+        assert!(!poll.observe(Some(0)));
+        assert!(!poll.observe(None));
+        assert!(!poll.observe(Some(0)));
+        assert!(!poll.observe(Some(10)));
+        assert!(poll.observe(Some(0)));
     }
 }

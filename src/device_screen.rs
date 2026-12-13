@@ -14,8 +14,29 @@ struct Snapshot {
     connected: bool,
 }
 
-fn snapshot() -> io::Result<Snapshot> {
-    let device = crate::profiles::active_profile()?;
+fn matching_serial<'a>(device: &'a crate::profiles::DeviceProfile, list: &str) -> Option<&'a str> {
+    [
+        "USB",
+        "LAST_WIFI",
+        "WIFI",
+        "WIRELESS_ADDR",
+        "LAST_CONNECT",
+        "LEGACY_ADDR",
+    ]
+    .iter()
+    .filter_map(|key| device.settings.get(*key).map(String::as_str))
+    .find(|serial| {
+        !serial.is_empty()
+            && list.lines().skip(1).any(|line| {
+                let mut fields = line.split_whitespace();
+                fields.next() == Some(*serial) && fields.next() == Some("device")
+            })
+    })
+}
+
+pub(crate) fn connected_serial(
+    device: &crate::profiles::DeviceProfile,
+) -> io::Result<Option<&str>> {
     let output = std::process::Command::new("/usr/bin/timeout")
         .args(["--kill-after=1s", "3s"])
         .arg(crate::adb_path())
@@ -25,19 +46,12 @@ fn snapshot() -> io::Result<Snapshot> {
         return Err(io::Error::other("Cannot read connected ADB devices"));
     }
     let list = String::from_utf8_lossy(&output.stdout);
-    let connected = list.lines().skip(1).any(|line| {
-        let mut fields = line.split_whitespace();
-        let serial = fields.next().unwrap_or("");
-        fields.next() == Some("device")
-            && ["USB", "LAST_WIFI", "WIFI", "WIRELESS_ADDR", "LAST_CONNECT"]
-                .iter()
-                .any(|key| {
-                    device
-                        .settings
-                        .get(*key)
-                        .is_some_and(|value| !value.is_empty() && value == serial)
-                })
-    });
+    Ok(matching_serial(device, &list))
+}
+
+fn snapshot() -> io::Result<Snapshot> {
+    let device = crate::profiles::active_profile()?;
+    let connected = connected_serial(&device)?.is_some();
     Ok(Snapshot {
         id: device.id,
         name: device.name,
@@ -137,4 +151,30 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
         });
     }
     crate::control_row("Device screen", &buttons)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn use_only_authorized_profile_transports_and_prefer_usb() {
+        let profile = crate::profiles::DeviceProfile {
+            id: "demo".into(),
+            name: "Demo".into(),
+            settings: [
+                ("USB".into(), "cable".into()),
+                ("LAST_WIFI".into(), "wifi".into()),
+            ]
+            .into(),
+        };
+        let list = "List of devices attached\nother device\nwifi device\ncable device\n";
+        assert_eq!(matching_serial(&profile, list), Some("cable"));
+        let wireless = list.replace("cable device", "cable unauthorized");
+        assert_eq!(matching_serial(&profile, &wireless), Some("wifi"));
+        assert_eq!(
+            matching_serial(&profile, &wireless.replace("wifi device", "wifi offline")),
+            None
+        );
+    }
 }

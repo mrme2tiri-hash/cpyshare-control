@@ -1,109 +1,82 @@
-# Silent `--audio-dup` capture at Android media volume 0
+# When duplicated audio goes silent at zero
 
-Status: findings and a proposed fix. No code is changed in this commit.
+Some Android devices send silence to the PC when media volume reaches zero.
+On others, the device speaker can be silent while the PC keeps playing.
+The cause of the difference is unknown.
 
-## Problem
+## Choose a setting for each device
 
-With duplicated audio on (`--audio-dup`, the default when `AUDIO_DUP` is unset),
-the PC receives digital silence while the Android media volume is 0. The PC
-stream is not muted and its volume is 100%, so cpyshare and PipeWire are not
-the cause. The audio is already silent when it arrives from scrcpy.
+1. Connect the device and select it in cpyshare control. Start playback with
+   **Play audio** and **Preferences → Stream → Duplicate audio** on.
+2. Play a local song continuously. Lower Android media volume to zero.
+   If the PC keeps playing, leave **Keep volume above 0** off. This is the default.
+3. If both go silent, check that **Device → PC** is active and its Linux
+   playback volume is above zero. Enable **Keep volume above 0** only if a
+   small amount of sound from the Android device is acceptable.
+4. To stop the workaround, turn it off while the device is connected.
+   Lower the Android volume yourself if you want to mute the speaker again.
 
-Users who want the phone or tablet silent while the PC still plays the audio
-cannot get that with duplication on the affected device.
+With the workaround on, the supervisor checks Android media volume about
+every two seconds while that device has a live `--audio-dup` stream. At zero
+it sends one `KEYCODE_VOLUME_UP`. It waits for a positive reading before
+sending another press in the same stream. A volume key can control a different
+stream, for example during a call. The speaker may be audible and Android
+can retain the new volume when mirroring stops.
 
-## Environment
+The setting also works with video off. Changing it leaves scrcpy running.
+It has no effect on PC-only output, the PC volume slider or PC → device
+Audio Share. It cannot make an app that excludes playback capture audible.
 
-| Item | Value |
+When **Stream** is open, a hint may appear after three checks at zero if the
+selected device has a silent playback meter and a positive PC playback volume.
+Paused media can look the same. The hint waits for you to choose **Enable**.
+A missing meter, a muted PC stream or an unreadable volume cannot trigger it.
+
+### If you tested the earlier branch
+
+An explicit line in the shared configuration file overrides all device choices.
+`AUDIO_FLOOR=1` forces the workaround on and `AUDIO_FLOOR=0` forces it off.
+Remove the line to use the per-device switches. Stop mirroring before changing
+the shared setting. Existing profile choices are preserved.
+
+Before reinstalling an older build that predates this setting, turn the switch
+off for each device where you enabled it. Older builds reject unknown device
+settings.
+
+## Measurements
+
+The test used Fedora 44, GNOME on Wayland, the distribution build of
+scrcpy 5.0.1 and wireless ADB. A short in-memory recording measured the
+incoming stream before Linux playback. The Linux playback stream was
+unmuted at 100%.
+
+| Android media index on a stock OnePlus Pad 2 running Android 16 | Duplicated audio received on the PC |
 | --- | --- |
-| PC | Fedora 44, GNOME on Wayland |
-| scrcpy | 5.0.1 (Fedora package), client and server from the same package |
-| Affected device | OnePlus Pad 2, Android 16, stock vendor firmware |
-| Reference device | OnePlus 5 (A5000), Android 16 custom ROM, captures normally at volume 0 |
-| Transport | Wireless ADB |
+| 0 | Digital silence |
+| 10 of 160, the lowest step reached with a volume key | −4.6 dBFS peak |
+| 24 of 160 | −4.5 dBFS peak |
+| Back to 0 | Digital silence |
 
-The audio child is launched by `engine.rs` as
-`scrcpy --no-video --audio-bit-rate=... --audio-buffer=... --audio-dup`.
+The two positive measurements differ by 0.1 dB. The on-screen slider also
+reached index 3, which sounded comparable by ear. Indexes 1 and 2 have
+not been measured. A OnePlus 5 running a custom Android 16 ROM reportedly
+kept playing on the PC at zero. These observations do not establish which
+firmware or audio component causes the difference.
 
-## What was tested
+The media volume read command worked on the affected device. Setting an
+absolute volume through the media session did not. The volume keys worked.
+Switching from output capture to duplication briefly preserved audio at
+zero, then the stream went silent without a process restart. The workaround
+does not switch capture modes.
 
-The incoming audio was measured before any Linux playback, using a short
-script that runs scrcpy and compares the level at three media volumes. It reads
-the volume with `adb shell cmd media_session volume --stream 3 --get` and never
-changes it.
+## Checks before merging
 
-| Mode | Media volume (0-160 range) | Captured level |
-| --- | --- | --- |
-| `--audio-dup` | 0 | digital silence |
-| `--audio-dup` | 10 (lowest nonzero step) | -4.6 dBFS peak |
-| `--audio-dup` | 24 | -4.5 dBFS peak |
-| `--audio-dup` | 0 again | digital silence |
-
-Observations:
-
-- The capture is gated at exactly 0. At any nonzero step the level is the same
-  within 0.1 dB, so a very low volume costs nothing on the PC.
-- `--audio-source=output` was also tried. The device volume jumped to the
-  maximum while it ran, so that test could not be verified at volume 0.
-- On the reference device (custom ROM, Android 16) capture works at volume 0
-  with the same scrcpy and the same flags. The behavior therefore looks specific
-  to the vendor firmware, not to scrcpy or to Android 16 in general.
-- `adb shell cmd media_session volume --set` did not change the volume on the
-  affected device, but `adb shell input keyevent KEYCODE_VOLUME_UP` and
-  `KEYCODE_VOLUME_DOWN` did.
-- Starting audio in output mode and then switching duplication on kept the
-  capture alive at volume 0 for a while, then it went silent again without any
-  change on the PC side (same scrcpy process). Priming the capture this way is
-  not reliable.
-
-## Proposed fix: optional media-volume floor
-
-Add an opt-in setting `AUDIO_FLOOR=1` in the env file. While the audio child
-runs with `--audio-dup`, the supervisor reads the media volume every few
-seconds and, if it is 0, sends one `KEYCODE_VOLUME_UP`. On the affected device
-this lands on the lowest nonzero step, which is nearly inaudible on the device
-and captures at full level.
-
-Sketch for `src/engine.rs`:
-
-```rust
-fn volume_index(serial: &str) -> Option<u32> {
-    let out = adb(&[
-        "-s", serial, "shell", "cmd", "media_session", "volume", "--stream", "3", "--get",
-    ]);
-    out.split("volume is ").nth(1)?.split_whitespace().next()?.parse().ok()
-}
-
-fn lift_media_floor(serial: &str) {
-    if volume_index(serial) == Some(0) {
-        adb(&["-s", serial, "shell", "input", "keyevent", "KEYCODE_VOLUME_UP"]);
-    }
-}
-```
-
-Call it from the supervisor loop, after the audio relaunch block:
-
-```rust
-if tick.is_multiple_of(4)
-    && audio.is_some()
-    && current.get("AUDIO_FLOOR").is_some_and(|v| v == "1")
-    && applied_audio
-        .as_ref()
-        .is_some_and(|a| a.iter().any(|x| x == "--audio-dup"))
-{
-    lift_media_floor(&serial);
-}
-```
-
-## Open points for the implementer
-
-- Expose `AUDIO_FLOOR` in the UI next to the duplicate-audio toggle, and say
-  that the device will not stay at volume 0 while it is on.
-- Poll off the supervisor thread, or keep the interval long enough that the
-  extra `adb` call does not delay video handling.
-- Add a unit test for the parsing of the `volume is N in range [0..M]` line and
-  for the condition that gates the key event.
-- Keep the setting off by default. Devices that capture normally at volume 0
-  do not need it.
-- The vendor behavior is unconfirmed. If a firmware update changes it, the
-  floor can simply stay off.
+- On the affected device, confirm the default behavior first. Enable the
+  workaround during playback. Verify that one volume step restores sound
+  and that neither scrcpy window restarts. Wait for a positive reading,
+  then lower the slider again.
+- On a second device that supports capture at zero, leave the switch off.
+  Confirm the speaker stays at zero while the PC plays. Switch profiles
+  and relaunch the desktop app to check that each choice survives.
+- With duplication or playback off, confirm that no volume key is sent.
+  Pause media to test the optional hint. It must never enable itself.

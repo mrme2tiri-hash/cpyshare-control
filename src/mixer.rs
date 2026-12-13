@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct Helper(Child, BufReader<ChildStdout>);
 
@@ -107,7 +107,34 @@ impl Channel {
     }
 }
 
-pub fn panel(id: String) -> gtk::Box {
+// Reuse the selected device's existing meter. Missing or muted playback
+// provides no evidence about the Android capture.
+#[derive(Clone, Default)]
+pub struct Silence(Rc<Cell<Option<(Instant, Instant)>>>);
+
+impl Silence {
+    fn update(&self, device: &serde_json::Value) {
+        if device["volume"].as_u64().is_some_and(|v| v > 0) && device["level"].as_u64() == Some(0) {
+            let now = Instant::now();
+            let since = self
+                .0
+                .get()
+                .filter(|(_, last)| last.elapsed() < Duration::from_secs(1))
+                .map_or(now, |(since, _)| since);
+            self.0.set(Some((since, now)));
+        } else {
+            self.0.set(None);
+        }
+    }
+
+    pub fn sustained(&self) -> bool {
+        self.0.get().is_some_and(|(since, last)| {
+            last.elapsed() < Duration::from_secs(1) && since.elapsed() >= Duration::from_secs(4)
+        })
+    }
+}
+
+pub fn panel(id: String, silence: Silence) -> gtk::Box {
     let area = gtk::Box::new(gtk::Orientation::Vertical, 5);
     let channels = [
         Channel::new(&area, "device", "Device → PC · Playback volume"),
@@ -145,7 +172,9 @@ pub fn panel(id: String) -> gtk::Box {
                 for c in &channels {
                     c.update(&data);
                 }
+                silence.update(&data["device"]);
             } else if let Some(h) = helper.take() {
+                silence.0.set(None);
                 let _ = gio::spawn_blocking(move || drop(h)).await;
             }
             drop(widget);
@@ -159,4 +188,33 @@ pub fn panel(id: String) -> gtk::Box {
         let _ = gio::spawn_blocking(move || drop(helper)).await;
     });
     area
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_fresh_unmuted_silent_device_meter_counts() {
+        let silence = Silence::default();
+        let quiet = json!({"volume": 80, "level": 0});
+        silence.update(&quiet);
+        assert!(!silence.sustained());
+        let old = Instant::now() - Duration::from_secs(6);
+        for invalid in [
+            json!(null),
+            json!({"volume": 90, "level": null}),
+            json!({"volume": 0, "level": 0}),
+            json!({"volume": 80, "level": 1}),
+        ] {
+            silence.0.set(Some((old, Instant::now())));
+            silence.update(&quiet);
+            assert!(silence.sustained());
+            silence.update(&invalid);
+            assert!(!silence.sustained());
+        }
+        silence.0.set(Some((old, old)));
+        assert!(!silence.sustained());
+    }
 }
