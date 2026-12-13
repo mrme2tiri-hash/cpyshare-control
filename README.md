@@ -64,6 +64,10 @@ The standard install leaves Webcam greyed out on an unconfigured PC. To use it, 
 
 Installation leaves capture off. Turn **Webcam ON** on the PC once for the selected device to authorize its virtual camera. The paired Android companion can then control it. If the driver needs signing, a reboot or an additional repository, see [webcam setup](packaging/portable-capture.md).
 
+## Retire the earlier tablet-gui installation
+
+After updating and checking your cpyshare profiles, run `python3 tools/retire-tablet-gui.py` as your desktop user. Review the preview before running `python3 tools/retire-tablet-gui.py --apply`. The script archives known legacy files, stops and disables old user services, and requests sudo only for recognized USB plug-in rules. It keeps shared webcam support, signing keys and ADB. Review any reported shell aliases or mixed udev rules separately.
+
 ## Uninstall
 
 Open **Preferences → Tools → Copy uninstall command** on Linux. Paste into a terminal and close the app before pressing Enter. The copied command includes review of recorded packages by default. To remove an older unrecorded pavucontrol install, explicitly select **Include pavucontrol even without a record**. This option can remove a pre-existing copy.
@@ -134,6 +138,8 @@ To apply your video settings, choose **Restart video** on Linux or **Restart scr
 **Stop** ends the selected device’s mirror, microphone, webcam and associated Audio Share service, plus matching external scrcpy and ADB screen streams under your Linux account. On systems with cgroup v2, cpyshare checks whether a dedicated scrcpy user service owns those streams. When the service contains only the launcher and the selected streams and their ADB children, cpyshare stops the service to prevent automatic restarts. Login and device plug-in triggers remain enabled, so a later login or reconnect can start it again. For a shared service, cpyshare targets only matching clients and the launcher may reopen them. File transfers, installs, unrelated shells, pairing and the ADB server stay running. Use the individual audio and capture controls to stop just one feature.
 
 ## Session controls
+
+New cpyshare-managed scrcpy streams use the saved device name and a Playback or Microphone label in compatible desktop mixers. Restart existing streams to refresh their names.
 
 Linux **Preferences → Stream → Audio volume and levels** and the paired Android **Audio** card show two live sliders and signal meters. **Device → PC** controls the selected scrcpy stream. **PC → device** controls the dedicated Audio Share output. Start the corresponding stream to activate its slider. Adjustments take effect without restarting the mirror or changing the PC master volume.
 

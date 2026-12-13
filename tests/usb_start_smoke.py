@@ -58,6 +58,7 @@ esac
 """)
     (home / "scrcpy").write_text("""#!/bin/sh
 if test "$1" = --help; then echo '--no-window-aspect-ratio-lock'; exit 0; fi
+echo "$SDL_APP_NAME|$SDL_AUDIO_DEVICE_STREAM_NAME" >> "$HOME/labels"
 echo "$$ $*" >> "$HOME/launches"
 exec sleep 180
 """)
@@ -93,6 +94,7 @@ exec sleep 180
         cable.write_text("device")
         wait_for(lambda: len(log("launches")) == 2)
         video, = [line for line in log("launches") if "--no-audio" in line]
+        assert "scrcpy · Demo|Playback" in log("labels")
         assert "--fullscreen" in video and "--window-borderless" not in video
         assert all("-s usb-fixture " in line for line in log("launches"))
         assert "kill-server" not in (home / "adb-log").read_text()

@@ -93,7 +93,8 @@ def objects(kind):
 def microphone(sink, verify):
     # This helper ships with the base installation. No Audio Share server needed.
     matches = [item for item in objects("sink-inputs")
-               if item.get("properties", {}).get("application.name") == "cpyshareMic:" + sink]
+               if item.get("properties", {}).get("cpyshare.mic") == sink
+               or item.get("properties", {}).get("application.name") == "cpyshareMic:" + sink]
     if not matches:
         return ""
     if len(matches) != 1:

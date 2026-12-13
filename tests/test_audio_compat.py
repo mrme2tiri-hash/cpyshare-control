@@ -86,7 +86,7 @@ class AudioCompatibilityTests(unittest.TestCase):
         mic = audio["microphone"]
         items = {"sinks": [{"name": "demo", "index": 0}],
                  "sink-inputs": [{"index": 0, "sink": 0,
-                                  "properties": {"application.name": "cpyshareMic:demo"}}]}
+                                  "properties": {"application.name": "scrcpy · Demo", "cpyshare.mic": "demo"}}]}
         with patch.dict(mic.__globals__, pactl=lambda *args: json.dumps(items[args[-1]])):
             self.assertEqual(mic("demo", True), "0")
 

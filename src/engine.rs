@@ -171,7 +171,7 @@ fn scrcpy(args: Vec<String>) -> Option<Child> {
     launch(args, None)
 }
 
-fn launch(mut args: Vec<String>, audio_profile: Option<&str>) -> Option<Child> {
+fn launch(mut args: Vec<String>, audio_profile: Option<(&str, &str)>) -> Option<Child> {
     // Older scrcpy releases have no aspect-ratio lock option. Probe once,
     // only when fullscreen is actually requested.
     static SUPPORTS_UNLOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -189,7 +189,7 @@ fn launch(mut args: Vec<String>, audio_profile: Option<&str>) -> Option<Child> {
         args.retain(|arg| arg != UNLOCK_RATIO);
     }
     let mut command = Command::new(scrcpy_program());
-    if let Some(id) = audio_profile.filter(|id| crate::sessions::unit(id).is_ok()) {
+    if let Some((id, name)) = audio_profile.filter(|(id, _)| crate::sessions::unit(id).is_ok()) {
         let mode = if args.iter().any(|a| a == "--audio-dup") {
             "--audio-dup"
         } else {
@@ -204,6 +204,10 @@ fn launch(mut args: Vec<String>, audio_profile: Option<&str>) -> Option<Child> {
             "scrcpy from PATH"
         };
         eprintln!("Device audio: {source} {mode}");
+        // SDL supplies both names to the desktop mixer. Keep the stable
+        // profile tag separate so duplicate display names cannot cross-route.
+        command.env("SDL_APP_NAME", format!("scrcpy · {name}"));
+        command.env("SDL_AUDIO_DEVICE_STREAM_NAME", "Playback");
         // Both SDL audio backends expose this per-profile marker through pactl.
         command.env("PULSE_PROP", format!("cpyshare.device={id}"));
         command.env(
@@ -498,7 +502,7 @@ pub fn run(device_id: Option<String>) -> ! {
         };
         let mut audio = applied_audio
             .clone()
-            .and_then(|args| launch(args, Some(&device.id)));
+            .and_then(|args| launch(args, Some((&device.id, &device_name))));
         let mut retry = AudioRetry::default();
         let mut floor = FloorPoll::default();
         let mut audio_started = Instant::now();
@@ -592,7 +596,7 @@ pub fn run(device_id: Option<String>) -> ! {
                     retry = AudioRetry::default();
                     audio = applied_audio
                         .clone()
-                        .and_then(|args| launch(args, Some(&device.id)));
+                        .and_then(|args| launch(args, Some((&device.id, &device_name))));
                     audio_started = Instant::now();
                 }
             }
@@ -615,7 +619,7 @@ pub fn run(device_id: Option<String>) -> ! {
                         if video.is_none() && !up(&serial) {
                             break;
                         }
-                        audio = launch(args.clone(), Some(&device.id));
+                        audio = launch(args.clone(), Some((&device.id, &device_name)));
                         if audio.is_some() {
                             audio_started = Instant::now();
                             retry.due = None;
