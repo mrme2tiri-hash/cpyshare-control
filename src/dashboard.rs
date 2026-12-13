@@ -287,6 +287,8 @@ fn session(
 
 fn diagnostics(status: &gtk::Label) -> gtk::Box {
     let body = column(12);
+    body.append(&crate::desktop::controls());
+    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let recover = gtk::Button::with_label("Recover selected device");
     let stop = gtk::Button::with_label("Stop all sessions");
     stop.add_css_class("destructive-action");
@@ -497,6 +499,9 @@ pub fn show(app: &adw::Application) {
         devices.add.set_halign(gtk::Align::Center);
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
+        let tools = gtk::Expander::new(Some("Tools"));
+        tools.set_child(Some(&crate::desktop::controls()));
+        body.append(&tools);
         win.present();
         return;
     };

@@ -99,6 +99,16 @@ Run `python3 -I uninstall.py` to remove the app. Add `--purge` to **permanently 
 
 To forget a device, click the trash icon beside the device picker or choose **Preferences → Device → Remove selected device** and confirm. Removing the last profile returns you to the first-device screen. This stops its mirror and leaves Android’s ADB authorization intact. The app keeps a local recovery copy in `~/.config/cpyshare-control/devices.before-remove.json` until the next removal.
 
+## Desktop startup and GNOME
+
+Under **Preferences → Tools**, choose either option independently. Both are off by default. If you have no saved devices, expand **Tools** below the welcome screen.
+
+- **Open app at login** opens the control panel when you sign in on an XDG autostart desktop. It leaves the separate **Preferences → Device → Device to start at login** choice unchanged. Turn it off to remove the app’s login entry.
+- **Install GNOME extension** adds a top-bar menu for your account. Choose **Open cpyshare control** to launch the app or focus its window. The installer uses the [bundled extension](packaging/gnome) and needs no root access. It selects the legacy loader for GNOME Shell 42–44 or the JavaScript module for 45–51.
+- If the menu does not appear, log out and back in. Choose **Enable GNOME extension** in Tools or turn on **cpyshare control** in the GNOME Extensions app. Make sure user extensions are enabled. Choose **Remove** in Tools to uninstall the shortcut. When upgrading from GNOME 44 to 45 or newer, remove and reinstall the extension to switch loaders.
+
+The Linux uninstaller removes both managed desktop options. Other startup entries and extensions are preserved.
+
 ## External mirrors
 
 Linux and the companion recognize local scrcpy playback started outside the app. Use `scrcpy -s SERIAL` for reliable matching. A running scrcpy process can also be identified by its ADB child. Direct `adb -s SERIAL exec-out screenrecord --output-format=h264 -` streams are supported. The serial or wireless endpoint must match a saved connection for the selected device. Unidentified clients and clients on other PCs are outside this check.

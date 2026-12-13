@@ -6,6 +6,7 @@ mod add_device_pairing;
 mod audio_share;
 mod companion;
 mod dashboard;
+mod desktop;
 mod device_screen;
 mod discovery;
 mod engine;
@@ -979,9 +980,9 @@ fn finish_device_selection(
         match outcome {
             Ok(Ok(())) => {
                 if let Some(window) = window
-                    && let Some(app) = window.application()
+                    && let Some(app) = window.application().and_downcast::<adw::Application>()
                 {
-                    app.activate();
+                    dashboard::show(&app);
                     window.close();
                 }
             }
@@ -1169,9 +1170,9 @@ fn confirm_device_removal(button: &gtk::Button, result: &gtk::Label) {
             match outcome {
                 Ok(Ok(())) => {
                     if let Some(window) = window
-                        && let Some(app) = window.application()
+                        && let Some(app) = window.application().and_downcast::<adw::Application>()
                     {
-                        app.activate();
+                        dashboard::show(&app);
                         window.close();
                     }
                 }
@@ -1541,9 +1542,9 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                         dialog.close();
                         if first {
                             if let Some(window) = parent
-                                && let Some(app) = window.application()
+                                && let Some(app) = window.application().and_downcast::<adw::Application>()
                             {
-                                app.activate();
+                                dashboard::show(&app);
                                 window.close();
                             }
                         } else {
@@ -1610,6 +1611,13 @@ fn main() -> glib::ExitCode {
         dashboard::install_style();
     });
     app.connect_startup(webcam_setup::register);
-    app.connect_activate(dashboard::show);
+    // Launcher and login activations reuse the panel. Profile changes rebuild it explicitly.
+    app.connect_activate(|app| {
+        if let Some(window) = app.active_window() {
+            window.present();
+        } else {
+            dashboard::show(app);
+        }
+    });
     app.run()
 }
