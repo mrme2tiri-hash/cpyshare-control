@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 
+GNOME_UUID = "panel@cpyshare-control.local"
 BINARIES = (
     "cpyshare-control", "cpyshare-companion", "cpyshare-control-doctor",
     "cpyshare-mic-instance", "cpyshare-mic-sidecar", "cpyshare-webcam-instance",
@@ -56,6 +57,15 @@ def exists(path):
     return path.is_symlink() or path.exists()
 
 
+def desktop_paths(home):
+    def xdg(key, fallback):
+        value = Path(os.environ.get(key, ""))
+        return value if value.is_absolute() else home / fallback
+    login = xdg("XDG_CONFIG_HOME", ".config") / "autostart/local.cpyshare.control.desktop"
+    extension = xdg("XDG_DATA_HOME", ".local/share") / "gnome-shell/extensions" / GNOME_UUID
+    return login, extension
+
+
 def user_files(home, runtime, purge):
     """Plan exact paths and empty parent directories. Never glob ~/.local/bin."""
     config = home / ".config/cpyshare-control"
@@ -71,6 +81,15 @@ def user_files(home, runtime, purge):
                   home / ".local/share/dbus-1/services/local.cpyshare.control.service",
                   lib / "audio-share/as-cmd", lib / "audio-share/LICENSE"])
     dirs = [share, lib / "audio-share", lib / "bin", lib, state]
+    login, extension = desktop_paths(home)
+    if (login.is_file() and not login.is_symlink()
+            and b"X-Cpyshare-Control-Managed=true" in login.read_bytes().splitlines()):
+        paths.append(login)
+    script = extension / "extension.js"
+    if (not extension.is_symlink() and script.is_file() and not script.is_symlink()
+            and script.read_bytes().startswith(b"// Installed by cpyshare control\n")):
+        paths.extend([script, extension / "metadata.json"])
+        dirs.append(extension)
     for folder in lib.glob("scrcpy-linux-x86_64-v*"):
         if re.fullmatch(r"scrcpy-linux-x86_64-v\d+\.\d+(?:\.\d+)?", folder.name):
             paths.extend(folder / name for name in
@@ -314,6 +333,12 @@ def main():
         for receipt, command in packages:
             # Always allow the native transaction review, even with --yes.
             remove_packages(admin, receipt, command)
+    if desktop_paths(home)[1] / "extension.js" in files and shutil.which("gnome-extensions"):
+        try:
+            subprocess.run(["gnome-extensions", "disable", GNOME_UUID], timeout=5,
+                           capture_output=True, check=True)
+        except (OSError, subprocess.SubprocessError):
+            print("Log out and back in to unload the GNOME extension.")
     for path in files:
         if path.parent.resolve() != path.parent:
             raise RuntimeError(f"Directory changed during removal: {path.parent}")

@@ -6,9 +6,11 @@ mod add_device_pairing;
 mod audio_share;
 mod companion;
 mod dashboard;
+mod desktop;
 mod device_screen;
 mod discovery;
 mod engine;
+mod external;
 mod fullscreen;
 mod mic_meter;
 mod microphones;
@@ -111,7 +113,7 @@ fn status_text() -> String {
         Ok(device) => device,
         Err(e) => return format!("Cannot load selected device: {e}"),
     };
-    let state = match sessions::is_running(&selected.id) {
+    let state = match external::display(&selected.id).map(|(state, _)| state.running) {
         Ok(true) => "running".to_string(),
         Ok(false) => "stopped".to_string(),
         Err(e) => format!("status error: {e}"),
@@ -214,6 +216,12 @@ fn watch_stream(widget: &gtk::Box, refresh: impl Fn() + 'static) {
 fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
     let enabled = move || env_get(key).is_none_or(|value| value == "1");
     let (buttons, action) = on_off::new(title, enabled());
+    match key {
+        "ENABLE_VIDEO" => external::bind(&action, "video", enabled),
+        "ENABLE_AUDIO" => external::bind(&action, "playback", enabled),
+        "AUDIO_DUP" => external::bind(&action, "duplicate", enabled),
+        _ => {}
+    }
     let st = status.clone();
     let weak = action.downgrade();
     watch_stream(&buttons, move || {
@@ -255,6 +263,15 @@ fn window_preference_row(
     match profiles::active_profile() {
         Ok(device) => {
             let saved = device.settings.get(key).is_some_and(|v| v == "1");
+            external::bind(
+                &action,
+                match key {
+                    "MOUSE_FREE" => "cursor",
+                    "WINDOW_FULLSCREEN" => "fullscreen",
+                    _ => "borderless",
+                },
+                move || window_preference_flag(key, env_get(key).as_deref() == Some("1")),
+            );
             on_off::set(&action, window_preference_flag(key, saved));
             let id = device.id;
             // The paired companion can also update these preferences. Profile
@@ -963,9 +980,9 @@ fn finish_device_selection(
         match outcome {
             Ok(Ok(())) => {
                 if let Some(window) = window
-                    && let Some(app) = window.application()
+                    && let Some(app) = window.application().and_downcast::<adw::Application>()
                 {
-                    app.activate();
+                    dashboard::show(&app);
                     window.close();
                 }
             }
@@ -1153,9 +1170,9 @@ fn confirm_device_removal(button: &gtk::Button, result: &gtk::Label) {
             match outcome {
                 Ok(Ok(())) => {
                     if let Some(window) = window
-                        && let Some(app) = window.application()
+                        && let Some(app) = window.application().and_downcast::<adw::Application>()
                     {
-                        app.activate();
+                        dashboard::show(&app);
                         window.close();
                     }
                 }
@@ -1525,9 +1542,9 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                         dialog.close();
                         if first {
                             if let Some(window) = parent
-                                && let Some(app) = window.application()
+                                && let Some(app) = window.application().and_downcast::<adw::Application>()
                             {
-                                app.activate();
+                                dashboard::show(&app);
                                 window.close();
                             }
                         } else {
@@ -1594,6 +1611,13 @@ fn main() -> glib::ExitCode {
         dashboard::install_style();
     });
     app.connect_startup(webcam_setup::register);
-    app.connect_activate(dashboard::show);
+    // Launcher and login activations reuse the panel. Profile changes rebuild it explicitly.
+    app.connect_activate(|app| {
+        if let Some(window) = app.active_window() {
+            window.present();
+        } else {
+            dashboard::show(app);
+        }
+    });
     app.run()
 }

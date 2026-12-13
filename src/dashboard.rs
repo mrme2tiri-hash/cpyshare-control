@@ -205,7 +205,7 @@ fn session(
             glib::spawn_future_local(async move {
                 match gio::spawn_blocking(move || {
                     if stop {
-                        sessions::stop(&id)
+                        crate::external::stop(&id)
                     } else {
                         sessions::start(&id)
                     }
@@ -227,9 +227,10 @@ fn session(
         while weak.upgrade().is_some() {
             if !pending.get() {
                 let current = generation.get();
-                let id = id.clone();
+                let selected = id.clone();
                 let result = gio::spawn_blocking(move || {
-                    let state = sessions::display_state(&id)?;
+                    let id = selected;
+                    let state = crate::external::display(&id)?;
                     let device = profiles::profile_by_id(&id)?;
                     Ok::<_, std::io::Error>((state, connection_hint(&device)))
                 })
@@ -239,7 +240,8 @@ fn session(
                 };
                 if current == generation.get() && !pending.get() {
                     match result {
-                        Ok(Ok((state, detail))) => {
+                        Ok(Ok(((state, options), detail))) => {
+                            crate::external::refresh(&id, &options);
                             running.set(state.running);
                             if hint.text() != detail {
                                 hint.set_text(&detail);
@@ -285,6 +287,8 @@ fn session(
 
 fn diagnostics(status: &gtk::Label) -> gtk::Box {
     let body = column(12);
+    body.append(&crate::desktop::controls());
+    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let recover = gtk::Button::with_label("Recover selected device");
     let stop = gtk::Button::with_label("Stop all sessions");
     stop.add_css_class("destructive-action");
@@ -495,6 +499,9 @@ pub fn show(app: &adw::Application) {
         devices.add.set_halign(gtk::Align::Center);
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
+        let tools = gtk::Expander::new(Some("Tools"));
+        tools.set_child(Some(&crate::desktop::controls()));
+        body.append(&tools);
         win.present();
         return;
     };

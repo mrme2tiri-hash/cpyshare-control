@@ -63,6 +63,7 @@ esac
 
     def invoke(self, *args, answer="", **options):
         env = dict(HOME=str(self.home), XDG_RUNTIME_DIR=str(self.runtime),
+                   XDG_CONFIG_HOME="", XDG_DATA_HOME="",
                    PATH=f"{self.home}/stubs:/usr/bin:/bin", **options)
         # Keep the tests functional in root-run build containers without
         # granting the script access to a real system manager.
@@ -70,6 +71,27 @@ esac
                 patch("sys.argv", ["uninstall.py", *args]), patch("builtins.input", return_value=answer), \
                 patch("builtins.print"):
             uninstall.main()
+
+    def test_desktop_options_are_scoped_and_cleanup_respects_preview(self):
+        self.stub("gnome-extensions", "exit 0")
+        folder = ".local/share/gnome-shell/extensions/" + uninstall.GNOME_UUID
+        login = self.file(".config/autostart/local.cpyshare.control.desktop", "X-Cpyshare-Control-Managed=true\n")
+        script = self.file(folder + "/extension.js", "// Installed by cpyshare control\n")
+        metadata = self.file(folder + "/metadata.json")
+        extra = self.file(folder + "/unrelated")
+        self.invoke("--dry-run")
+        self.assertNotIn("gnome-extensions disable", self.log.read_text())
+        self.assertTrue(script.exists() and login.exists())
+        self.invoke("--yes")
+        self.assertIn("gnome-extensions disable " + uninstall.GNOME_UUID, self.log.read_text())
+        self.assertFalse(any(f.exists() for f in (script, metadata, login)))
+        self.assertTrue(extra.exists())
+
+    def test_unmanaged_desktop_files_remain(self):
+        login = self.file(".config/autostart/local.cpyshare.control.desktop")
+        script = self.file(".local/share/gnome-shell/extensions/" + uninstall.GNOME_UUID + "/extension.js")
+        self.invoke("--yes")
+        self.assertTrue(script.exists() and login.exists())
 
     def test_preview_cancel_and_failed_stop_preserve_install(self):
         self.invoke("--purge", "--dry-run", "--android", "demo1")
