@@ -21,7 +21,10 @@ pub(crate) fn load_env() -> HashMap<String, String> {
 pub(crate) fn session_env(device: &crate::profiles::DeviceProfile) -> HashMap<String, String> {
     let mut env = load_env();
     if !env.is_empty() {
-        for &key in crate::profiles::AUDIO_KEYS {
+        for &key in crate::profiles::AUDIO_KEYS
+            .iter()
+            .chain(crate::profiles::VIDEO_KEYS)
+        {
             if let Some(value) = device.settings.get(key) {
                 env.insert(key.to_owned(), value.clone());
             }
@@ -702,11 +705,22 @@ pub fn run(device_id: Option<String>) -> ! {
             }
             // Compare effective arguments so changing an inactive preference
             // (e.g. borderless under fullscreen) never restarts the mirror.
-            if video_enabled && let Some(current) = profile {
-                let requested = video_arguments(&serial, &current.name, &current.settings, &env);
-                if requested != applied_video
+            if !borrowed
+                && !current.is_empty()
+                && let Some(selected) = profile
+            {
+                let enabled = current.get("ENABLE_VIDEO").is_none_or(|v| v == "1");
+                let requested =
+                    video_arguments(&serial, &selected.name, &selected.settings, &current);
+                if video_enabled && !enabled {
+                    stop_child(&mut video);
+                    fullscreen = None;
+                    video_enabled = false;
+                } else if enabled
+                    && (!video_enabled || requested != applied_video)
                     && crate::external::scan(&device.id).is_ok_and(|s| !s.video())
                 {
+                    video_enabled = true;
                     println!("Applying video preferences");
                     stop_child(&mut video);
                     video = scrcpy(requested.clone());

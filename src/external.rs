@@ -134,15 +134,6 @@ pub fn display(id: &str) -> io::Result<(sessions::DisplayState, Streams)> {
 
 pub const RESTART_NOTE: &str = "Replace the external video with a cpyshare window using your saved settings? Audio from the same process or scrcpy service will restart. Separate audio, microphone and webcam streams stay open.";
 
-fn save(key: &str, on: bool) -> io::Result<()> {
-    let value = if on { "1" } else { "0" };
-    crate::env_set(key, value);
-    if crate::env_get(key).as_deref() != Some(value) {
-        return Err(io::Error::other("Could not save stream settings."));
-    }
-    Ok(())
-}
-
 // The supervisor may already be running audio for this external window.
 // A disappearance alone (e.g. the user closed the window) is not a request
 // to launch video. Match the exact process IDs and start times seen at restart.
@@ -203,7 +194,7 @@ pub fn replace(id: &str, expected: &str, video: bool, playback: Option<bool>) ->
             profiles::update_device_settings(id, &defaults)?;
         }
     }
-    save("ENABLE_VIDEO", video)?;
+    profiles::update_device_settings(id, &[("ENABLE_VIDEO", if video { "1" } else { "0" })])?;
     profiles::update_device_settings(id, &[("ENABLE_AUDIO", if audio { "1" } else { "0" })])?;
     if video || (audio && !live.separate) {
         // Check the user service before closing the external window. Starting

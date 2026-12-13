@@ -355,7 +355,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout stream = box(controls, true);
         label(stream, "Streaming", 19, ink, true);
-        label(stream, "Presets adjust both video and audio. Video changes can restart the session.", 14, muted, false);
+        label(stream, "Presets change video for this device only. Its video window may reopen.", 14, muted, false);
         optionRow(stream, "preset", "Latency", "Quality");
 
         LinearLayout capture = box(controls, true);

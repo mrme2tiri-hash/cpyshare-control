@@ -8,8 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const AUDIO_KEYS: &[&str] = &["ENABLE_AUDIO", "AUDIO_DUP", "AUDIO_BR", "AUDIO_BUF"];
 
+pub const VIDEO_KEYS: &[&str] = &["ENABLE_VIDEO", "MAX_SIZE", "MAX_FPS", "VIDEO_BR"];
+
 pub fn device_key(key: &str) -> bool {
-    DEVICE_KEYS.contains(&key) || AUDIO_KEYS.contains(&key)
+    DEVICE_KEYS.contains(&key) || AUDIO_KEYS.contains(&key) || VIDEO_KEYS.contains(&key)
 }
 
 pub const DEVICE_KEYS: &[&str] = &[

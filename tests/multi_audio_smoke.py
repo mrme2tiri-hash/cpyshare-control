@@ -91,6 +91,29 @@ exec sleep 180
         assert (config / "env").read_text() == defaults
         assert not (home / "unexpected").exists()
         print("PASS: A stops, starts, reconfigures and recovers while B audio and both videos keep their PIDs")
+        playback = streams("a") + streams("b")
+        other_video = streams("b", "--no-audio")
+        for action, expected in [("preset.quality", "--max-size=1280"),
+                                 ("picture.1024,48,6M", "--max-fps=48"),
+                                 ("preset.latency", "--max-size=800"),
+                                 ("preset.quality", "--video-bit-rate=8M")]:
+            command("confirm." + action)
+            wait_for(lambda: expected in streams("a", "--no-audio")[-1])
+        old = pid(streams("a", "--no-audio")[-1])
+        command("confirm.video.off")
+        wait_for(lambda: not Path(f"/proc/{old}").exists())
+        command("confirm.video.on")
+        wait_for(lambda: pid(streams("a", "--no-audio")[-1]) != old)
+        assert "--max-size=1280" in streams("a", "--no-audio")[-1]
+        assert "--max-size=800" in other_video[0]
+        assert streams("b", "--no-audio") == other_video
+        assert streams("a") + streams("b") == playback
+        for line in [streams("a")[-1], streams("b")[-1], *other_video]:
+            os.kill(pid(line), 0)
+        assert (config / "env").read_text() == defaults
+        assert not (home / "unexpected").exists()
+        assert command("status")["preset"] == "quality"
+        print("PASS: A changes video presets, custom settings and video state while both audio PIDs and B video stay live")
     finally:
         for worker in workers:
             if worker.poll() is None:

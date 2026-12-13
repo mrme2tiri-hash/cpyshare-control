@@ -56,7 +56,7 @@ fn env_get(key: &str) -> Option<String> {
         match profiles::active_profile() {
             Ok(device) => {
                 let value = device.settings.get(key);
-                if value.is_some() || !profiles::AUDIO_KEYS.contains(&key) {
+                if value.is_some() || profiles::DEVICE_KEYS.contains(&key) {
                     return value.cloned();
                 }
             }
@@ -161,7 +161,7 @@ fn video_settings() -> [String; 4] {
     })
 }
 
-fn apply_flags(label: &gtk::Label, previous: [String; 4]) {
+fn apply_flags(label: &gtk::Label) {
     let device = match profiles::active_profile() {
         Ok(device) => device,
         Err(e) => {
@@ -169,7 +169,6 @@ fn apply_flags(label: &gtk::Label, previous: [String; 4]) {
             return;
         }
     };
-    let video_changed = previous != video_settings();
     let audio = env_get("ENABLE_AUDIO").unwrap_or_else(|| "1".into());
     let video = env_get("ENABLE_VIDEO").unwrap_or_else(|| "1".into());
     let label = label.clone();
@@ -180,8 +179,6 @@ fn apply_flags(label: &gtk::Label, previous: [String; 4]) {
             }
             if audio == "0" && video == "0" {
                 sessions::stop(&device.id)
-            } else if video_changed {
-                sessions::restart_if_running(&device.id)
             } else {
                 Ok(())
             }
@@ -260,14 +257,13 @@ fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
             }
         }
         let value = if state { "1" } else { "0" };
-        let previous = video_settings();
         env_set(key, value);
         if env_get(key).as_deref() != Some(value) {
             st.set_text("Could not save the streaming preference.");
             return;
         }
         on_off::set(action, state);
-        apply_flags(&st, previous);
+        apply_flags(&st);
     });
     control_row(title, &buttons)
 }
@@ -356,14 +352,18 @@ fn apply_profile(
     entries: &[(&'static str, gtk::Entry)],
     values: &[(&'static str, &'static str)],
 ) {
-    let previous = video_settings();
+    if let Err(e) =
+        profiles::active_profile().and_then(|d| profiles::update_device_settings(&d.id, values))
+    {
+        status.set_text(&format!("Cannot save video preset: {e}"));
+        return;
+    }
     for (key, value) in values {
-        env_set(key, value);
         if let Some((_, entry)) = entries.iter().find(|(k, _)| k == key) {
             entry.set_text(value);
         }
     }
-    apply_flags(status, previous);
+    clear_message(status);
 }
 
 const STREAM_FIELDS: [(&str, &str, &str); 5] = [
@@ -422,15 +422,27 @@ fn settings_box(
     let saved_entries = entries.clone();
     let presets = presets.clone();
     save.connect_clicked(move |_| {
-        let previous = video_settings();
-        for (k, e) in &saved_entries {
-            let v = e.text().trim().to_string();
-            if !v.is_empty() && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
-                env_set(k, &v);
-            }
+        let edited: Vec<_> = saved_entries
+            .iter()
+            .map(|(key, entry)| (*key, entry.text().trim().to_owned()))
+            .filter(|(key, v)| {
+                !v.is_empty()
+                    && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                    && env_get(key).as_ref() != Some(v)
+            })
+            .collect();
+        let updates: Vec<_> = edited
+            .iter()
+            .map(|(key, value)| (*key, value.as_str()))
+            .collect();
+        if let Err(e) = profiles::active_profile()
+            .and_then(|d| profiles::update_device_settings(&d.id, &updates))
+        {
+            st.set_text(&format!("Cannot save settings: {e}"));
+            return;
         }
         presets.sync();
-        apply_flags(&st, previous);
+        apply_flags(&st);
     });
     b.append(&save);
     (b, entries)

@@ -2,7 +2,7 @@
 //! are chosen here. No shell text, arbitrary ADB requests or paths cross the link.
 use crate::{
     dashboard::{LATENCY, QUALITY, has_settings},
-    env_get, env_set, microphones, profiles, sessions, webcam_controls as camera, webcams,
+    env_get, microphones, profiles, sessions, webcam_controls as camera, webcams,
     window_preference_flag,
 };
 use serde_json::{Value, json};
@@ -321,14 +321,6 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         {
             return status(id);
         }
-        let audio_only = changes
-            .iter()
-            .all(|(key, _)| profiles::AUDIO_KEYS.contains(key));
-        if !audio_only && sessions::running()?.iter().any(|other| other != id) {
-            return Err(io::Error::other(
-                "Other mirrors are using these shared settings. Change them on the PC.",
-            ));
-        }
         let next = |key, current| {
             changes
                 .iter()
@@ -344,29 +336,16 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
             .any(|(key, old)| changes.iter().any(|(k, v)| k == key && *v != old));
         if running && !confirmed && (stop || video_change) {
             return warning(if stop {
-                "Video and playback will both be off. This stops the scrcpy session and saves the shared PC settings."
+                "Video and playback will both be off. This stops the selected session."
             } else if next_video && !screen {
-                "This saves shared PC settings and restarts the entire scrcpy session. The device display will go dark."
+                "This reopens video for this device. The device display will go dark."
             } else {
-                "This saves shared PC settings and restarts the entire scrcpy session. Video and playback may pause."
+                "This changes video for this device only. Separate playback stays open."
             });
         }
-        if audio_only {
-            profiles::update_device_settings(id, &changes)?;
-        } else {
-            for (key, value) in changes {
-                env_set(key, value);
-                if env_get(key).as_deref() != Some(value) {
-                    return Err(io::Error::other("Could not save stream settings."));
-                }
-            }
-        }
-        if running {
-            if stop {
-                sessions::stop(id)?;
-            } else if video_change {
-                sessions::restart_if_running(id)?;
-            }
+        profiles::update_device_settings(id, &changes)?;
+        if running && stop {
+            sessions::stop(id)?;
         }
     } else {
         match command {
@@ -497,10 +476,19 @@ mod tests {
 
     #[test]
     fn validate_all_stream_fields_before_saving() {
+        let mut legacy = LATENCY.to_vec();
+        legacy.extend([("AUDIO_BR", "128K"), ("AUDIO_BUF", "40")]);
         assert_eq!(
             stream_change("stream.800,30,4M,128K,40").unwrap().unwrap(),
-            LATENCY
+            legacy
         );
+        for preset in [LATENCY, QUALITY] {
+            assert!(
+                preset
+                    .iter()
+                    .all(|(key, _)| profiles::VIDEO_KEYS.contains(key))
+            );
+        }
         for bad in [
             "800,30,4M,128K,-1",
             "800,30,4M,128K,100,extra",

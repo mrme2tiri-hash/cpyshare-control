@@ -10,20 +10,8 @@ use std::time::Duration;
 const WIDTH: i32 = 432;
 const HEIGHT: i32 = 548;
 pub(crate) type Profile = &'static [(&'static str, &'static str)];
-pub(crate) const LATENCY: Profile = &[
-    ("MAX_SIZE", "800"),
-    ("MAX_FPS", "30"),
-    ("VIDEO_BR", "4M"),
-    ("AUDIO_BR", "128K"),
-    ("AUDIO_BUF", "40"),
-];
-pub(crate) const QUALITY: Profile = &[
-    ("MAX_SIZE", "1280"),
-    ("MAX_FPS", "30"),
-    ("VIDEO_BR", "8M"),
-    ("AUDIO_BR", "256K"),
-    ("AUDIO_BUF", "100"),
-];
+pub(crate) const LATENCY: Profile = &[("MAX_SIZE", "800"), ("MAX_FPS", "30"), ("VIDEO_BR", "4M")];
+pub(crate) const QUALITY: Profile = &[("MAX_SIZE", "1280"), ("MAX_FPS", "30"), ("VIDEO_BR", "8M")];
 
 pub fn install_style() {
     let css = gtk::CssProvider::new();
