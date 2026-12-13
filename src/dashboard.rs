@@ -248,7 +248,13 @@ fn session(
                                 restart.set_visible(options.video());
                             }
                             let detail = if options.video() {
-                                "Edit settings, then restart video.".to_owned()
+                                if !options.usb.is_empty() && options.usb != options.serial {
+                                    "Restart video to use USB.".to_owned()
+                                } else {
+                                    "Edit settings, then restart video.".to_owned()
+                                }
+                            } else if !options.usb.is_empty() && !detail.starts_with("USB") {
+                                format!("USB connected · {detail}")
                             } else {
                                 detail
                             };

@@ -819,7 +819,7 @@ fn stop_all_sessions(label: &gtk::Label) {
     let label = label.clone();
     label.set_text("Stopping all device sessions...");
     glib::spawn_future_local(async move {
-        let outcome = gio::spawn_blocking(sessions::stop_all).await;
+        let outcome = gio::spawn_blocking(external::stop_all).await;
         match outcome {
             Ok(Ok(())) => clear_message(&label),
             Ok(Err(e)) => label.set_text(&format!("Could not stop all sessions: {e}")),

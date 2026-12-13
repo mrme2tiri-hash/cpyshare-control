@@ -115,6 +115,9 @@ systemctl --user daemon-reload
 if [[ -d "$legacy" ]]; then
     while read -r old state _; do
         [[ "$state" == enabled && "$old" =~ ^tablet-scrcpy(@[A-Za-z0-9_-]+)?\.service$ ]] || continue
+        # A custom scrcpy launcher may use the same name as a legacy unit.
+        # Only migrate services installed by the old GUI.
+        systemctl --user show -p ExecStart --value "$old" | grep -Eq '/[.]local/bin/tablet-gui --supervise([ ;]|$)' || continue
         new="cpyshare-${old#tablet-}"
         systemctl --user enable "$new"
         systemctl --user disable "$old"

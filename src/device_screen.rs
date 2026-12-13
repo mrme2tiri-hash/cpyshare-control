@@ -36,7 +36,7 @@ fn matching_serial<'a>(device: &'a crate::profiles::DeviceProfile, list: &str) -
 
 pub(crate) fn connected_serial(
     device: &crate::profiles::DeviceProfile,
-) -> io::Result<Option<&str>> {
+) -> io::Result<Option<String>> {
     let output = std::process::Command::new("/usr/bin/timeout")
         .args(["--kill-after=1s", "3s"])
         .arg(crate::adb_path())
@@ -46,7 +46,22 @@ pub(crate) fn connected_serial(
         return Err(io::Error::other("Cannot read connected ADB devices"));
     }
     let list = String::from_utf8_lossy(&output.stdout);
-    Ok(matching_serial(device, &list))
+    let saved = matching_serial(device, &list);
+    if device.settings.get("USB").is_none_or(String::is_empty)
+        && list.lines().skip(1).any(|line| {
+            let mut fields = line.split_whitespace();
+            fields
+                .next()
+                .is_some_and(|s| !s.contains(':') && !s.contains("_adb-tls-"))
+                && fields.next() == Some("device")
+        })
+    {
+        let usb = crate::external::scan(&device.id)?.usb;
+        if !usb.is_empty() {
+            return Ok(Some(usb));
+        }
+    }
+    Ok(saved.map(str::to_owned))
 }
 
 fn snapshot() -> io::Result<Snapshot> {

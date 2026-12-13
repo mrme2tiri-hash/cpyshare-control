@@ -24,7 +24,16 @@ echo "$*" >> "$HOME/services"
 echo ActiveState=inactive
 """)
     (home / "systemctl").chmod(0o700)
-    (home / "dummy.c").write_text('#include <unistd.h>\nint main(){sleep(30);}')
+    # The ADB listing must return promptly. Simulated streaming clients live
+    # until the app requests Stop.
+    (home / "dummy.c").write_text("""
+#include <unistd.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "devices") == 0) return 0;
+    sleep(30);
+}
+""")
     subprocess.run(["cc", home / "dummy.c", "-o", home / "scrcpy"], check=True)
     os.link(home / "scrcpy", home / "adb")
     env = dict(os.environ, HOME=root, XDG_RUNTIME_DIR=root, PATH=root + ":/bin")

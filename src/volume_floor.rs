@@ -53,7 +53,7 @@ fn state(id: &str, check_volume: bool) -> io::Result<State> {
         .iter()
         .all(|key| shared.get(*key).is_none_or(|v| v == "1"));
     let index = if check_volume && duplicating && !global && !on {
-        serial.and_then(engine::volume_index)
+        serial.as_deref().and_then(engine::volume_index)
     } else {
         None
     };

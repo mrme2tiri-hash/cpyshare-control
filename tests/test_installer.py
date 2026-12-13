@@ -109,3 +109,27 @@ class InstallerTests(unittest.TestCase):
             rustc() { echo 'rustc 1.91.0'; }
             ! rust_ready || exit 1
         """)
+
+
+class LegacyLauncherTests(unittest.TestCase):
+    def test_only_the_gui_supervisor_is_migrated(self):
+        actual = (ROOT / "packaging/install-user.sh").read_text()
+        block = actual[actual.index("# Preserve only previously enabled"):].split("echo \"Installed")[0]
+        output = script("""
+            legacy=.
+            systemctl() {
+                case "$2" in
+                    list-unit-files) echo 'tablet-scrcpy.service enabled'; echo 'tablet-scrcpy@demo.service enabled';;
+                    show)
+                        case "$*" in
+                            *@demo.service) echo 'argv[]=/home/example/.local/bin/tablet-gui --supervise --device demo ;';;
+                            *) echo 'argv[]=/home/example/.local/bin/start-custom-scrcpy ;';;
+                        esac;;
+                    *) echo "$*";;
+                esac
+            }
+        """ + block)
+        self.assertEqual(output.splitlines(), [
+            "--user enable cpyshare-scrcpy@demo.service",
+            "--user disable tablet-scrcpy@demo.service",
+        ])

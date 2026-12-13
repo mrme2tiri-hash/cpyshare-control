@@ -281,7 +281,13 @@ fn stop_child(video: &mut Option<Child>) {
 
 pub fn wifi_candidates(settings: &HashMap<String, String>) -> Vec<String> {
     let mut wifi_candidates: Vec<String> = Vec::new();
-    for key in ["LAST_WIFI", "WIFI", "WIRELESS_ADDR", "LAST_CONNECT"] {
+    for key in [
+        "LAST_WIFI",
+        "WIFI",
+        "WIRELESS_ADDR",
+        "LAST_CONNECT",
+        "LEGACY_ADDR",
+    ] {
         if let Some(address) = settings.get(key)
             && !address.is_empty()
             && !wifi_candidates.contains(address)
@@ -393,13 +399,16 @@ pub fn run(device_id: Option<String>) -> ! {
             continue;
         };
         let device_name = device.name.clone();
-        let usb = device.settings.get("USB").cloned().unwrap_or_default();
+        let usb = existing.usb.clone();
         let wifi_candidates = wifi_candidates(&device.settings);
 
-        // Do not restart adbd or change transports under someone else's mirror.
+        // Prefer a verified cable for our own streams. Leave external clients on
+        // their original transport and avoid restarting adbd underneath them.
         let mut serial = existing.serial.clone();
-
-        if serial.is_empty() && !usb.is_empty() && up(&usb) {
+        let wired = !usb.is_empty();
+        if wired && !serial.is_empty() {
+            serial = usb.clone();
+        } else if wired {
             report("Preparing USB…");
             let port = adb(&["-s", &usb, "shell", "getprop", "service.adb.tcp.port"]);
             if port != "5555" {
@@ -466,7 +475,12 @@ pub fn run(device_id: Option<String>) -> ! {
             secs(2);
             continue;
         };
-        if live.video() && live.serial != serial {
+        // Connecting a saved Wi-Fi endpoint can supply the missing identity
+        // for an already plugged-in cable. Re-select before opening a window.
+        if !live.usb.is_empty() && live.usb != serial && serial != usb {
+            continue;
+        }
+        if live.video() && live.serial != serial && serial != usb {
             secs(1);
             continue;
         }
@@ -518,17 +532,31 @@ pub fn run(device_id: Option<String>) -> ! {
             let current = load_env();
             // The same service can run audio alongside an existing mirror.
             // When the user replaces that mirror, start only the video child.
-            if (borrowed || external_audio)
-                && tick.is_multiple_of(2)
+            // USB plug-in and login launchers may start after this service.
+            // Yield our stream to the matching client instead of keeping two.
+            if tick.is_multiple_of(if borrowed || external_audio { 2 } else { 4 })
                 && !current.is_empty()
                 && let Ok(live) = crate::external::scan(&device.id)
             {
+                if serial != usb && !live.usb.is_empty() {
+                    returning_to_usb = true;
+                    break;
+                }
                 external_audio = live.audio();
-                if borrowed && live.video() {
+                if live.video() {
+                    if !borrowed {
+                        stop_child(&mut video);
+                        video_enabled = false;
+                        fullscreen = None;
+                        borrowed = true;
+                    }
                     borrowed_ids = live.videos;
                 } else if borrowed {
                     let replacing = crate::external::take_handoff(&device.id, &borrowed_ids);
-                    if !replacing && current.get("ENABLE_VIDEO").is_none_or(|v| v == "1") {
+                    if !replacing
+                        && (current.get("ENABLE_VIDEO").is_none_or(|v| v == "1")
+                            || current.get("ENABLE_AUDIO").is_some_and(|v| v == "0"))
+                    {
                         // Closing the borrowed window ends this session. Do not
                         // let the normal reconnect loop reopen it behind the user.
                         stop_child(&mut audio);
@@ -673,11 +701,6 @@ pub fn run(device_id: Option<String>) -> ! {
                 }
             }
             tick += 1;
-            if !borrowed && serial != usb && tick.is_multiple_of(4) && up(&usb) {
-                returning_to_usb = true;
-                println!("USB available, switching to the cable");
-                break;
-            }
             sleep(Duration::from_millis(500));
         }
         report(if returning_to_usb {

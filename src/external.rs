@@ -17,6 +17,7 @@ pub struct Streams {
     pub options: Options,
     pub videos: String,
     pub serial: String,
+    pub usb: String,
     pub bundled: bool,
     pub separate: bool,
 }
@@ -29,7 +30,13 @@ impl Streams {
         self.bundled || self.separate
     }
     pub fn summary(&self) -> String {
-        let mut flags = vec!["External video"];
+        let mut flags = vec![if !self.usb.is_empty() && self.serial == self.usb {
+            "External video via USB"
+        } else if self.serial.contains(':') || self.serial.contains("_adb-tls-") {
+            "External video via Wi-Fi"
+        } else {
+            "External video"
+        }];
         for (key, label) in [
             ("fullscreen", "fullscreen"),
             ("borderless", "borderless"),
@@ -46,21 +53,18 @@ impl Streams {
 
 fn clients(id: &str, mode: &str, expected: &str) -> io::Result<Streams> {
     let device = profiles::profile_by_id(id)?;
-    let targets = [
-        "USB",
-        "WIFI",
-        "WIRELESS_ADDR",
-        "LAST_WIFI",
-        "LAST_CONNECT",
-        "LEGACY_ADDR",
-    ]
-    .into_iter()
-    .filter_map(|k| device.settings.get(k))
-    .filter(|v| !v.is_empty());
-    let out = Command::new("python3")
+    let mut profile = device.settings;
+    profile.insert("id".into(), id.into());
+    let mut child = Command::new("python3")
         .args(["-I", "-c", include_str!("external.py"), mode, expected])
-        .args(targets)
-        .output()?;
+        .arg(crate::adb_path())
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let sent = serde_json::to_writer(child.stdin.take().unwrap(), &profile);
+    let out = child.wait_with_output()?;
+    sent?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr);
         return Err(io::Error::other(if msg.starts_with("The external") {
@@ -79,6 +83,17 @@ pub fn stop(id: &str) -> io::Result<()> {
     let services = sessions::stop_streams(id);
     clients(id, "stop", "")?;
     services
+}
+
+// Tools explicitly requests all sessions. Device switching still stops only
+// managed mirrors via sessions::stop_all().
+pub fn stop_all() -> io::Result<()> {
+    let devices = profiles::DeviceStore::load_or_migrate()?.devices;
+    let mut result = sessions::stop_all();
+    for device in devices {
+        result = result.and(stop(&device.id));
+    }
+    result
 }
 
 pub fn display(id: &str) -> io::Result<(sessions::DisplayState, Streams)> {
@@ -107,7 +122,7 @@ pub fn display(id: &str) -> io::Result<(sessions::DisplayState, Streams)> {
     Ok((state, streams))
 }
 
-pub const RESTART_NOTE: &str = "Replace the external video with a cpyshare window using your saved settings? Audio in the same process will restart. Separate audio, microphone and webcam streams stay open.";
+pub const RESTART_NOTE: &str = "Replace the external video with a cpyshare window using your saved settings? Audio from the same process or scrcpy service will restart. Separate audio, microphone and webcam streams stay open.";
 
 fn save(key: &str, on: bool) -> io::Result<()> {
     let value = if on { "1" } else { "0" };
@@ -307,10 +322,10 @@ impl Change {
         match self {
             Self::Restart => Some(RESTART_NOTE),
             Self::VideoOff => Some(
-                "Close the external video for this device? Separate streams stay open. Any audio in the same process will switch to cpyshare playback.",
+                "Close the external video for this device? Separate streams stay open. Audio from the same process or scrcpy service will switch to cpyshare playback.",
             ),
             Self::Audio(false) if live.bundled => Some(
-                "Audio and video share an external process. Restart video with saved settings and turn playback off?",
+                "Audio and video share an external process or service. Restart video with saved settings and turn playback off?",
             ),
             _ => None,
         }
