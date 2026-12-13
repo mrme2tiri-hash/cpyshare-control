@@ -21,24 +21,45 @@ with tempfile.TemporaryDirectory() as root:
     home = Path(root)
     config = home / ".config/cpyshare-control"
     config.mkdir(parents=True)
-    (config / "devices.json").write_text(json.dumps({
-        "version": 1, "active_device": "demo",
-        "devices": [{"id": "demo", "name": "Demo", "settings": {"USB": "fixture"}}]}))
+
+    def profile(active="other", **options):
+        temp = config / "new.json"
+        temp.write_text(json.dumps({
+            "version": 1, "active_device": active,
+            "devices": [
+                {"id": "demo", "name": "Demo", "settings": {"USB": "fixture", **options}},
+                {"id": "other", "name": "Other", "settings": {"USB": "second", "AUDIO_FLOOR": "1"}},
+            ]}))
+        temp.replace(config / "devices.json")
+
+    profile()
     (home / "adb").write_text("""#!/bin/sh
 case "$*" in
     devices) printf 'List of devices attached\\nfixture device\\n';;
     *tcp.port) echo 5555;;
     *version.sdk) echo 34;;
     *get-state) echo device;;
-    *'volume --stream 3 --get') echo "[v] volume is $(cat "$HOME/volume") in range [0..15]";;
-    *volume*) touch "$HOME/unexpected-volume-write";;
+    '-s fixture shell cmd media_session volume --stream 3 --get')
+        v=$(cat "$HOME/volume")
+        echo "$v" >> "$HOME/queries"
+        if test -f "$HOME/slow"; then sleep 1.6; fi
+        echo "[V] volume is $v in range [0..160]";;
+    '-s fixture shell input keyevent KEYCODE_VOLUME_UP') echo up >> "$HOME/keys";;
+    *volume*|*KEYCODE_VOLUME*) touch "$HOME/unexpected-volume-write";;
 esac
 """)
     (home / "scrcpy").write_text("""#!/bin/sh
 echo "$$ $*" >> "$HOME/launches"
 exec sleep 180
 """)
-    for tool in ("adb", "scrcpy"):
+    (home / "systemctl").write_text("""#!/bin/sh
+case "$*" in
+    *ActiveState,StatusText*) echo 'ActiveState=active';;
+    *ActiveState*) echo active;;
+    *restart*|*stop*|*start*) touch "$HOME/unexpected-service-action";;
+esac
+""")
+    for tool in ("adb", "scrcpy", "systemctl"):
         (home / tool).chmod(0o700)
     volume = home / "volume"
     volume.write_text("6")
@@ -49,9 +70,19 @@ exec sleep 180
         path = home / "launches"
         return [s for s in path.read_text().splitlines() if flag in s] if path.exists() else []
 
-    process = subprocess.Popen([str(Path(sys.argv[1]).resolve()), "--supervise", "--device", "demo"],
-                               env=dict(os.environ, HOME=root, PATH=root + ":/bin", NOTIFY_SOCKET=""),
-                               start_new_session=True)
+    def log(name):
+        path = home / name
+        return path.read_text().splitlines() if path.exists() else []
+
+    binary = str(Path(sys.argv[1]).resolve())
+    env = dict(os.environ, HOME=root, PATH=root + ":/bin", NOTIFY_SOCKET="")
+
+    def companion(command, binding="fixture"):
+        return json.loads(subprocess.check_output(
+            [binary, "--companion", "demo", binding, command], env=env, timeout=5))
+
+    process = subprocess.Popen([binary, "--supervise", "--device", "demo"],
+                               env=env, start_new_session=True)
     try:
         wait_for(lambda: streams("--no-audio") and streams("--audio-source=output"))
         video = streams("--no-audio")
@@ -77,10 +108,64 @@ exec sleep 180
         wait_for(lambda: not Path("/proc", audio[-1].split()[0]).exists())
         settings.write_text("ENABLE_AUDIO=1\nAUDIO_BUF=72\n")
         wait_for(lambda: "--audio-buffer=72" in streams("--no-video")[-1])
+        assert not log("queries") and not log("keys")
+        audio = streams("--no-video")
+        # A profile change applies live, even when another device is selected.
+        volume.write_text("0")
+        profile(AUDIO_FLOOR="1")
+        wait_for(lambda: log("keys") == ["up"])
+        wait_for(lambda: len(log("queries")) >= 2)
+        volume.write_text("10")
+        wait_for(lambda: "10" in log("queries"))
+        assert log("keys") == ["up"]
+        volume.write_text("0")
+        wait_for(lambda: log("keys") == ["up", "up"])
+        assert streams("--no-video") == audio
+        os.kill(int(audio[-1].split()[0]), 0)
+        # An outstanding ADB query must not block an audio change or send a
+        # stale key after leaving duplication, even if the global override is on.
+        (home / "slow").touch()
+        volume.write_text("12")
+        wait_for(lambda: "12" in log("queries"))
+        count = len(log("queries"))
+        volume.write_text("0")
+        wait_for(lambda: len(log("queries")) > count)
+        settings.write_text("ENABLE_AUDIO=1\nAUDIO_DUP=0\nAUDIO_FLOOR=1\n")
+        start = time.monotonic()
+        wait_for(lambda: "--audio-source=output" in streams("--no-video")[-1])
+        assert time.monotonic() - start < 1.4
+        time.sleep(2)
+        assert log("keys") == ["up", "up"] and len(log("queries")) == count + 1
+        (home / "slow").unlink()
+        profile(AUDIO_FLOOR="0")
+        settings.write_text("ENABLE_AUDIO=1\nAUDIO_DUP=1\nAUDIO_FLOOR=1\n")
+        wait_for(lambda: len(log("keys")) == 3)
+        audio = streams("--no-video")
+        assert "error" in companion("floor.on")  # Different selected profile
+        profile(active="demo")
+        assert "error" in companion("floor.on", "wrong")
+        override = companion("status")
+        assert override["floor"] and override["floorOverride"]
+        assert "error" in companion("floor.off")
+        settings.write_text("ENABLE_AUDIO=1\nAUDIO_DUP=1\n")
+        status = companion("status")
+        assert not status["floor"] and not status["floorOverride"]
+        volume.write_text("10")
+        assert companion("floor.on")["floor"]
+        assert companion("status")["floor"]
+        wait_for(lambda: log("queries")[-1] == "10")
+        volume.write_text("0")
+        wait_for(lambda: len(log("keys")) == 4)
+        assert not companion("floor.off")["floor"]
+        saved = json.loads((config / "devices.json").read_text())["devices"]
+        assert "AUDIO_FLOOR" not in saved[0]["settings"]
+        assert saved[1]["settings"]["AUDIO_FLOOR"] == "1"
+        assert streams("--no-video") == audio
+        assert not (home / "unexpected-service-action").exists()
         assert streams("--no-audio") == video and len(video) == 1
         os.kill(int(video[0].split()[0]), 0)
         assert not (home / "unexpected-volume-write").exists()
-        print("PASS: same live video PID across mute, duplicate, retry and playback changes")
+        print("PASS: live video, independent playback, companion floor controls and stale ADB reads")
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGTERM)

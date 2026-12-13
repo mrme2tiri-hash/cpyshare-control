@@ -33,6 +33,45 @@ class MixerTests(unittest.TestCase):
         with patch.object(bridge, "run", self.pactl), patch.object(bridge, "link_info", return_value=self.link):
             return self.mixer.sample(command)
 
+    def check_playback(self, peaks=(), signal=True):
+        self.sinks[0]["monitor_source"] = "output.monitor"
+        with patch.object(bridge, "run", self.pactl), patch.object(bridge, "link_info", return_value=self.link), \
+                patch.object(bridge.time, "sleep"), patch.object(bridge.Meter, "peak", side_effect=peaks) as peak:
+            result = bridge.playback_check("demo", signal)
+            for call in peak.call_args_list:
+                self.assertEqual(call.args, ("output.monitor", 8))
+            self.assertEqual(self.writes, [])
+            return result
+
+    def test_notice_distinguishes_stream_and_linux_output(self):
+        self.streams[0]["mute"] = True  # A different profile
+        self.sinks[1]["mute"] = True  # PC → device
+        self.assertEqual(self.check_playback(signal=False), "")
+        self.streams[1]["mute"] = True
+        self.assertEqual(self.check_playback(), "stream")
+        self.streams[1]["mute"] = False
+        self.streams[1]["volume"]["left"]["value"] = 0
+        self.assertEqual(self.check_playback(signal=False), "stream")
+        self.streams[1]["volume"]["right"] = {"value": 1}
+        self.assertEqual(self.check_playback(signal=False), "")
+        self.sinks[0]["mute"] = True
+        self.assertEqual(self.check_playback(), "output")
+        self.sinks[0]["mute"] = False
+        self.sinks[0]["volume"]["left"]["value"] = 0
+        self.assertEqual(self.check_playback(), "output")
+
+    def test_notice_requires_real_silent_samples_on_one_unambiguous_stream(self):
+        self.assertEqual(self.check_playback([None] + [0] * 10), "silent")
+        self.assertEqual(self.check_playback([None] * 11), "")
+        self.assertEqual(self.check_playback([0] * 10 + [1]), "")
+        self.streams[1]["corked"] = True
+        self.assertEqual(self.check_playback(), "")
+        self.streams[1]["corked"] = False
+        self.streams.append(self.audio(9, sink=1, properties={"cpyshare.device": "demo"}))
+        self.assertEqual(self.check_playback(), "")
+        self.streams = []
+        self.assertEqual(self.check_playback(), "")
+
     def test_pipewire_client_pid_must_belong_to_selected_audio_child(self):
         streams = [{"index": 10, "client": "51", "properties": {}}]
         clients = [{"index": 51, "properties": {"application.process.id": "99"}}]
@@ -105,8 +144,10 @@ class MixerTests(unittest.TestCase):
         with patch.object(bridge.subprocess, "Popen") as process, patch.object(bridge.os, "set_blocking"):
             child = process.return_value
             child.poll.return_value = None
-            child.stdout.read.side_effect = [bytes(32), b"\x00\x80"]
+            child.stdout.read.side_effect = [None, b"", bytes(32), b"\x00\x80"]
             meter = self.mixer.meters["device"]
+            self.assertIsNone(meter.peak("normal.monitor", 8))
+            self.assertIsNone(meter.peak("normal.monitor", 8))
             self.assertEqual(meter.level("normal.monitor", 8), 0)
             self.assertIn("--monitor-stream=8", process.call_args.args[0])
             self.assertEqual(meter.level("normal.monitor", 8), 100)

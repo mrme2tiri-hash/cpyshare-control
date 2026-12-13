@@ -30,7 +30,7 @@ CONTROLS = frozenset(
      "camera.front", "camera.back", "rotate.0", "rotate.90", "rotate.180", "rotate.270"}
     | {f"{control}.{value}" for control in
        ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback", "duplicate",
-        "mic", "webcam", "flip", "reflect", "preview", "share") for value in ("on", "off")}
+        "floor", "mic", "webcam", "flip", "reflect", "preview", "share") for value in ("on", "off")}
 )
 VIDEO_FIELDS = r"[0-9]{1,5},[0-9]{1,3},[0-9]{1,8}[KkMm]?"
 AUDIO_FIELDS = r"[0-9]{1,8}[KkMm]?,[0-9]{1,4}"
@@ -328,7 +328,7 @@ class Meter:
             self.reader = None
         self.target = None
 
-    def level(self, monitor, index):
+    def peak(self, monitor, index):
         if not monitor or not monitor.endswith(".monitor"):
             self.close()
             return None
@@ -346,9 +346,14 @@ class Meter:
             self.close()
             return None
         pcm = self.reader.stdout.read()
-        if not pcm:
-            return 0
-        peak = max(abs(v[0]) for v in struct.iter_unpack("<h", pcm[:len(pcm) & ~1]))
+        if not pcm or len(pcm) < 2:
+            return None
+        return max(abs(v[0]) for v in struct.iter_unpack("<h", pcm[:len(pcm) & ~1]))
+
+    def level(self, monitor, index):
+        peak = self.peak(monitor, index)
+        if peak is None:
+            return None
         return max(0, min(100, round(100 + 100 / 60 * 20 * math.log10(max(1, peak) / 32768))))
 
 
@@ -475,6 +480,36 @@ class Mixer:
             result[key] = {"volume": 0 if obj["mute"] else round(volume * 100 / 65536),
                            "level": level}
         return result
+
+
+def playback_check(device, check_signal):
+    """Local, read-only check for the supervisor. Never monitor the whole output."""
+    mixer = Mixer(device)
+    try:
+        mixer.discover()
+        if "device" not in mixer.targets:
+            return ""
+        stream, sink = mixer.targets["device"]
+        if stream.get("corked"):
+            return ""
+        for reason, obj in (("stream", stream), ("output", sink)):
+            channels = obj["volume"].values()
+            if obj["mute"] or (channels and all(v["value"] == 0 for v in channels)):
+                return reason
+        if not check_signal or not stream["volume"] or not sink["volume"]:
+            return ""
+        # A missing read or a quiet but nonzero signal is not digital silence.
+        samples = 0
+        for _ in range(11):
+            peak = mixer.meters["device"].peak(sink.get("monitor_source"), stream["index"])
+            if peak:
+                return ""
+            if peak == 0:
+                samples += 1
+            time.sleep(0.1)
+        return "silent" if samples >= 6 else ""
+    finally:
+        mixer.close()
 
 
 def mix_session(device, reader, send, permitted):
@@ -1015,6 +1050,8 @@ if __name__ == "__main__":
             serve()
         elif sys.argv[1:] == ["require"]:
             verified_link()
+        elif len(sys.argv) == 4 and sys.argv[1] == "playback-check" and sys.argv[3] in ("signal", "volume"):
+            print(playback_check(sys.argv[2], sys.argv[3] == "signal"))
         elif len(sys.argv) == 3 and sys.argv[1] == "mixer":
             device = sys.argv[2]
             mix_session(device, sys.stdin.buffer, lambda data: print(json.dumps(data), flush=True),

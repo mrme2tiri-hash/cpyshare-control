@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DEVICE_KEYS: &[&str] = &[
     "DEVICE_SCREEN_ON",
+    "AUDIO_FLOOR",
     "USB",
     "COMPANION_ID",
     "WIFI",
@@ -134,9 +135,35 @@ impl DeviceStore {
     }
 }
 
+impl DeviceProfile {
+    fn set_preference(&mut self, key: &str, value: &str) {
+        // Older versions reject unknown profile keys. Turning the opt-in
+        // workaround off should leave the profile readable on those builds.
+        if key == "AUDIO_FLOOR" && value == "0" {
+            self.settings.remove(key);
+        } else {
+            self.settings.insert(key.into(), value.into());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disabling_the_floor_removes_only_the_new_preference() {
+        let mut profile = DeviceProfile {
+            id: "demo".into(),
+            name: "Demo".into(),
+            settings: HashMap::from([("USB".into(), "fixture".into())]),
+        };
+        let original = profile.settings.clone();
+        profile.set_preference("AUDIO_FLOOR", "1");
+        assert_eq!(profile.settings["AUDIO_FLOOR"], "1");
+        profile.set_preference("AUDIO_FLOOR", "0");
+        assert_eq!(profile.settings, original);
+    }
 
     #[test]
     fn rejects_missing_active_device() {
@@ -200,7 +227,7 @@ pub fn update_device_settings(device_id: &str, updates: &[(&str, &str)]) -> io::
             .find(|device| device.id == device_id)
             .ok_or_else(|| invalid("Device profile no longer exists"))?;
         for (key, value) in updates {
-            device.settings.insert((*key).into(), (*value).into());
+            device.set_preference(key, value);
         }
         Ok(())
     })

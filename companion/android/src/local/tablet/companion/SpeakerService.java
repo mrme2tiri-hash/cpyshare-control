@@ -6,10 +6,16 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Process;
 import android.os.SystemClock;
@@ -20,12 +26,16 @@ import org.json.JSONObject;
 
 public final class SpeakerService extends Service {
     private static final String CHANNEL = "pc-playback";
+    private static final String STOP = "local.tablet.companion.STOP_AUDIO";
+    private static final int STOP_ICON = android.R.drawable.ic_menu_close_clear_cancel;
     static volatile boolean active, paused;
     static volatile String status = "Receive PC audio on this device.";
     private volatile Socket connection;
     private volatile boolean stopped;
     private Thread playback;
     private long retryUntil;
+    private MediaSession player;
+    private PendingIntent open;
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -34,18 +44,67 @@ public final class SpeakerService extends Service {
                 .setAction(name), PendingIntent.FLAG_IMMUTABLE);
     }
 
-    Notification notification(boolean pause) {
-        PendingIntent open = PendingIntent.getActivity(this, 0,
+    // The local receiver is a live music player. Never expose the PC identity,
+    // pairing credentials, a seek bar or a way to start a disconnected stream.
+    void startPlayer() {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, "PC audio", NotificationManager.IMPORTANCE_LOW));
+        open = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE);
+        player = new MediaSession(this, "Audio Share");
+        player.setSessionActivity(open);
+        player.setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, "Audio Share")
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Live PC audio")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, -1).build());
+        player.setCallback(new MediaSession.Callback() {
+            @Override public void onPlay() { setPaused(false); }
+            @Override public void onPause() { setPaused(true); }
+            @Override public void onStop() { stopSelf(); }
+            @Override public void onCustomAction(String action, Bundle extras) {
+                if (STOP.equals(action)) onStop();
+            }
+        });
+        paused = false;
+        publishState();
+        startForeground(1, notification(false));
+        player.setActive(true);
+    }
+
+    private void publishState() {
+        PlaybackState.Builder state = new PlaybackState.Builder()
+                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP)
+                .setState(paused ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_PLAYING,
+                        PlaybackState.PLAYBACK_POSITION_UNKNOWN, paused ? 0f : 1f);
+        // Android 13+ builds the player buttons from PlaybackState. STOP alone
+        // supports transport commands but does not occupy a visible button.
+        if (Build.VERSION.SDK_INT >= 33) state.addCustomAction(STOP, "Stop audio", STOP_ICON);
+        player.setPlaybackState(state.build());
+    }
+
+    private void setPaused(boolean value) {
+        if (stopped || player == null || paused == value) return;
+        paused = value;
+        publishState();
+        getSystemService(NotificationManager.class).notify(1, notification(paused));
+    }
+
+    Notification notification(boolean pause) {
+        int icon = pause ? android.R.drawable.ic_media_play : android.R.drawable.ic_media_pause;
         return new Notification.Builder(this, CHANNEL)
-                .setContentTitle("cpyshare control")
+                .setContentTitle("Audio Share")
                 .setContentText(pause ? "PC audio paused" : "Receiving PC audio")
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setStyle(new Notification.MediaStyle().setMediaSession(player.getSessionToken())
+                        .setShowActionsInCompactView(0, 1))
                 .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
                 .setSmallIcon(pause ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play)
-                .addAction(new Notification.Action.Builder(null, pause ? "Play" : "Pause",
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, icon), pause ? "Play" : "Pause",
                         action(pause ? "play" : "pause")).build())
-                .addAction(new Notification.Action.Builder(null, "Stop audio", action("stop")).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(this, STOP_ICON),
+                        "Stop audio", action("stop")).build())
                 .build();
     }
 
@@ -56,20 +115,15 @@ public final class SpeakerService extends Service {
         }
         if ("play".equals(intent.getAction()) || "pause".equals(intent.getAction())) {
             // A stale notification must never start a new unauthenticated listener.
-            if (playback == null) {
+            if (player == null) {
                 stopSelf();
             } else {
-                paused = "pause".equals(intent.getAction());
-                getSystemService(NotificationManager.class).notify(1, notification(paused));
+                setPaused("pause".equals(intent.getAction()));
             }
             return START_NOT_STICKY;
         }
         if (playback != null) return START_NOT_STICKY;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "PC audio",
-                NotificationManager.IMPORTANCE_LOW));
-        paused = false;
-        startForeground(1, notification(false));
+        startPlayer();
         int port = intent.getIntExtra("port", 0);
         String token = intent.getStringExtra("token");
         String pin = intent.getStringExtra("fingerprint");
@@ -186,6 +240,12 @@ public final class SpeakerService extends Service {
 
     @Override public void onDestroy() {
         stopped = true;
+        if (player != null) {
+            player.setActive(false);
+            player.release();
+            player = null;
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        }
         if (playback != null) playback.interrupt();
         Socket old = connection;
         connection = null;

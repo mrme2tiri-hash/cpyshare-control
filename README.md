@@ -109,6 +109,8 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 - **Fullscreen** takes precedence over Borderless. On mixed desktops the video window prefers XWayland for fullscreen unless an SDL driver is explicitly selected. A single startup correction targets only that video's process. Native Wayland uses SDL fullscreen. Later manual fullscreen changes are left alone.
 - **Latency**, **Quality** and custom stream values are shared PC settings. Window, cursor and device screen choices are saved per device.
 - **Play audio** sends Android audio to the PC. **Preferences → Stream → Duplicate audio** defaults to ON for the original simultaneous playback mode on Android 13+. Saved choices are preserved. Choose OFF for PC-only output or Android 11–12. Microphone and webcam use separate services. Playback recovery keeps the video window open.
+- **Keep volume above 0** is an optional [workaround for devices that send silence at zero](docs/audio-dup-volume-zero.md). Set it per device in **Preferences → Stream** on Linux or **Audio** in the companion. It defaults to OFF. During duplication it sends one Volume Up press at zero, which can make the device audible. Leave it OFF if capture works at zero.
+- Linux can show **one volume reminder per device session**. It directs you to the muted PC control or suggests raising Android media volume if duplicated audio goes silent at zero. The reminder never changes your volume.
 
 ## Android companion
 
@@ -116,7 +118,7 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 
 In **Preferences → Share**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
-For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear. Allow Android notifications to **Pause**, **Play** or **Stop audio** from the notification shade. Play resumes the live stream.
+For PC audio, choose **Preferences → Share → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear. **Audio Share** appears in Android’s media controls. **Pause** keeps the link open, **Play** resumes live audio, and **Stop audio** closes the receiver.
 
 [Companion, Audio Share and troubleshooting guide](docs/audio-share.md)
 

@@ -17,6 +17,8 @@ mod on_off;
 mod pairing_fields;
 mod profiles;
 mod sessions;
+mod volume_floor;
+mod volume_notice;
 mod webcam_controls;
 mod webcam_outputs;
 mod webcam_setup;

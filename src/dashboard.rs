@@ -410,15 +410,19 @@ fn preferences(
     let volumes = label("Audio volume and levels");
     volumes.add_css_class("heading");
     stream.append(&volumes);
-    stream.append(&crate::mixer::panel(id.to_owned()));
+    let silence = crate::mixer::Silence::default();
+    stream.append(&crate::mixer::panel(id.to_owned(), silence.clone()));
     let sound = group();
     item(
         &sound,
         "",
         &crate::flag_row("Duplicate audio", "AUDIO_DUP", status),
     );
+    let (floor, info) = crate::volume_floor::controls(id, status, silence);
+    item(&sound, "", &floor);
     stream.append(&sound);
-    stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+. If Spotify or another app is silent on the PC, turn duplication OFF. Audio changes keep video running."));
+    stream.append(&info);
+    stream.append(&label("Duplicate audio ON keeps sound on Android 13+ too. Choose OFF for PC-only sound or if an app blocks duplication. Video stays on."));
     let heading = label("Streaming settings");
     heading.add_css_class("heading");
     stream.append(&heading);
