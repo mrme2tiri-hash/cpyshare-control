@@ -9,6 +9,7 @@ mod dashboard;
 mod device_screen;
 mod discovery;
 mod engine;
+mod external;
 mod fullscreen;
 mod mic_meter;
 mod microphones;
@@ -111,7 +112,7 @@ fn status_text() -> String {
         Ok(device) => device,
         Err(e) => return format!("Cannot load selected device: {e}"),
     };
-    let state = match sessions::is_running(&selected.id) {
+    let state = match external::display(&selected.id).map(|(state, _)| state.running) {
         Ok(true) => "running".to_string(),
         Ok(false) => "stopped".to_string(),
         Err(e) => format!("status error: {e}"),
@@ -214,6 +215,12 @@ fn watch_stream(widget: &gtk::Box, refresh: impl Fn() + 'static) {
 fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
     let enabled = move || env_get(key).is_none_or(|value| value == "1");
     let (buttons, action) = on_off::new(title, enabled());
+    match key {
+        "ENABLE_VIDEO" => external::bind(&action, "video", enabled),
+        "ENABLE_AUDIO" => external::bind(&action, "playback", enabled),
+        "AUDIO_DUP" => external::bind(&action, "duplicate", enabled),
+        _ => {}
+    }
     let st = status.clone();
     let weak = action.downgrade();
     watch_stream(&buttons, move || {
@@ -255,6 +262,15 @@ fn window_preference_row(
     match profiles::active_profile() {
         Ok(device) => {
             let saved = device.settings.get(key).is_some_and(|v| v == "1");
+            external::bind(
+                &action,
+                match key {
+                    "MOUSE_FREE" => "cursor",
+                    "WINDOW_FULLSCREEN" => "fullscreen",
+                    _ => "borderless",
+                },
+                move || window_preference_flag(key, env_get(key).as_deref() == Some("1")),
+            );
             on_off::set(&action, window_preference_flag(key, saved));
             let id = device.id;
             // The paired companion can also update these preferences. Profile

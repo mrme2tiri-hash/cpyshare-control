@@ -205,7 +205,7 @@ fn session(
             glib::spawn_future_local(async move {
                 match gio::spawn_blocking(move || {
                     if stop {
-                        sessions::stop(&id)
+                        crate::external::stop(&id)
                     } else {
                         sessions::start(&id)
                     }
@@ -227,9 +227,10 @@ fn session(
         while weak.upgrade().is_some() {
             if !pending.get() {
                 let current = generation.get();
-                let id = id.clone();
+                let selected = id.clone();
                 let result = gio::spawn_blocking(move || {
-                    let state = sessions::display_state(&id)?;
+                    let id = selected;
+                    let state = crate::external::display(&id)?;
                     let device = profiles::profile_by_id(&id)?;
                     Ok::<_, std::io::Error>((state, connection_hint(&device)))
                 })
@@ -239,7 +240,8 @@ fn session(
                 };
                 if current == generation.get() && !pending.get() {
                     match result {
-                        Ok(Ok((state, detail))) => {
+                        Ok(Ok(((state, options), detail))) => {
+                            crate::external::refresh(&id, &options);
                             running.set(state.running);
                             if hint.text() != detail {
                                 hint.set_text(&detail);

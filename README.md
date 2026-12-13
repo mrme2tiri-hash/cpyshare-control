@@ -99,6 +99,14 @@ Run `python3 -I uninstall.py` to remove the app. Add `--purge` to **permanently 
 
 To forget a device, click the trash icon beside the device picker or choose **Preferences → Device → Remove selected device** and confirm. Removing the last profile returns you to the first-device screen. This stops its mirror and leaves Android’s ADB authorization intact. The app keeps a local recovery copy in `~/.config/cpyshare-control/devices.before-remove.json` until the next removal.
 
+## External mirrors
+
+Linux and the companion recognize local scrcpy playback started outside the app. Use `scrcpy -s SERIAL` for reliable matching. A running scrcpy process can also be identified by its ADB child. Direct `adb -s SERIAL exec-out screenrecord --output-format=h264 -` streams are supported. The serial or wireless endpoint must match a saved connection for the selected device. Unidentified clients and clients on other PCs are outside this check.
+
+The panel shows the external session and its recognized launch options. These reflect startup flags, so subsequent changes made inside the external window may differ. Stop the external session to use your saved preferences again. Audio from cpyshare runs without a separate window.
+
+**Stop** ends the selected device’s mirror, microphone, webcam and associated Audio Share service, plus matching external scrcpy and ADB screen streams under your Linux account. File transfers, installs, unrelated shells, pairing and the ADB server stay running. Use the individual audio and capture controls to stop just one feature.
+
 ## Session controls
 
 Linux **Preferences → Stream → Audio volume and levels** and the paired Android **Audio** card show two live sliders and signal meters. **Device → PC** controls the selected scrcpy stream. **PC → device** controls the dedicated Audio Share output. Start the corresponding stream to activate its slider. Adjustments take effect without restarting the mirror or changing the PC master volume.

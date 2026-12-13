@@ -318,16 +318,17 @@ fn route(serial: &str, usb: &str) -> String {
     }
 }
 
-fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> Vec<String> {
+fn audio_arguments(serial: &str, _name: &str, env: &HashMap<String, String>) -> Vec<String> {
     let bitrate = env.get("AUDIO_BR").map(String::as_str).unwrap_or("256K");
     let buffer = env.get("AUDIO_BUF").map(String::as_str).unwrap_or("100");
     let duplicate = env.get("AUDIO_DUP").is_none_or(|v| v == "1");
-    // Preserve the pre-toggle audio invocation, including its control channel.
+    // Audio has no input window. The separate video client owns control.
     vec![
         "-s".into(),
         serial.into(),
         "--no-video".into(),
-        format!("--window-title={name} Audio"),
+        "--no-window".into(),
+        "--no-control".into(),
         format!("--audio-bit-rate={bitrate}"),
         format!("--audio-buffer={buffer}"),
         if duplicate {
@@ -386,6 +387,11 @@ pub fn run(device_id: Option<String>) -> ! {
             }
         };
 
+        if crate::external::scan(&device.id, false).is_ok_and(|s| s.get("video") == Some(&true)) {
+            report("External mirror active");
+            secs(2);
+            continue;
+        }
         let device_name = device.name.clone();
         let usb = device.settings.get("USB").cloned().unwrap_or_default();
         let wifi_candidates = wifi_candidates(&device.settings);
@@ -455,6 +461,10 @@ pub fn run(device_id: Option<String>) -> ! {
             continue;
         }
 
+        if crate::external::scan(&device.id, false).is_ok_and(|s| s.get("video") == Some(&true)) {
+            secs(2);
+            continue;
+        }
         let mut applied_audio = requested_audio(&serial, &device_name, &env);
         let mut audio = applied_audio
             .clone()
@@ -592,7 +602,10 @@ pub fn run(device_id: Option<String>) -> ! {
             // (e.g. borderless under fullscreen) never restarts the mirror.
             if video_enabled && let Some(current) = profile {
                 let requested = video_arguments(&serial, &current.name, &current.settings, &env);
-                if requested != applied_video {
+                if requested != applied_video
+                    && !crate::external::scan(&device.id, false)
+                        .is_ok_and(|s| s.get("video") == Some(&true))
+                {
                     println!("Applying video preferences");
                     stop_child(&mut video);
                     video = scrcpy(requested.clone());
@@ -828,7 +841,8 @@ mod transport_tests {
                     "-s",
                     "chosen",
                     "--no-video",
-                    "--window-title=Test Audio",
+                    "--no-window",
+                    "--no-control",
                     "--audio-bit-rate=256K",
                     "--audio-buffer=100",
                     "--audio-dup"
@@ -846,9 +860,7 @@ mod transport_tests {
         ]);
         let args = audio_arguments("chosen", "Test", &env);
         assert!(
-            !args
-                .iter()
-                .any(|a| a == "--no-window" || a == "--no-control")
+            args.iter().any(|a| a == "--no-window") && args.iter().any(|a| a == "--no-control")
         );
         for expected in [
             "chosen",

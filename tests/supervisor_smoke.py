@@ -91,8 +91,7 @@ esac
             normal = "--audio-dup" if duplicate else "--audio-source=output"
             wait_for(lambda: normal in streams("--no-video")[-1])
             original = streams("--no-video")
-            assert "--no-window" not in original[-1] and "--no-control" not in original[-1]
-            assert "--window-title=Demo Audio" in original[-1]
+            assert "--no-window" in original[-1] and "--no-control" in original[-1]
             assert ("--audio-dup" in original[-1]) == bool(duplicate)
             volume.write_text("0")
             time.sleep(3)

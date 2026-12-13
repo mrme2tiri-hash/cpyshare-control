@@ -121,6 +121,29 @@ pub fn stop(device_id: &str) -> io::Result<()> {
     Ok(())
 }
 
+// Only an explicit session Stop should end independently started capture.
+// Internal restarts and preference changes still use stop() above.
+pub fn stop_streams(id: &str) -> io::Result<()> {
+    let mirror = unit(id)?;
+    let mic = format!("cpyshare-mic@{id}.service");
+    let webcam = format!("cpyshare-webcam@{id}.service");
+    let mut args = vec!["stop", mirror.as_str(), mic.as_str(), webcam.as_str()];
+    let link = glib_runtime_link();
+    if link["device"].as_str() == Some(id) && link["pin"].as_str() == Some("") {
+        args.push("cpyshare-audio-share.service");
+    }
+    systemctl(&args)?;
+    Ok(())
+}
+
+fn glib_runtime_link() -> serde_json::Value {
+    let path = gtk::glib::user_runtime_dir().join("cpyshare-control-companion/link.json");
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
 pub fn restart_if_running(device_id: &str) -> io::Result<()> {
     if is_running(device_id)? {
         let name = unit(device_id)?;

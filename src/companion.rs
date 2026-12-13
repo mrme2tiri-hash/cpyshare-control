@@ -132,7 +132,7 @@ fn enabled(device: &profiles::DeviceProfile, key: &str) -> bool {
 fn status(id: &str) -> io::Result<Value> {
     let device = profiles::profile_by_id(id)?;
     let shared = crate::engine::load_env();
-    let state = sessions::display_state(id)?;
+    let (state, external) = crate::external::display(id)?;
     let flag = |key| enabled(&device, key);
     let preset = if has_settings(LATENCY) {
         "latency"
@@ -144,7 +144,7 @@ fn status(id: &str) -> io::Result<Value> {
     // Missing capture helpers must never prevent basic mirroring or pairing.
     let config = camera::read_settings(id).ok().flatten().unwrap_or_default();
     let (rotation, reflect, flip) = camera::initial_transform(&config);
-    Ok(json!({
+    let mut result = json!({
         "name":device.name, "mirror":state.running, "status":state.summary,
         "cursor":flag("MOUSE_FREE"), "fullscreen":flag("WINDOW_FULLSCREEN"),
         "borderless":flag("WINDOW_BORDERLESS"), "screen":flag("DEVICE_SCREEN_ON"),
@@ -161,7 +161,11 @@ fn status(id: &str) -> io::Result<Value> {
         "camera":config["facing"].as_str().unwrap_or("front"),
         "rotation":rotation, "reflect":reflect, "flip":flip,
         "preview":config["preview"].as_bool().unwrap_or(false)
-    }))
+    });
+    for (key, value) in external {
+        result[key] = json!(value);
+    }
+    Ok(result)
 }
 
 fn warning(message: &str) -> io::Result<Value> {
@@ -248,6 +252,24 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         crate::volume_floor::save(id, command == "floor.on")?;
         return status(id);
     }
+    if command == "mirror.off" {
+        crate::external::stop(id)?;
+        return status(id);
+    }
+    let external = crate::external::scan(id, false)?;
+    if !external.is_empty() {
+        if command == "mirror.on" {
+            return status(id);
+        }
+        let key = command.split('.').next().unwrap_or_default();
+        if external.contains_key(key)
+            || matches!(key, "recover" | "preset" | "picture" | "sound" | "stream")
+        {
+            return Err(io::Error::other(
+                "Stop the external session before changing its launch options.",
+            ));
+        }
+    }
     let running = sessions::is_running(id)?;
     let video = env_get("ENABLE_VIDEO").as_deref() != Some("0");
     let audio = env_get("ENABLE_AUDIO").as_deref() != Some("0");
@@ -333,8 +355,7 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
                 }
                 sessions::start(id)?;
             }
-            "mirror.off" if running => sessions::stop(id)?,
-            "mirror.on" | "mirror.off" => {}
+            "mirror.on" => {}
             "recover" => {
                 if !confirmed {
                     return warning(
