@@ -54,7 +54,7 @@ def main():
     if (control or module) and not shutil.which('v4l2-ctl'):
         warnings.append('Webcam needs v4l2-ctl from v4l-utils')
     print('\n=== User service templates ===')
-    for name in ('cpyshare-scrcpy@.service','cpyshare-mic@.service','cpyshare-webcam@.service'):
+    for name in ('cpyshare-scrcpy@.service','cpyshare-usb@.service','cpyshare-mic@.service','cpyshare-webcam@.service'):
         path=home/'.config/systemd/user'/name
         print(f'{name}: {"present" if path.is_file() else "MISSING"}')
         if not path.is_file(): warnings.append(f'Missing user service: {name}')

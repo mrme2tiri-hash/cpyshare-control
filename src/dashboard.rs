@@ -248,7 +248,9 @@ fn session(
                                 restart.set_visible(options.video());
                             }
                             let detail = if options.video() {
-                                if !options.usb.is_empty() && options.usb != options.serial {
+                                if options.fullscreen_pending {
+                                    "Restart video to apply fullscreen.".to_owned()
+                                } else if !options.usb.is_empty() && options.usb != options.serial {
                                     "Restart video to use USB.".to_owned()
                                 } else {
                                     "Edit settings, then restart video.".to_owned()
@@ -401,6 +403,7 @@ fn preferences(
 
     let device = column(15);
     device.append(&devices.add);
+    device.append(&crate::usb_start::controls(id));
     device.append(&label("USB takes priority and prepares port 5555. Without USB, the last working Wi-Fi address is tried first."));
     device.append(&crate::pairing_box(status));
     let warning = label(crate::audio_share::LEGACY_WARNING);
@@ -427,6 +430,7 @@ fn preferences(
         borderless_row.set_sensitive(!crate::on_off::active(action));
     });
     stream.append(&window);
+    stream.append(&label("Fullscreen takes priority over Borderless. For an external mirror, choose Restart video on the main panel to apply these settings."));
     let volumes = label("Audio volume and levels");
     volumes.add_css_class("heading");
     stream.append(&volumes);

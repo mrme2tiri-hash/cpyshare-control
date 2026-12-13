@@ -19,10 +19,10 @@ BINARIES = (
 )
 UNITS = (
     "cpyshare-companion.service", "cpyshare-audio-share.service",
-    "cpyshare-scrcpy.service", "cpyshare-scrcpy@.service",
+    "cpyshare-scrcpy.service", "cpyshare-scrcpy@.service", "cpyshare-usb@.service",
     "cpyshare-mic@.service", "cpyshare-webcam@.service",
 )
-INSTANCE = re.compile(r"cpyshare-(?:scrcpy|mic|webcam)@[A-Za-z0-9_-]+\.service")
+INSTANCE = re.compile(r"cpyshare-(?:scrcpy|usb|mic|webcam)@[A-Za-z0-9_-]+\.service")
 PREVIEW = re.compile(r"cpyshare-webcam-preview-[A-Za-z0-9_-]+-[0-9a-f]+\.(?:timer|service)")
 # Remove only the exact root-owned components shipped by this release.
 WEBCAM = {
@@ -101,7 +101,7 @@ def user_files(home, runtime, purge):
             paths.append(link)
     # Also handle stale login links when the service manager is unavailable.
     wants = units / "graphical-session.target.wants"
-    for path in wants.glob("cpyshare-scrcpy*.service"):
+    for path in wants.glob("cpyshare-*.service"):
         if path.is_symlink() and (path.name == "cpyshare-scrcpy.service" or INSTANCE.fullmatch(path.name)):
             paths.append(path)
     if runtime.is_dir() and runtime.stat().st_uid == os.getuid():

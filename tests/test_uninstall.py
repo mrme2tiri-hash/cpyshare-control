@@ -21,6 +21,7 @@ class CleanupTests(unittest.TestCase):
         self.stub("systemctl", """
 case "$*" in
   *list-units*) printf '%s\\n' \\
+     'cpyshare-usb@demo-1.service loaded active running' \\
      'cpyshare-scrcpy@demo-1.service loaded active running' \\
      'cpyshare-webcam@demo-1.service loaded active running' \\
      'cpyshare-mic@demo-1.service loaded activating start' \\
@@ -29,7 +30,7 @@ case "$*" in
      'cpyshare-audio-share.service loaded active running' \\
      'cpyshare-else.service loaded active running' ;;
   *list-unit-files*) printf '%s\\n' 'cpyshare-scrcpy@old.service enabled enabled' \\
-     'cpyshare-scrcpy.service enabled enabled' 'other.service enabled enabled' ;;
+     'cpyshare-usb@demo-1.service enabled enabled' 'cpyshare-scrcpy.service enabled enabled' 'other.service enabled enabled' ;;
   *' stop '*) exit "${STOP_RESULT:-0}" ;;
 esac
 """)
@@ -104,8 +105,10 @@ esac
 
     def test_removes_only_managed_files_and_stops_before_disabling(self):
         unit = self.file(".config/systemd/user/cpyshare-scrcpy@.service")
+        watch = self.file(".config/systemd/user/cpyshare-usb@.service")
         wants = unit.parent / "graphical-session.target.wants"
         wants.mkdir()
+        (wants / "cpyshare-usb@demo-1.service").symlink_to(watch)
         (wants / "cpyshare-scrcpy@demo.service").symlink_to(unit)
         launcher = self.file(".local/share/applications/local.cpyshare.control.desktop")
         audio = self.file(".local/lib/cpyshare-control/audio-share/as-cmd")
@@ -128,6 +131,8 @@ esac
         for fragment in ("@old.service", "preview-demo-1-123abc.timer", "mic@demo-1.service",
                          "webcam@demo-1.service", "audio-share.service", "companion.service"):
             self.assertIn(fragment, actions)
+        self.assertEqual(actions.count("cpyshare-usb@demo-1.service"), 2)
+        self.assertFalse(watch.exists())
         self.assertNotIn("else.service", actions)
         self.assertNotIn("sudo ", actions)
         self.assertFalse(any(p.exists() for p in (launcher, unit, audio, private, self.app, self.apk, lock)))

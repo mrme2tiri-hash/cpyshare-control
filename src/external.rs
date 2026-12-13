@@ -18,6 +18,8 @@ pub struct Streams {
     pub videos: String,
     pub serial: String,
     pub usb: String,
+    #[serde(skip)]
+    pub fullscreen_pending: bool,
     pub bundled: bool,
     pub separate: bool,
 }
@@ -109,6 +111,11 @@ pub fn display(id: &str) -> io::Result<(sessions::DisplayState, Streams)> {
         // An external flag fills in a missing preference. A saved choice,
         // including an explicit OFF, always wins on subsequent polls.
         let device = profiles::profile_by_id(id)?;
+        streams.fullscreen_pending = device
+            .settings
+            .get("WINDOW_FULLSCREEN")
+            .is_some_and(|v| v == "1")
+            && streams.options.get("fullscreen") != Some(&true);
         for (name, key) in WINDOW_OPTIONS {
             if device.settings.contains_key(key) {
                 streams.options.remove(name);

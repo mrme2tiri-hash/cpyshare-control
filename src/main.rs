@@ -19,6 +19,7 @@ mod on_off;
 mod pairing_fields;
 mod profiles;
 mod sessions;
+mod usb_start;
 mod volume_floor;
 mod volume_notice;
 mod webcam_controls;
@@ -1610,6 +1611,16 @@ fn main() -> glib::ExitCode {
         let response = companion::request(id, binding, command)
             .unwrap_or_else(|e| serde_json::json!({"error":e.to_string()}));
         println!("{response}");
+        return glib::ExitCode::SUCCESS;
+    }
+    if args.get(1).map(String::as_str) == Some("--watch-usb") {
+        let [_, _, id] = args.as_slice() else {
+            return glib::ExitCode::FAILURE;
+        };
+        if let Err(e) = usb_start::watch(id) {
+            eprintln!("{e}");
+            return glib::ExitCode::FAILURE;
+        }
         return glib::ExitCode::SUCCESS;
     }
     if args.iter().any(|a| a == "--supervise") {

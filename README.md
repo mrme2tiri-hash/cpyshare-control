@@ -56,7 +56,7 @@ The installer supports recent **systemd desktops** using APT (Debian, Ubuntu, Zo
 
 Use a regular desktop terminal. Run `~/.local/bin/cpyshare-control-doctor` to check the installed helpers, desktop audio server and optional webcam support. PC → device Audio Share requires PipeWire with pipewire-pulse. The installer leaves your desktop audio server in place. Device → PC playback uses scrcpy and can work on PulseAudio. See [muted device playback and its limits](docs/audio-share.md#hear-android-audio-on-the-pc).
 
-For maintainers, `bash tests/ubuntu-compat.sh` uses disposable Ubuntu 22.04 and 24.04 Docker containers to check APT package resolution and run the Python suite as a desktop user. After a release build, run `python3 tests/supervisor_smoke.py target/release/cpyshare-control` to check audio recovery with simulated ADB and scrcpy processes. Run `python3 tests/reuse_smoke.py target/release/cpyshare-control` to check external video reuse and replacement while audio plays. Run `python3 tests/transport_smoke.py target/release/cpyshare-control` to simulate USB plug-in, an external launcher and simultaneous ADB connections.
+For maintainers, `bash tests/ubuntu-compat.sh` uses disposable Ubuntu 22.04 and 24.04 Docker containers to check APT package resolution and run the Python suite as a desktop user. After a release build, run `python3 tests/supervisor_smoke.py target/release/cpyshare-control` to check audio recovery with simulated ADB and scrcpy processes. Run `python3 tests/reuse_smoke.py target/release/cpyshare-control` to check external video reuse and replacement while audio plays. Run `python3 tests/transport_smoke.py target/release/cpyshare-control` to simulate USB plug-in, an external launcher and simultaneous ADB connections. Run `python3 tests/usb_start_smoke.py target/release/cpyshare-control` to test automatic USB startup and fullscreen selection.
 
 ## Optional webcam setup
 
@@ -108,6 +108,18 @@ Under **Preferences → Tools**, choose either option independently. Both are of
 - If the menu does not appear, log out and back in. Choose **Enable GNOME extension** in Tools or turn on **cpyshare control** in the GNOME Extensions app. Make sure user extensions are enabled. Choose **Remove** in Tools to uninstall the shortcut. When upgrading from GNOME 44 to 45 or newer, remove and reinstall the extension to switch loaders.
 
 The Linux uninstaller removes both managed desktop options. Other startup entries and extensions are preserved.
+
+## Start mirroring when USB connects
+
+1. Select the device and open **Preferences → Device → Start on USB**. Turn it **ON** for that device. A saved USB serial or a paired companion identifies the device even without Wi-Fi. Unlock Android and authorize USB debugging first.
+2. To start only on a cable connection, set **Device to start at login** to **None** and save. **Open app at login** only opens the panel and can stay off.
+3. In **Preferences → Stream**, choose **Fullscreen** if desired. It takes priority over Borderless. Keep **Video and input** on to see a window.
+
+The per-device systemd user service checks for authorized USB connections during your graphical session, even with the panel closed. It also checks for an attached cable at sign-in and when you turn the option on. Startup uses the usual video and audio settings, including the saved Wi-Fi fallback. **Stop** keeps the session stopped until you reconnect the cable. Allow about two seconds between unplugging and reconnecting. Turning USB startup off leaves the current session alone. Removing the device or uninstalling the app removes its USB startup entry.
+
+If you already use a login script or a USB rule to launch scrcpy, disable both old triggers before switching. Keep a backup for rollback. cpyshare needs no custom udev trigger or ADB server reset. If an external window is still running, choose **Restart video** to replace it with a cpyshare window using your saved settings.
+
+For diagnostics, run `systemctl --user list-units 'cpyshare-usb@*'` and `journalctl --user -b -u 'cpyshare-usb@*'`.
 
 ## External mirrors
 

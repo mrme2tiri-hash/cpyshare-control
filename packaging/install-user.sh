@@ -13,7 +13,7 @@ umask 077
 helpers=(cpyshare-mic-sidecar cpyshare-mic-instance cpyshare-webcam-sidecar
          cpyshare-webcam-instance cpyshare-webcam-settings cpyshare-webcam-output
          cpyshare-control-doctor cpyshare-audio-share)
-units=(cpyshare-companion.service cpyshare-audio-share.service cpyshare-scrcpy.service cpyshare-scrcpy@.service cpyshare-mic@.service cpyshare-webcam@.service)
+units=(cpyshare-companion.service cpyshare-audio-share.service cpyshare-scrcpy.service cpyshare-scrcpy@.service cpyshare-usb@.service cpyshare-mic@.service cpyshare-webcam@.service)
 for helper in "${helpers[@]}"; do
     [[ -f "packaging/helpers/$helper" ]] || { echo "Missing packaged helper: $helper" >&2; exit 1; }
     if head -n 1 "packaging/helpers/$helper" | grep -q python; then

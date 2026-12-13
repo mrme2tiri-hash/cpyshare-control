@@ -1,7 +1,7 @@
 use std::io;
 use std::process::Command;
 
-fn systemctl(args: &[&str]) -> io::Result<String> {
+pub(crate) fn systemctl(args: &[&str]) -> io::Result<String> {
     let output = Command::new("systemctl")
         .arg("--user")
         .args(args)
@@ -287,6 +287,7 @@ pub fn remove_device(device_id: &str) -> io::Result<()> {
             dir.join("devices.before-remove.json"),
         )?;
 
+        crate::usb_start::forget(device_id)?;
         systemctl(&["disable", "--now", &name])?;
         forget_profile(store, device_id);
         Ok(())

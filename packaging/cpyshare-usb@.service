@@ -1,0 +1,14 @@
+[Unit]
+Description=cpyshare control · Start on USB (%i)
+PartOf=graphical-session.target
+After=graphical-session-pre.target
+
+[Service]
+Type=simple
+Environment="PATH=%h/.local/lib/cpyshare-control/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=%h/.local/bin/cpyshare-control --watch-usb %i
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target
