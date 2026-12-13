@@ -34,6 +34,50 @@ fn up(serial: &str) -> bool {
     })
 }
 
+fn parse_volume_index(output: &str) -> Option<u32> {
+    output
+        .split("volume is ")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
+fn volume_index(serial: &str) -> Option<u32> {
+    parse_volume_index(&adb(&[
+        "-s",
+        serial,
+        "shell",
+        "cmd",
+        "media_session",
+        "volume",
+        "--stream",
+        "3",
+        "--get",
+    ]))
+}
+
+// Some device firmware captures silence while the media volume is 0.
+// With AUDIO_FLOOR=1 and duplication on, raise it by one hardware step.
+fn floor_enabled(env: &HashMap<String, String>, audio_args: &[String]) -> bool {
+    env.get("AUDIO_FLOOR").is_some_and(|v| v == "1")
+        && audio_args.iter().any(|a| a == "--audio-dup")
+}
+
+fn lift_media_floor(serial: &str) {
+    if volume_index(serial) == Some(0) {
+        adb(&[
+            "-s",
+            serial,
+            "shell",
+            "input",
+            "keyevent",
+            "KEYCODE_VOLUME_UP",
+        ]);
+    }
+}
+
 const UNLOCK_RATIO: &str = "--no-window-aspect-ratio-lock";
 
 // Prefer the distribution client and its matching server for both children.
@@ -448,6 +492,16 @@ pub fn run(device_id: Option<String>) -> ! {
                     _ => {}
                 }
             }
+            // Opt-in: keep the media volume off 0 while duplicating audio, for
+            // firmware that captures silence at volume 0 (AUDIO_FLOOR=1).
+            if tick.is_multiple_of(4)
+                && audio.is_some()
+                && applied_audio
+                    .as_deref()
+                    .is_some_and(|args| floor_enabled(&current, args))
+            {
+                lift_media_floor(&serial);
+            }
             let stream = if video.is_some() {
                 "Mirroring"
             } else {
@@ -749,5 +803,33 @@ mod transport_tests {
         ] {
             assert!(args.iter().any(|arg| arg == expected));
         }
+    }
+}
+
+#[cfg(test)]
+mod floor_tests {
+    use super::*;
+
+    #[test]
+    fn parses_media_volume_index() {
+        assert_eq!(
+            parse_volume_index("[V] will get volume\n[V] volume is 10 in range [0..160]"),
+            Some(10)
+        );
+        assert_eq!(
+            parse_volume_index("[V] volume is 0 in range [0..160]"),
+            Some(0)
+        );
+        assert_eq!(parse_volume_index("error"), None);
+    }
+
+    #[test]
+    fn floor_needs_opt_in_and_duplication() {
+        let dup = vec!["--audio-dup".to_string()];
+        let output = vec!["--audio-source=output".to_string()];
+        let on = HashMap::from([("AUDIO_FLOOR".to_string(), "1".to_string())]);
+        assert!(floor_enabled(&on, &dup));
+        assert!(!floor_enabled(&on, &output));
+        assert!(!floor_enabled(&HashMap::new(), &dup));
     }
 }
