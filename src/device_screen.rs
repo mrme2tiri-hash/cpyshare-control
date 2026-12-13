@@ -135,10 +135,11 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
                 if !busy.get() {
                     match outcome {
                         Ok(Ok(state)) => {
-                            let live = crate::external::screen(&state.id);
+                            let live = crate::external::current(&state.id)
+                                .and_then(|s| s.options.get("screen").copied());
                             on_off::set(&action, live.unwrap_or(state.on));
                             target.replace(Some(state.id));
-                            action.set_enabled(state.connected && live.is_none());
+                            action.set_enabled(state.connected);
                         }
                         _ => {
                             target.replace(None);

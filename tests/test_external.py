@@ -1,5 +1,5 @@
 import unittest
-from src.external import streams
+from src.external import desired, streams
 
 
 class ExternalTests(unittest.TestCase):
@@ -29,3 +29,18 @@ class ExternalTests(unittest.TestCase):
                                   ("shell echo screenrecord -", False)):
             client = ("adb", ["-s", "chosen", *command.split()], 2, "234")
             self.assertEqual(bool(self.inspect("", {11: client})), expected)
+
+    def test_scoped_replacement(self):
+        for args, video, audio in [
+            ("-s chosen", True, False),
+            ("-s chosen --no-audio", True, False),
+            ("-s chosen --no-video --no-window", False, True),
+        ]:
+            state, = self.inspect(args)
+            self.assertEqual(bool(desired("video", state)), video)
+            self.assertEqual(bool(desired("audio", state)), audio)
+            self.assertFalse(desired("status", state))
+        # Capture clients only participate in a full Stop.
+        self.assertFalse(desired("video", {}))
+        self.assertFalse(desired("audio", {}))
+        self.assertTrue(desired("stop", {}))

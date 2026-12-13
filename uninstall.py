@@ -111,6 +111,9 @@ def user_files(home, runtime, purge):
         for path in (runtime / "cpyshare-control").glob("*.lock"):
             if re.fullmatch(r"(?:mic|webcam)-[A-Za-z0-9_-]+\.lock", path.name):
                 paths.append(path)
+        for path in (runtime / "cpyshare-control").glob("video-*.handoff"):
+            if re.fullmatch(r"video-[A-Za-z0-9_-]+\.handoff", path.name):
+                paths.append(path)
         dirs.extend([runtime / "cpyshare-control", runtime / "cpyshare-control-companion"])
     if purge:
         paths.extend(config / name for name in

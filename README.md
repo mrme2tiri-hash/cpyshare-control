@@ -56,7 +56,7 @@ The installer supports recent **systemd desktops** using APT (Debian, Ubuntu, Zo
 
 Use a regular desktop terminal. Run `~/.local/bin/cpyshare-control-doctor` to check the installed helpers, desktop audio server and optional webcam support. PC → device Audio Share requires PipeWire with pipewire-pulse. The installer leaves your desktop audio server in place. Device → PC playback uses scrcpy and can work on PulseAudio. See [muted device playback and its limits](docs/audio-share.md#hear-android-audio-on-the-pc).
 
-For maintainers, `bash tests/ubuntu-compat.sh` uses disposable Ubuntu 22.04 and 24.04 Docker containers to check APT package resolution and run the Python suite as a desktop user. After a release build, run `python3 tests/supervisor_smoke.py target/release/cpyshare-control` to check audio recovery with simulated ADB and scrcpy processes.
+For maintainers, `bash tests/ubuntu-compat.sh` uses disposable Ubuntu 22.04 and 24.04 Docker containers to check APT package resolution and run the Python suite as a desktop user. After a release build, run `python3 tests/supervisor_smoke.py target/release/cpyshare-control` to check audio recovery with simulated ADB and scrcpy processes. Run `python3 tests/reuse_smoke.py target/release/cpyshare-control` to check external video reuse and replacement while audio plays.
 
 ## Optional webcam setup
 
@@ -113,7 +113,9 @@ The Linux uninstaller removes both managed desktop options. Other startup entrie
 
 Linux and the companion recognize local scrcpy playback started outside the app. Use `scrcpy -s SERIAL` for reliable matching. A running scrcpy process can also be identified by its ADB child. Direct `adb -s SERIAL exec-out screenrecord --output-format=h264 -` streams are supported. The serial or wireless endpoint must match a saved connection for the selected device. Unidentified clients and clients on other PCs are outside this check.
 
-The panel shows the external session and its recognized launch options. These reflect startup flags, so subsequent changes made inside the external window may differ. Stop the external session to use your saved preferences again. Audio from cpyshare runs without a separate window.
+When the panel shows **External video**, keep using the existing window. You can start audio, microphone or webcam capture and edit the next video's settings without opening another mirror. The status shows recognized startup flags, which can differ from changes made inside the external window.
+
+To apply your video settings, choose **Restart video** on Linux or **Restart scrcpy for this device** in the companion and confirm. This closes matching external video streams for the selected device and opens one cpyshare mirror. Cancel keeps the current video. Separate playback, microphone and webcam streams stay open. If one scrcpy process carries both video and audio, its audio briefly pauses and resumes in a separate windowless process.
 
 **Stop** ends the selected device’s mirror, microphone, webcam and associated Audio Share service, plus matching external scrcpy and ADB screen streams under your Linux account. File transfers, installs, unrelated shells, pairing and the ADB server stay running. Use the individual audio and capture controls to stop just one feature.
 

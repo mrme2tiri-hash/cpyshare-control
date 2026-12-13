@@ -169,6 +169,9 @@ fn apply_flags(label: &gtk::Label, previous: [String; 4]) {
     let label = label.clone();
     glib::spawn_future_local(async move {
         let outcome = gio::spawn_blocking(move || {
+            if external::scan(&device.id)?.video() {
+                return Ok(());
+            }
             if audio == "0" && video == "0" {
                 sessions::stop(&device.id)
             } else if video_changed {
@@ -219,7 +222,6 @@ fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
     match key {
         "ENABLE_VIDEO" => external::bind(&action, "video", enabled),
         "ENABLE_AUDIO" => external::bind(&action, "playback", enabled),
-        "AUDIO_DUP" => external::bind(&action, "duplicate", enabled),
         _ => {}
     }
     let st = status.clone();
@@ -229,7 +231,22 @@ fn flag_row(title: &str, key: &'static str, status: &gtk::Label) -> gtk::Box {
             on_off::set(&action, enabled());
         }
     });
+    let weak_buttons = buttons.downgrade();
     on_off::connect(&action, move |action, state| {
+        if let Ok(device) = profiles::active_profile()
+            && let Some(live) = external::current(&device.id)
+            && let Some(buttons) = weak_buttons.upgrade()
+        {
+            let change = match key {
+                "ENABLE_VIDEO" if live.video() && !state => Some(external::Change::VideoOff),
+                "ENABLE_AUDIO" => Some(external::Change::Audio(state)),
+                _ => None,
+            };
+            if let Some(change) = change {
+                external::change(device.id, live, change, &st, buttons.upcast());
+                return;
+            }
+        }
         let value = if state { "1" } else { "0" };
         let previous = video_settings();
         env_set(key, value);

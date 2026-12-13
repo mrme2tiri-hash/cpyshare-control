@@ -162,8 +162,23 @@ fn status(id: &str) -> io::Result<Value> {
         "rotation":rotation, "reflect":reflect, "flip":flip,
         "preview":config["preview"].as_bool().unwrap_or(false)
     });
-    for (key, value) in external {
-        result[key] = json!(value);
+    for key in [
+        "video",
+        "playback",
+        "fullscreen",
+        "borderless",
+        "cursor",
+        "screen",
+    ] {
+        if let Some(value) = external.options.get(key) {
+            result[key] = json!(value);
+        }
+    }
+    if external.video() {
+        result["status"] = json!(format!(
+            "{} · Restart scrcpy to apply video settings",
+            state.summary
+        ));
     }
     Ok(result)
 }
@@ -256,27 +271,33 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         crate::external::stop(id)?;
         return status(id);
     }
-    let external = crate::external::scan(id, false)?;
-    if !external.is_empty() {
-        if command == "mirror.on" {
+    let external = crate::external::scan(id)?;
+    if external.video() || external.audio() {
+        use crate::external::Change;
+        let change = match command {
+            "recover" if external.video() => Some(Change::Restart),
+            "video.off" if external.video() => Some(Change::VideoOff),
+            "playback.on" | "playback.off" => Some(Change::Audio(command == "playback.on")),
+            "mirror.on" => return status(id),
+            _ => None,
+        };
+        if let Some(change) = change {
+            if !confirmed && let Some(note) = change.warning(&external) {
+                return warning(note);
+            }
+            change.apply(id, &external)?;
             return status(id);
         }
-        let key = command.split('.').next().unwrap_or_default();
-        if external.contains_key(key)
-            || matches!(key, "recover" | "preset" | "picture" | "sound" | "stream")
-        {
-            return Err(io::Error::other(
-                "Stop the external session before changing its launch options.",
-            ));
-        }
     }
-    let running = sessions::is_running(id)?;
+    let running = !external.video() && sessions::is_running(id)?;
     let video = env_get("ENABLE_VIDEO").as_deref() != Some("0");
     let audio = env_get("ENABLE_AUDIO").as_deref() != Some("0");
     let screen = enabled(&device, "DEVICE_SCREEN_ON");
 
     if let Some((key, value)) = preference(command) {
-        if enabled(&device, key) == command.ends_with(".on") {
+        if (!external.video() || device.settings.contains_key(key))
+            && enabled(&device, key) == command.ends_with(".on")
+        {
             return status(id);
         }
         let relaunch = running

@@ -173,6 +173,7 @@ fn session(
     id: String,
     summary: &gtk::Label,
     hint: &gtk::Label,
+    restart: &gtk::Button,
     message: &gtk::Label,
 ) -> gtk::Button {
     let action = gtk::Button::with_label("Start");
@@ -220,6 +221,7 @@ fn session(
             });
         });
     }
+    let restart = restart.downgrade();
     let weak = action.downgrade();
     let summary = summary.clone();
     let hint = hint.clone();
@@ -242,6 +244,14 @@ fn session(
                     match result {
                         Ok(Ok(((state, options), detail))) => {
                             crate::external::refresh(&id, &options);
+                            if let Some(restart) = restart.upgrade() {
+                                restart.set_visible(options.video());
+                            }
+                            let detail = if options.video() {
+                                "Edit settings, then restart video.".to_owned()
+                            } else {
+                                detail
+                            };
                             running.set(state.running);
                             if hint.text() != detail {
                                 hint.set_text(&detail);
@@ -529,7 +539,27 @@ pub fn show(app: &adw::Application) {
     identity.append(&picker_row);
     identity.append(&summary);
     let hint_text = label(&connection_hint(&device));
-    let action = session(device.id.clone(), &summary, &hint_text, &status);
+    let restart = gtk::Button::with_label("Restart video");
+    restart.set_visible(false);
+    restart.set_tooltip_text(Some(crate::external::RESTART_NOTE));
+    {
+        let id = device.id.clone();
+        let status = status.clone();
+        restart.connect_clicked(move |button| {
+            if let Some(live) = crate::external::current(&id)
+                && live.video()
+            {
+                crate::external::change(
+                    id.clone(),
+                    live,
+                    crate::external::Change::Restart,
+                    &status,
+                    button.clone().upcast(),
+                );
+            }
+        });
+    }
+    let action = session(device.id.clone(), &summary, &hint_text, &restart, &status);
     hero.append(&image);
     hero.append(&identity);
     hero.append(&action);
@@ -538,7 +568,9 @@ pub fn show(app: &adw::Application) {
     let hint = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     hint.append(&gtk::Image::from_icon_name("network-wireless-symbolic"));
     hint_text.add_css_class("caption");
+    hint_text.set_hexpand(true);
     hint.append(&hint_text);
+    hint.append(&restart);
 
     body.append(&hint);
 

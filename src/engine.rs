@@ -371,7 +371,7 @@ pub fn run(device_id: Option<String>) -> ! {
     let mut reminder = crate::volume_notice::Session::default();
     loop {
         report("Checking connections…");
-        let env = load_env();
+        let mut env = load_env();
         let g = |k: &str, d: &str| env.get(k).cloned().unwrap_or_else(|| d.to_string());
 
         let device = match device_id.as_deref() {
@@ -387,18 +387,19 @@ pub fn run(device_id: Option<String>) -> ! {
             }
         };
 
-        if crate::external::scan(&device.id, false).is_ok_and(|s| s.get("video") == Some(&true)) {
-            report("External mirror active");
+        let Ok(existing) = crate::external::scan(&device.id) else {
+            report("Checking for existing video…");
             secs(2);
             continue;
-        }
+        };
         let device_name = device.name.clone();
         let usb = device.settings.get("USB").cloned().unwrap_or_default();
         let wifi_candidates = wifi_candidates(&device.settings);
 
-        let mut serial = String::new();
+        // Do not restart adbd or change transports under someone else's mirror.
+        let mut serial = existing.serial.clone();
 
-        if !usb.is_empty() && up(&usb) {
+        if serial.is_empty() && !usb.is_empty() && up(&usb) {
             report("Preparing USB…");
             let port = adb(&["-s", &usb, "shell", "getprop", "service.adb.tcp.port"]);
             if port != "5555" {
@@ -461,25 +462,40 @@ pub fn run(device_id: Option<String>) -> ! {
             continue;
         }
 
-        if crate::external::scan(&device.id, false).is_ok_and(|s| s.get("video") == Some(&true)) {
+        let Ok(live) = crate::external::scan(&device.id) else {
             secs(2);
             continue;
+        };
+        if live.video() && live.serial != serial {
+            secs(1);
+            continue;
         }
-        let mut applied_audio = requested_audio(&serial, &device_name, &env);
+        let mut borrowed = live.video();
+        let mut external_audio = live.audio();
+        let mut borrowed_ids = live.videos;
+        if !borrowed {
+            // A newly started service may have missed the external window's exit.
+            crate::external::take_handoff(&device.id, "");
+        }
+        let mut applied_audio = if external_audio {
+            None
+        } else {
+            requested_audio(&serial, &device_name, &env)
+        };
         let mut audio = applied_audio
             .clone()
             .and_then(|args| launch(args, Some(&device.id)));
         let mut retry = AudioRetry::default();
         let mut floor = FloorPoll::default();
         let mut audio_started = Instant::now();
-        let video_enabled = g("ENABLE_VIDEO", "1") == "1";
+        let mut video_enabled = !borrowed && g("ENABLE_VIDEO", "1") == "1";
         let mut applied_video = video_arguments(&serial, &device_name, &device.settings, &env);
         let mut video = video_enabled
             .then(|| scrcpy(applied_video.clone()))
             .flatten();
 
         let mut fullscreen = crate::fullscreen::Startup::for_args(&applied_video);
-        if video.is_none() && audio.is_none() {
+        if !borrowed && video.is_none() && audio.is_none() {
             report("No stream started");
             secs(5);
             continue;
@@ -500,8 +516,47 @@ pub fn run(device_id: Option<String>) -> ! {
             // Reload audio independently of video. An empty file can occur
             // during a settings write and must not reset a live stream.
             let current = load_env();
+            // The same service can run audio alongside an existing mirror.
+            // When the user replaces that mirror, start only the video child.
+            if (borrowed || external_audio)
+                && tick.is_multiple_of(2)
+                && !current.is_empty()
+                && let Ok(live) = crate::external::scan(&device.id)
+            {
+                external_audio = live.audio();
+                if borrowed && live.video() {
+                    borrowed_ids = live.videos;
+                } else if borrowed {
+                    let replacing = crate::external::take_handoff(&device.id, &borrowed_ids);
+                    if !replacing && current.get("ENABLE_VIDEO").is_none_or(|v| v == "1") {
+                        // Closing the borrowed window ends this session. Do not
+                        // let the normal reconnect loop reopen it behind the user.
+                        stop_child(&mut audio);
+                        std::process::exit(0);
+                    }
+                    let Ok(selected) = crate::profiles::profile_by_id(&device.id) else {
+                        break;
+                    };
+                    borrowed = false;
+                    video_enabled = current.get("ENABLE_VIDEO").is_none_or(|v| v == "1");
+                    if video_enabled {
+                        env = current.clone();
+                        applied_video =
+                            video_arguments(&serial, &selected.name, &selected.settings, &env);
+                        video = scrcpy(applied_video.clone());
+                        fullscreen = crate::fullscreen::Startup::for_args(&applied_video);
+                        if video.is_none() {
+                            break;
+                        }
+                    }
+                }
+            }
             if !current.is_empty() {
-                let requested = requested_audio(&serial, &device_name, &current);
+                let requested = if external_audio {
+                    None
+                } else {
+                    requested_audio(&serial, &device_name, &current)
+                };
                 if requested != applied_audio {
                     floor = FloorPoll::default();
                     stop_child(&mut audio);
@@ -519,7 +574,7 @@ pub fn run(device_id: Option<String>) -> ! {
                 }
                 audio = None;
             }
-            if video.is_none() && audio.is_none() && applied_audio.is_none() {
+            if !borrowed && video.is_none() && audio.is_none() && applied_audio.is_none() {
                 break;
             }
             if let Some(args) = &applied_audio
@@ -568,7 +623,9 @@ pub fn run(device_id: Option<String>) -> ! {
                 playback.map(|(pid, floor_on, duplicate)| (pid, duplicate && !floor_on)),
                 current.contains_key(crate::volume_floor::KEY),
             );
-            let stream = if video.is_some() {
+            let stream = if borrowed {
+                "External video"
+            } else if video.is_some() {
                 "Mirroring"
             } else {
                 "Audio"
@@ -585,7 +642,7 @@ pub fn run(device_id: Option<String>) -> ! {
             }
 
             // Keep the delayed input setup, but monitor both children during the delay.
-            if tick == 6 {
+            if tick == 6 && !borrowed {
                 adb(&["-s", &serial, "shell", "input", "keyevent", "0"]);
                 adb(&[
                     "-s",
@@ -603,8 +660,7 @@ pub fn run(device_id: Option<String>) -> ! {
             if video_enabled && let Some(current) = profile {
                 let requested = video_arguments(&serial, &current.name, &current.settings, &env);
                 if requested != applied_video
-                    && !crate::external::scan(&device.id, false)
-                        .is_ok_and(|s| s.get("video") == Some(&true))
+                    && crate::external::scan(&device.id).is_ok_and(|s| !s.video())
                 {
                     println!("Applying video preferences");
                     stop_child(&mut video);
@@ -617,7 +673,7 @@ pub fn run(device_id: Option<String>) -> ! {
                 }
             }
             tick += 1;
-            if serial != usb && tick.is_multiple_of(4) && up(&usb) {
+            if !borrowed && serial != usb && tick.is_multiple_of(4) && up(&usb) {
                 returning_to_usb = true;
                 println!("USB available, switching to the cable");
                 break;
