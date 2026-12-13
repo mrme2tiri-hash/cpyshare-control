@@ -43,7 +43,7 @@ exec sleep 180
     volume = home / "volume"
     volume.write_text("6")
     settings = config / "env"
-    settings.write_text("ENABLE_AUDIO=1\nENABLE_VIDEO=1\n")
+    settings.write_text("ENABLE_AUDIO=1\nAUDIO_DUP=0\nENABLE_VIDEO=1\n")
 
     def streams(flag):
         path = home / "launches"

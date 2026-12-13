@@ -47,6 +47,9 @@ class MixerTests(unittest.TestCase):
             with patch.object(bridge, "profile_audio_process", lambda pid, device: check(pid, device, proc)):
                 self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), streams)
                 self.assertEqual(bridge.playback_inputs(streams, "other", lambda _: clients), [])
+                (proc / "99/cmdline").write_bytes(b"/usr/bin/scrcpy\0--no-video\0--audio-dup\0")
+                self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), streams)
+                self.assertEqual(bridge.playback_inputs(streams, "other", lambda _: clients), [])
                 (proc / "99/cmdline").write_bytes(b"scrcpy\0--no-audio\0")
                 self.assertEqual(bridge.playback_inputs(streams, "demo", lambda _: clients), [])
 

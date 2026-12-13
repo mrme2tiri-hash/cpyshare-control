@@ -148,7 +148,7 @@ fn status(id: &str) -> io::Result<Value> {
         "cursor":flag("MOUSE_FREE"), "fullscreen":flag("WINDOW_FULLSCREEN"),
         "borderless":flag("WINDOW_BORDERLESS"), "screen":flag("DEVICE_SCREEN_ON"),
         "video":env_get("ENABLE_VIDEO").as_deref()!=Some("0"),
-        "duplicate":env_get("AUDIO_DUP").as_deref()==Some("1"),
+        "duplicate":env_get("AUDIO_DUP").is_none_or(|value| value == "1"),
         "playback":env_get("ENABLE_AUDIO").as_deref()!=Some("0"),
         "preset":preset, "stream":crate::stream_values(),
         "mic":microphones::companion_active(id).unwrap_or(false),

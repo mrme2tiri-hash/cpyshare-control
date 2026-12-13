@@ -176,22 +176,23 @@ fn route(serial: &str, usb: &str) -> String {
 fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> Vec<String> {
     let bitrate = env.get("AUDIO_BR").map(String::as_str).unwrap_or("256K");
     let buffer = env.get("AUDIO_BUF").map(String::as_str).unwrap_or("100");
-    vec![
-        "-s".into(),
-        serial.into(),
-        // --no-video alone still creates a control window in scrcpy 5.
-        "--no-video".into(),
-        "--no-window".into(),
-        "--no-control".into(),
+    let duplicate = env.get("AUDIO_DUP").is_none_or(|v| v == "1");
+    // Preserve the pre-toggle audio invocation, including its control channel.
+    let mut args = vec!["-s".into(), serial.into(), "--no-video".into()];
+    if !duplicate {
+        args.extend(["--no-window".into(), "--no-control".into()]);
+    }
+    args.extend([
         format!("--window-title={name} Audio"),
         format!("--audio-bit-rate={bitrate}"),
         format!("--audio-buffer={buffer}"),
-        if env.get("AUDIO_DUP").is_some_and(|v| v == "1") {
+        if duplicate {
             "--audio-dup".into()
         } else {
             "--audio-source=output".into()
         },
-    ]
+    ]);
+    args
 }
 
 fn requested_audio(serial: &str, name: &str, env: &HashMap<String, String>) -> Option<Vec<String>> {
@@ -637,8 +638,30 @@ mod transport_tests {
     }
 
     #[test]
+    fn original_duplication_arguments_are_preserved() {
+        for env in [
+            HashMap::new(),
+            HashMap::from([("AUDIO_DUP".into(), "1".into())]),
+        ] {
+            assert_eq!(
+                audio_arguments("chosen", "Test", &env),
+                [
+                    "-s",
+                    "chosen",
+                    "--no-video",
+                    "--window-title=Test Audio",
+                    "--audio-bit-rate=256K",
+                    "--audio-buffer=100",
+                    "--audio-dup"
+                ]
+            );
+        }
+    }
+
+    #[test]
     fn audio_process_uses_selected_transport_and_preset() {
         let env = HashMap::from([
+            ("AUDIO_DUP".into(), "0".into()),
             ("AUDIO_BUF".into(), "40".into()),
             ("AUDIO_BR".into(), "128K".into()),
         ]);

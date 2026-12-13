@@ -108,7 +108,7 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 - **Cursor ON** captures the mouse and shows the Android pointer. Tap **Alt** or **Super** to release it. **OFF** keeps the pointer on Linux and allows clicks and drags in the mirror.
 - **Fullscreen** takes precedence over Borderless. On mixed desktops the video window prefers XWayland for fullscreen unless an SDL driver is explicitly selected. A single startup correction targets only that video's process. Native Wayland uses SDL fullscreen. Later manual fullscreen changes are left alone.
 - **Latency**, **Quality** and custom stream values are shared PC settings. Window, cursor and device screen choices are saved per device.
-- **Play audio** sends Android audio to the PC. **Preferences → Stream → Duplicate audio** defaults to OFF for PC-only sound. Turn it ON for simultaneous playback on Android 13+. Microphone and webcam use separate services. Playback recovery keeps the video window open.
+- **Play audio** sends Android audio to the PC. **Preferences → Stream → Duplicate audio** defaults to ON for the original simultaneous playback mode on Android 13+. Saved choices are preserved. Choose OFF for PC-only output or Android 11–12. Microphone and webcam use separate services. Playback recovery keeps the video window open.
 
 ## Android companion
 
