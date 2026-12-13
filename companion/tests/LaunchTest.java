@@ -99,7 +99,14 @@ public class LaunchTest {
             assertTrue(button.isShown() && button.isEnabled());
             assertTrue(find(root, "Duplicate audio").isShown());
             assertTrue(find(root, "Device → PC").isShown());
-            assertTrue(find(root, "Volume").isShown());
+            View mirror = (View) find(root, "PC mirror").getParent();
+            View streaming = (View) find(root, "Streaming").getParent();
+            android.view.ViewGroup cards = (android.view.ViewGroup) mirror.getParent();
+            assertEquals(cards.indexOfChild(mirror) + 1, cards.indexOfChild(streaming));
+            assertSame(find(root, "Audio").getParent(), find(root, "Edit audio settings").getParent());
+            assertSame(find(root, "Audio").getParent(), find(root, "Audio Share").getParent());
+            assertSame(find(root, "Video").getParent(), find(root, "Edit video settings").getParent());
+            assertSame(find(root, "Video").getParent(), find(root, "Install Webcam on PC").getParent());
             View webcamHint = find(root, "Review installation and approve root access on the PC only. Use at your own risk. Prefer USB or secure Wireless debugging.");
             View installCamera = find(root, "Install Webcam on PC");
             assertTrue(installCamera.isShown() && installCamera.isEnabled());

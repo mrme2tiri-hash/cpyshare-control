@@ -60,7 +60,7 @@ For maintainers, `bash tests/ubuntu-compat.sh` uses disposable Ubuntu 22.04 and 
 
 ## Optional webcam setup
 
-The standard install leaves Webcam greyed out on an unconfigured PC. To use it, click **Install Webcam** on Linux or **Capture on PC → Install Webcam on PC** in the paired companion. Android can request the review dialog. Approval and administrator authentication happen only on Linux. Review the missing packages, driver and helper. **Root access is required. Use at your own risk.** Only approve the system prompt on your own PC. Use USB or Android Wireless debugging on a trusted private network.
+The standard install leaves Webcam greyed out on an unconfigured PC. To use it, click **Install Webcam** on Linux or **Video → Install Webcam on PC** in the paired companion. Android can request the review dialog. Approval and administrator authentication happen only on Linux. Review the missing packages, driver and helper. **Root access is required. Use at your own risk.** Only approve the system prompt on your own PC. Use USB or Android Wireless debugging on a trusted private network.
 
 Installation leaves capture off. Turn **Webcam ON** on the PC once for the selected device to authorize its virtual camera. The paired Android companion can then control it. If the driver needs signing, a reboot or an additional repository, see [webcam setup](packaging/portable-capture.md).
 
@@ -101,7 +101,7 @@ To forget a device, click the trash icon beside the device picker or choose **Pr
 
 ## Session controls
 
-Linux **Preferences → Stream → Audio volume and levels** and the paired Android **Volume** card show two live sliders and signal meters. **Device → PC** controls the selected scrcpy stream. **PC → device** controls the dedicated Audio Share output. Start the corresponding stream to activate its slider. Adjustments take effect without restarting the mirror or changing the PC master volume.
+Linux **Preferences → Stream → Audio volume and levels** and the paired Android **Audio** card show two live sliders and signal meters. **Device → PC** controls the selected scrcpy stream. **PC → device** controls the dedicated Audio Share output. Start the corresponding stream to activate its slider. Adjustments take effect without restarting the mirror or changing the PC master volume.
 
 If Spotify is silent on the PC with duplication enabled, try **Duplicate audio OFF**. Android apps can exclude playback capture. [Audio setup and troubleshooting](docs/audio-share.md#hear-android-audio-on-the-pc)
 
@@ -111,6 +111,8 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 - **Play audio** sends Android audio to the PC. **Preferences → Stream → Duplicate audio** defaults to OFF for PC-only sound. Turn it ON for simultaneous playback on Android 13+. Microphone and webcam use separate services. Playback recovery keeps the video window open.
 
 ## Android companion
+
+**PC mirror** starts and stops the session. **Streaming** sits directly below it with shared presets. **Video** groups window, input, video quality and webcam settings. **Audio** groups device playback, duplication, microphone, Audio Share, live levels and both volume sliders. The separate audio and video editors save only the fields they display.
 
 In **Preferences → Share**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 

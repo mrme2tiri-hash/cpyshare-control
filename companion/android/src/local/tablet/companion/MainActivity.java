@@ -95,9 +95,9 @@ public final class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout pairing, controls;
     private EditText code;
-    private TextView webcamHint, transport, title, summary, message, audioStatus, streamStatus, serverStatus, networkWarning;
+    private TextView webcamHint, transport, title, summary, message, audioStatus, videoSettings, soundSettings, serverStatus, networkWarning;
     private String launchTransport = "";
-    private Button pair, paste, recover, custom, forget, installAudio, installWebcam;
+    private Button pair, paste, recover, editVideo, editAudio, forget, installAudio, installWebcam;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
     private final Map<String, Button> choices = new LinkedHashMap<>();
     private int port, generation;
@@ -351,29 +351,26 @@ public final class MainActivity extends Activity {
         LinearLayout session = box(controls, true);
         label(session, "PC mirror", 19, ink, true);
         new Toggle(session, "Session", "mirror");
-        label(session, "Changing these options can reopen the video window. You’ll be asked first.", 14, muted, false);
-        new Toggle(session, "Cursor", "cursor");
-        new Toggle(session, "Device screen", "screen");
-        new Toggle(session, "Fullscreen", "fullscreen");
-        new Toggle(session, "Borderless", "borderless");
-        label(session, "Cursor ON shows the Android pointer. Fullscreen takes priority over Borderless.", 14, muted, false);
+        recover = button(session, "Restart scrcpy for this device", v -> command("recover"));
 
-        LinearLayout sound = box(controls, true);
-        label(sound, "Audio Share", 19, ink, true);
-        serverStatus = label(sound, "", 14, muted, false);
-        installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
-        new Toggle(sound, "Share on PC", "share");
-        new Toggle(sound, "PC → device", "audio");
-        audioStatus = label(sound, "", 14, muted, false);
-        LinearLayout mixer = box(controls, true);
-        label(mixer, "Volume", 19, ink, true);
-        deviceVolume = new Channel(mixer, "device", "Device → PC");
-        shareVolume = new Channel(mixer, "share", "PC → device");
+        LinearLayout stream = box(controls, true);
+        label(stream, "Streaming", 19, ink, true);
+        label(stream, "Presets adjust both video and audio. Video changes can restart the session.", 14, muted, false);
+        optionRow(stream, "preset", "Latency", "Quality");
 
         LinearLayout capture = box(controls, true);
-        label(capture, "Capture on PC", 19, ink, true);
-        label(capture, "The mirror stays open. Camera settings restart an active webcam.", 14, muted, false);
-        new Toggle(capture, "Microphone", "mic");
+        label(capture, "Video", 19, ink, true);
+        new Toggle(capture, "Video and input", "video");
+        videoSettings = label(capture, "", 14, muted, false);
+        editVideo = button(capture, "Edit video settings", v -> editStream(false));
+        label(capture, "Changing these options can reopen the video window. You’ll be asked first.", 14, muted, false);
+        new Toggle(capture, "Cursor", "cursor");
+        new Toggle(capture, "Device screen", "screen");
+        new Toggle(capture, "Fullscreen", "fullscreen");
+        new Toggle(capture, "Borderless", "borderless");
+        label(capture, "Cursor ON shows the Android pointer. Fullscreen takes priority over Borderless.", 14, muted, false);
+
+        label(capture, "Camera settings restart an active webcam. The mirror stays open.", 14, muted, false);
         new Toggle(capture, "Webcam", "webcam");
         webcamHint = label(capture, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.", 14, muted, false);
         installWebcam = button(capture, "Install Webcam on PC", v -> command("webcam.install"));
@@ -385,17 +382,23 @@ public final class MainActivity extends Activity {
         new Toggle(camera, "Mirror left/right", "reflect");
         new Toggle(camera, "Flip top/bottom", "flip");
 
-        LinearLayout stream = box(controls, true);
-        label(stream, "Streaming", 19, ink, true);
-        label(stream, "Audio changes keep video running. Video changes can restart the session. Changes while stopped apply on the next start.", 14, muted, false);
-        new Toggle(stream, "Video and input", "video");
-        new Toggle(stream, "Play device audio on PC", "playback");
-        new Toggle(stream, "Duplicate audio", "duplicate");
-        label(stream, "With playback on, OFF sends sound to the PC only. ON also plays here (Android 13+). If Spotify or another app is silent on the PC, turn duplication OFF.", 14, muted, false);
-        optionRow(stream, "preset", "Latency", "Quality");
-        streamStatus = label(stream, "", 14, muted, false);
-        custom = button(stream, "Edit stream settings", v -> editStream());
-        recover = button(box(controls, false), "Restart scrcpy for this device", v -> command("recover"));
+        LinearLayout sound = box(controls, true);
+        label(sound, "Audio", 19, ink, true);
+        label(sound, "Device → PC", 16, ink, true);
+        new Toggle(sound, "Play device audio on PC", "playback");
+        new Toggle(sound, "Duplicate audio", "duplicate");
+        label(sound, "ON keeps playback on Android 13+ even when you turn its volume down. OFF sends sound to the PC only.", 14, muted, false);
+        deviceVolume = new Channel(sound, "device", "Device → PC");
+        soundSettings = label(sound, "", 14, muted, false);
+        editAudio = button(sound, "Edit audio settings", v -> editStream(true));
+        new Toggle(sound, "Microphone", "mic");
+        label(sound, "Audio Share", 19, ink, true);
+        serverStatus = label(sound, "", 14, muted, false);
+        installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
+        new Toggle(sound, "Share on PC", "share");
+        new Toggle(sound, "PC → device", "audio");
+        audioStatus = label(sound, "", 14, muted, false);
+        shareVolume = new Channel(sound, "share", "PC → device");
         setContentView(scroll);
         // Android 11+ needs the window's decor view before looking up the insets controller.
         styleBars();
@@ -437,15 +440,15 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void editStream() {
+    private void editStream(boolean audio) {
         JSONArray values = state.optJSONArray("stream");
-        if (values == null) return;
+        if (values == null || values.length() != 5) return;
         ScrollView scroll = new ScrollView(this);
         LinearLayout form = box(null, true);
         scroll.addView(form);
         String[] names = {"Max size (px)", "Max FPS", "Video bitrate (4M)", "Audio bitrate (128K)", "Audio buffer (ms)"};
         EditText[] fields = new EditText[names.length];
-        for (int i = 0; i < fields.length; i++) {
+        for (int i = audio ? 3 : 0; i < (audio ? 5 : 3); i++) {
             label(form, names[i], 14, muted, true);
             EditText field = fields[i] = new EditText(this);
             field.setSingleLine(true);
@@ -455,12 +458,12 @@ public final class MainActivity extends Activity {
             field.setText(values.optString(i));
             form.addView(field);
         }
-        dialog = new AlertDialog.Builder(this).setTitle("Shared stream settings").setView(scroll)
+        dialog = new AlertDialog.Builder(this).setTitle(audio ? "Audio settings" : "Video settings").setView(scroll)
                 .setNegativeButton("Cancel", null).setPositiveButton("Review", null).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String[] parts = new String[fields.length];
             String[] patterns = {"[0-9]{1,5}", "[0-9]{1,3}", "[0-9]{1,8}[KkMm]?", "[0-9]{1,8}[KkMm]?", "[0-9]{1,4}"};
-            for (int i = 0; i < fields.length; i++) {
+            for (int i = audio ? 3 : 0; i < (audio ? 5 : 3); i++) {
                 parts[i] = fields[i].getText().toString().trim();
                 if (!parts[i].matches(patterns[i])) {
                     fields[i].setError("Check this value");
@@ -468,7 +471,8 @@ public final class MainActivity extends Activity {
                 }
             }
             dialog.dismiss();
-            command("stream." + String.join(",", parts));
+            command(audio ? "sound." + parts[3] + "," + parts[4]
+                    : "picture." + parts[0] + "," + parts[1] + "," + parts[2]);
         });
     }
 
@@ -654,9 +658,11 @@ public final class MainActivity extends Activity {
                 b.setTextColor(selected ? actionText : muted);
             }
             JSONArray stream = state.optJSONArray("stream");
-            if (stream != null) streamStatus.setText(stream.optString(0) + " px · " + stream.optString(1)
-                    + " FPS · " + stream.optString(2) + " video · " + stream.optString(3)
-                    + " audio · " + stream.optString(4) + " ms");
+            if (stream != null) {
+                videoSettings.setText(stream.optString(0) + " px · " + stream.optString(1)
+                        + " FPS · " + stream.optString(2) + " video");
+                soundSettings.setText(stream.optString(3) + " audio · " + stream.optString(4) + " ms buffer");
+            }
             boolean installed = state.optBoolean("server");
             boolean installing = state.optBoolean("installing");
             installAudio.setVisibility(installed ? View.GONE : View.VISIBLE);
@@ -666,7 +672,8 @@ public final class MainActivity extends Activity {
             serverStatus.setText(installed ? "Choose cpyshare Speakers for the app on the PC. Both controls work while mirroring."
                     : installing ? "Downloading and verifying Audio Share on the PC."
                     : error.isEmpty() ? "Install the server on the paired Linux PC to enable playback." : error);
-            custom.setEnabled(enabled);
+            editVideo.setEnabled(enabled);
+            editAudio.setEnabled(enabled);
             recover.setEnabled(enabled && state.optBoolean("mirror"));
             recover.setAlpha(recover.isEnabled() ? 1f : .45f);
         }

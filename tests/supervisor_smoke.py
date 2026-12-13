@@ -56,11 +56,14 @@ exec sleep 180
         wait_for(lambda: streams("--no-audio") and streams("--audio-source=output"))
         video = streams("--no-audio")
         for duplicate in (0, 1):
-            settings.write_text(f"ENABLE_AUDIO=1\nAUDIO_DUP={duplicate}\n")
+            settings.write_text(f"ENABLE_AUDIO=1\nAUDIO_DUP={duplicate}\nAUDIO_MUTE_FALLBACK=1\n")
             normal = "--audio-dup" if duplicate else "--audio-source=output"
             wait_for(lambda: normal in streams("--no-video")[-1])
+            original = streams("--no-video")
             volume.write_text("0")
-            wait_for(lambda: "--audio-source=playback" in streams("--no-video")[-1])
+            time.sleep(3)
+            assert streams("--no-video") == original
+            os.kill(int(original[-1].split()[0]), 0)
             volume.write_text("5")
             wait_for(lambda: normal in streams("--no-video")[-1])
         audio = streams("--no-video")

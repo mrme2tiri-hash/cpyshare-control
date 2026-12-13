@@ -54,6 +54,30 @@ fn stream_change(command: &str) -> io::Result<Option<Vec<(&'static str, &str)>>>
         "duplicate.off" => vec![("AUDIO_DUP", "0")],
         "playback.on" => vec![("ENABLE_AUDIO", "1")],
         "playback.off" => vec![("ENABLE_AUDIO", "0")],
+        _ if command.starts_with("sound.") => {
+            let Some((rate, buffer)) = command[6..].split_once(',') else {
+                return Err(io::Error::other("Missing audio settings"));
+            };
+            if !bitrate(rate, 1_000_000) || !number(buffer, 0, 5000) {
+                return Err(io::Error::other("Check audio bitrate and buffer"));
+            }
+            vec![("AUDIO_BR", rate), ("AUDIO_BUF", buffer)]
+        }
+        _ if command.starts_with("picture.") => {
+            let parts: Vec<_> = command[8..].split(',').collect();
+            if parts.len() != 3
+                || !number(parts[0], 0, 16384)
+                || !number(parts[1], 0, 240)
+                || !bitrate(parts[2], 100_000_000)
+            {
+                return Err(io::Error::other("Check size, FPS and video bitrate"));
+            }
+            vec![
+                ("MAX_SIZE", parts[0]),
+                ("MAX_FPS", parts[1]),
+                ("VIDEO_BR", parts[2]),
+            ]
+        }
         "preset.latency" => LATENCY.to_vec(),
         "preset.quality" => QUALITY.to_vec(),
         _ => {
@@ -400,6 +424,20 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn independent_audio_and_video_edits() {
+        assert_eq!(
+            stream_change("sound.128K,40").unwrap().unwrap(),
+            vec![("AUDIO_BR", "128K"), ("AUDIO_BUF", "40")]
+        );
+        assert_eq!(
+            stream_change("picture.800,30,4M").unwrap().unwrap(),
+            vec![("MAX_SIZE", "800"), ("MAX_FPS", "30"), ("VIDEO_BR", "4M")]
+        );
+        assert!(stream_change("sound.128K,5001").is_err());
+        assert!(stream_change("picture.800,241,4M").is_err());
+    }
+
     #[test]
     fn validate_all_stream_fields_before_saving() {
         assert_eq!(

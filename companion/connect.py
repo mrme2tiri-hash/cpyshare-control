@@ -32,7 +32,10 @@ CONTROLS = frozenset(
        ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback", "duplicate",
         "mic", "webcam", "flip", "reflect", "preview", "share") for value in ("on", "off")}
 )
-CUSTOM = re.compile(r"stream[.][0-9]{1,5},[0-9]{1,3},[0-9]{1,8}[KkMm]?,[0-9]{1,8}[KkMm]?,[0-9]{1,4}")
+VIDEO_FIELDS = r"[0-9]{1,5},[0-9]{1,3},[0-9]{1,8}[KkMm]?"
+AUDIO_FIELDS = r"[0-9]{1,8}[KkMm]?,[0-9]{1,4}"
+# The combined command remains available to earlier companions.
+CUSTOM = re.compile(rf"sound[.]{AUDIO_FIELDS}|picture[.]{VIDEO_FIELDS}|stream[.]{VIDEO_FIELDS},{AUDIO_FIELDS}")
 RECONNECT_LIMIT = 120
 CPYSHARE_CONTROL = Path.home() / ".local/bin/cpyshare-control"
 PACKAGE = "local.tablet.companion"

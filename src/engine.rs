@@ -173,12 +173,7 @@ fn route(serial: &str, usb: &str) -> String {
     }
 }
 
-fn audio_arguments(
-    serial: &str,
-    name: &str,
-    env: &HashMap<String, String>,
-    muted: bool,
-) -> Vec<String> {
+fn audio_arguments(serial: &str, name: &str, env: &HashMap<String, String>) -> Vec<String> {
     let bitrate = env.get("AUDIO_BR").map(String::as_str).unwrap_or("256K");
     let buffer = env.get("AUDIO_BUF").map(String::as_str).unwrap_or("100");
     vec![
@@ -191,10 +186,7 @@ fn audio_arguments(
         format!("--window-title={name} Audio"),
         format!("--audio-bit-rate={bitrate}"),
         format!("--audio-buffer={buffer}"),
-        if muted {
-            // Android 13+ playback capture without local rendering.
-            "--audio-source=playback".into()
-        } else if env.get("AUDIO_DUP").is_some_and(|v| v == "1") {
+        if env.get("AUDIO_DUP").is_some_and(|v| v == "1") {
             "--audio-dup".into()
         } else {
             "--audio-source=output".into()
@@ -202,50 +194,11 @@ fn audio_arguments(
     ]
 }
 
-// cmd media_session reports the effective media index, including mute on
-// Android builds that expose it. Do not write volume or query other streams.
-fn media_muted(output: &str) -> Option<bool> {
-    output.lines().find_map(|line| {
-        let (_, value) = line.split_once("volume is ")?;
-        let (index, _) = value.split_once(" in range")?;
-        Some(index.trim().parse::<u32>().ok()? == 0)
-    })
-}
-
-fn volume_query(serial: String) -> Option<bool> {
-    let result = Command::new("timeout")
-        .args(["-k", "1", "2"])
-        .arg(crate::adb_path())
-        .args([
-            "-s",
-            &serial,
-            "shell",
-            "cmd",
-            "media_session",
-            "volume",
-            "--stream",
-            "3",
-            "--get",
-        ])
-        .output()
-        .ok()?;
-    result
-        .status
-        .success()
-        .then(|| media_muted(&String::from_utf8_lossy(&result.stdout)))
-        .flatten()
-}
-
-fn requested_audio(
-    serial: &str,
-    name: &str,
-    env: &HashMap<String, String>,
-    muted: bool,
-) -> Option<Vec<String>> {
+fn requested_audio(serial: &str, name: &str, env: &HashMap<String, String>) -> Option<Vec<String>> {
     if env.get("ENABLE_AUDIO").is_some_and(|v| v != "1") {
         return None;
     }
-    Some(audio_arguments(serial, name, env, muted))
+    Some(audio_arguments(serial, name, env))
 }
 
 // Repeated audio failures must not tear down the mirror or cause a restart loop.
@@ -357,15 +310,10 @@ pub fn run(device_id: Option<String>) -> ! {
             continue;
         }
 
-        let mut applied_audio = requested_audio(&serial, &device_name, &env, false);
+        let mut applied_audio = requested_audio(&serial, &device_name, &env);
         let mut audio = applied_audio
             .clone()
             .and_then(|args| launch(args, Some(&device.id)));
-        let mut sdk = None;
-        let mut muted = false;
-        let mut query: Option<std::thread::JoinHandle<Option<bool>>> = None;
-        let mut next_query = Instant::now();
-        let mut fallback_failed = false;
         let mut retry = AudioRetry::default();
         let mut audio_started = Instant::now();
         let video_enabled = g("ENABLE_VIDEO", "1") == "1";
@@ -397,36 +345,7 @@ pub fn run(device_id: Option<String>) -> ! {
             // during a settings write and must not reset a live stream.
             let current = load_env();
             if !current.is_empty() {
-                let check_mute = current.get("ENABLE_AUDIO").is_none_or(|v| v == "1")
-                    && current.get("AUDIO_MUTE_FALLBACK").is_none_or(|v| v == "1");
-                if !check_mute {
-                    muted = false;
-                    fallback_failed = false;
-                    query = None;
-                } else if query.as_ref().is_some_and(|q| q.is_finished()) {
-                    if let Some(value) = query.take().unwrap().join().ok().flatten() {
-                        muted = value;
-                        if !muted {
-                            fallback_failed = false;
-                        }
-                    } else {
-                        next_query = Instant::now() + Duration::from_secs(30);
-                    }
-                } else if query.is_none() && Instant::now() >= next_query {
-                    let version = sdk.get_or_insert_with(|| {
-                        adb(&["-s", &serial, "shell", "getprop", "ro.build.version.sdk"])
-                            .parse::<u32>()
-                            .unwrap_or(0)
-                    });
-                    if *version >= 33 {
-                        let target = serial.clone();
-                        query = Some(std::thread::spawn(move || volume_query(target)));
-                    }
-                    next_query = Instant::now() + Duration::from_secs(2);
-                }
-
-                let requested =
-                    requested_audio(&serial, &device_name, &current, muted && !fallback_failed);
+                let requested = requested_audio(&serial, &device_name, &current);
                 if requested != applied_audio {
                     stop_child(&mut audio);
                     applied_audio = requested;
@@ -438,9 +357,6 @@ pub fn run(device_id: Option<String>) -> ! {
                 }
             }
             if exited(&mut audio) {
-                if muted && !fallback_failed && audio_started.elapsed() < Duration::from_secs(5) {
-                    fallback_failed = true;
-                }
                 if audio_started.elapsed() >= Duration::from_secs(30) {
                     retry = AudioRetry::default();
                 }
@@ -477,8 +393,6 @@ pub fn run(device_id: Option<String>) -> ! {
             };
             let detail = if retry.due.is_some() {
                 " · Retrying audio"
-            } else if muted && !fallback_failed {
-                " · Muted device fallback"
             } else {
                 ""
             };
@@ -697,25 +611,6 @@ mod transport_tests {
     }
 
     #[test]
-    fn mute_is_read_only_and_preserves_capture_preference() {
-        assert_eq!(media_muted("[v] volume is 0 in range [0..15]"), Some(true));
-        assert_eq!(media_muted("volume is 7 in range [0..25]"), Some(false));
-        assert_eq!(media_muted("permission denied"), None);
-        for duplicate in ["0", "1"] {
-            let mut env = HashMap::from([("AUDIO_DUP".into(), duplicate.to_owned())]);
-            let muted = requested_audio("demo", "test", &env, true).unwrap();
-            assert!(muted.contains(&"--audio-source=playback".into()));
-            assert!(!muted.contains(&"--audio-dup".into()));
-            assert_eq!(
-                requested_audio("demo", "test", &env, false).unwrap(),
-                audio_arguments("demo", "test", &env, false)
-            );
-            env.insert("ENABLE_AUDIO".into(), "0".into());
-            assert!(requested_audio("demo", "test", &env, true).is_none());
-        }
-    }
-
-    #[test]
     fn audio_retries_back_off_and_remain_bounded() {
         let mut retry = AudioRetry::default();
         let now = Instant::now();
@@ -732,7 +627,6 @@ mod transport_tests {
                 "test",
                 "demo",
                 &HashMap::from([("AUDIO_DUP".into(), value.into())]),
-                false,
             );
             assert_eq!(args.iter().any(|a| a == "--audio-dup"), value == "1");
             assert_eq!(
@@ -748,7 +642,7 @@ mod transport_tests {
             ("AUDIO_BUF".into(), "40".into()),
             ("AUDIO_BR".into(), "128K".into()),
         ]);
-        let args = audio_arguments("chosen", "Test", &env, false);
+        let args = audio_arguments("chosen", "Test", &env);
         for expected in [
             "chosen",
             "--no-video",

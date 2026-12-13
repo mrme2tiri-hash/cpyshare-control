@@ -40,7 +40,10 @@ class CompanionTests(unittest.TestCase):
                         "stream.800,30,4M,128K,40;adb", "stream.800,30,4M,128K,-1"):
             self.assertNotIn(invalid, bridge.CONTROLS)
             self.assertIsNone(bridge.CUSTOM.fullmatch(invalid))
-        self.assertTrue(bridge.CUSTOM.fullmatch("stream.800,30,4M,128K,40"))
+        for command in ("stream.800,30,4M,128K,40", "sound.128K,40", "picture.800,30,4M"):
+            self.assertTrue(bridge.CUSTOM.fullmatch(command))
+            self.assertIsNone(bridge.CUSTOM.fullmatch(command + ";adb"))
+        self.assertIsNone(bridge.CUSTOM.fullmatch("sound.800,30,4M,128K,40"))
 
     def test_wifi_only_uses_saved_private_addresses_in_priority_order(self):
         self.assertEqual(bridge.wireless({"LAST_WIFI": "192.0.2.4:40001", "WIFI": "192.0.2.4:5555",

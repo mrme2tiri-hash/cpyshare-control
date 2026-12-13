@@ -417,13 +417,7 @@ fn preferences(
         "",
         &crate::flag_row("Duplicate audio", "AUDIO_DUP", status),
     );
-    item(
-        &sound,
-        "",
-        &crate::flag_row("Muted device fallback", "AUDIO_MUTE_FALLBACK", status),
-    );
     stream.append(&sound);
-    stream.append(&label("On Android 13+, try playback capture when media volume is zero. This never raises the device volume. Apps can block playback capture."));
     stream.append(&label("With Play audio on, OFF sends sound to the PC only. ON also plays on Android 13+. If Spotify or another app is silent on the PC, turn duplication OFF. Audio changes keep video running."));
     let heading = label("Streaming settings");
     heading.add_css_class("heading");
