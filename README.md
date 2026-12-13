@@ -1,6 +1,6 @@
 # cpyshare control
 
-A native GTK 4 control panel for Android mirroring on Linux. It uses [scrcpy](https://github.com/Genymobile/scrcpy) for mirroring and [Android Debug Bridge (ADB)](https://developer.android.com/tools/adb) from the Android Open Source Project for USB and Wi-Fi connections. The optional Android companion controls the session and receives audio from selected PC apps through [Audio Share](https://github.com/mkckr0/audio-share).
+I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop together in the most efficient way (to me). This project came from that specific use. It might be useful to someone else: A native GTK 4 control panel for Android mirroring on Linux. It uses [scrcpy](https://github.com/Genymobile/scrcpy) for mirroring and [Android Debug Bridge (ADB)](https://developer.android.com/tools/adb) from the Android Open Source Project for USB and Wi-Fi connections. The optional Android companion controls the session and receives audio from selected PC apps through [Audio Share](https://github.com/mkckr0/audio-share).
 
 ![cpyshare control with a demo device](docs/cpyshare-control.png)
 
