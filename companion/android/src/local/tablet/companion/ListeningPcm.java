@@ -20,7 +20,10 @@ final class ListeningPcm {
 
     void play(byte[] data, long now, boolean quality, int channels, boolean reduce) throws IOException {
         if (quality && buffered == null) {
-            if (live != null) output.pause();
+            if (live != null) {
+                output.pause();
+                output.flush();
+            }
             live = null;
             buffered = new QualityPcm(output);
         } else if (!quality && live == null) {

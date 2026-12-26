@@ -1,4 +1,4 @@
-# cpyshare control 0.9.1 · Fire TV and Android
+# cpyshare control 0.9.2 · Fire TV and Android
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.1 source. Open **Device settings → Profile**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.2 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.9.1.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.9.2.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -52,10 +52,10 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the phone for later
 
-1. Install 0.9.1 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.2 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the phone scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the phone and one receiver on the TV. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the TV and approve Android’s capture request. On the phone tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
-4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Forget receiver** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
+4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
 
 **Start sharing** still creates an ordinary single-use invitation. Use this for Linux receivers, older companions and temporary guests. It keeps existing saved connections intact.
 
@@ -107,9 +107,21 @@ During playback choose **Show diagnostics** to view the counters. The app keeps 
 
 Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is optional and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
 
+## Restart and interruptions
+
+Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** for a full reconnection on direct ADB or a saved bridge. In Quality mode, check **Show diagnostics → Resyncs** after a long stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
+
+## ADB setup on the TV
+
+In **Audio streaming → Share**, choose **Android capture** for the usual permission-based sharing. Choose **ADB audio** for setup. Open About and select the device name or Build seven times. In Developer options enable ADB debugging on Fire TV or USB debugging on Android TV. Approve only your own devices. Port 5555 is unencrypted.
+
+**Check port 5555** tests loopback reachability only. Some TVs allow a phone or PC but block local apps. **Manage legacy ADB** needs an existing authorized classic ADB port on this TV. It cannot grant itself access or turn on debugging from scratch. Use the system settings or an authorized USB PC if needed. **Show address QR** lets a phone scan the address without typing it. Confirm on the phone before connecting.
+
+Leave **Extra · App preferences → Enable local ADB audio** off on limited TVs. Direct phone listening runs the ADB client on the phone. For experimental capture and relay on the TV itself, enable the option on the TV, then choose **Share → ADB audio → Start local ADB capture**. This mode requires Android 11+, a reachable local port 5555 and TV authorization. It can mute the TV and increase CPU and memory use. Prefer a PC bridge when resources are limited.
+
 ## ADB audio on the phone (experimental)
 
-Wake an Android 11+ TV, enable ADB debugging and connect both devices to your own trusted network. On your phone choose **Audio streaming → Listen → ADB audio → On this device**. Enter the TV’s private IPv4 address, tap **Listen** and approve the phone on the TV. The phone remembers the last address and stores its ADB identity in its private app directory. Revoke debugging authorizations on the TV to remove that trust. ADB grants broad device access and port 5555 is unencrypted.
+Wake an Android 11+ TV, enable ADB debugging and connect both devices to your own trusted network. On your phone choose **Audio streaming → Listen → ADB audio → On this device**. Approve the experimental option and enter the TV’s private IPv4 address, tap **Listen** and approve the phone on the TV. The phone remembers the last address and stores its ADB identity in its private app directory. Revoke debugging authorizations on the TV to remove that trust. ADB grants broad device access and port 5555 is unencrypted.
 
 The phone uploads the bundled scrcpy 5.0.1 server and requests raw audio only. It needs no PC or TV APK. The TV can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods. If this fails, try the PC route below.
 
@@ -121,7 +133,7 @@ This route uses scrcpy on Linux to capture one authorized Android 11+ source. Th
 2. Install `qrencode` for QR display (`sudo dnf install qrencode` on Fedora), or copy the private invite. In Linux open **General → Audio → PC audio bridge**. Select the authorized source. Verify the PC address is on the phone’s LAN. Allow the phone to reach the invite’s TCP port through the PC firewall.
 3. Choose **PC speakers only** for local playback without a listener. **Android only** and **Android + PC speakers** fix the destination on Linux. **Let Android choose speakers** lets the listener decide at connection time. Select **Start bridge** and leave this window open.
 4. For Android playback open **Audio streaming → Listen** on the phone. Scan or paste the invitation and tap **Connect** within two minutes. A single listener gets a pinned TLS stream. Anyone with the invitation and network access can claim it first, so keep it private.
-5. Use **Stop bridge** when finished. Disconnect ADB and disable TV debugging when no longer needed.
+5. To restart capture while connected, choose **Restart bridge audio**. Use **Stop bridge** when finished. Disconnect ADB and disable TV debugging when no longer needed.
 
 ### Show the QR on the TV and remember a phone
 

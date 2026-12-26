@@ -6,7 +6,12 @@ import java.io.ByteArrayOutputStream;
 
 public class QualityPcmTest {
     static final class Fake implements ListeningPcm.Output {
-        int flushes;
+        int flushes, waits, freeAfter;
+        public boolean waitForSpace() {
+            if (freeAfter == 0) return false;
+            if (++waits >= freeAfter) capacity = Integer.MAX_VALUE;
+            return true;
+        }
         public void flush() { flushes++; }
         int capacity = Integer.MAX_VALUE, starts, pauses, target, underruns;
         final ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -56,6 +61,63 @@ public class QualityPcmTest {
         assertEquals(71*128,player.droppedFrames());
     }
 
+    @Test public void pacedWritesSurviveBurstsAndPartialWrites() throws Exception {
+        Fake device = new Fake();
+        QualityPcm player = new QualityPcm(device);
+        byte[] block = new byte[LivePcm.BLOCK_BYTES];
+        ByteArrayOutputStream expected = new ByteArrayOutputStream();
+        for (int i = 0; i < 500; i++) {
+            if (i >= 9) {
+                device.capacity = i % 2 == 0 ? 0 : 64;
+                device.freeAfter = device.waits + 3;
+            }
+            for (int b = 0; b < block.length; b++) block[b] = (byte)(i + b);
+            expected.write(block);
+            player.play(block, 3 * i);
+        }
+        assertEquals(0, player.droppedFrames());
+        assertEquals(491 * 3, device.waits);
+        assertArrayEquals(expected.toByteArray(), device.output.toByteArray());
+        device.capacity = 0;
+        device.freeAfter = Integer.MAX_VALUE;
+        player.play(block, 1500);
+        assertEquals(491 * 3 + 12, device.waits);
+    }
+
+    @Test public void lateBurstKeepsFreshPrimeAfterWraparound() throws Exception {
+        byte[] block = new byte[LivePcm.BLOCK_BYTES];
+        PcmQueue q = new PcmQueue(112, block.length);
+        for (int i = 0; i < 56; i++) q.offer(block, block.length);
+        assertFalse(q.trimQualityBacklog());
+        // About 1.3 seconds of PCM arriving all at once.
+        for (int i = 56; i < 488; i++) {
+            block[0] = (byte)i;
+            q.offer(block, block.length);
+        }
+        assertTrue(q.trimQualityBacklog());
+        assertEquals(479 * 128, q.droppedFrames());
+        assertEquals(9, q.depth());
+        for (int i = 479; i < 488; i++) {
+            assertEquals(block.length, q.take(block));
+            assertEquals((byte)i, block[0]);
+        }
+    }
+
+    @Test public void repeatedSwitchesFlushAndReprime() throws Exception {
+        Fake device = new Fake();
+        ListeningPcm player = new ListeningPcm(device);
+        byte[] block = new byte[LivePcm.BLOCK_BYTES];
+        for (int i = 0; i < 50; i++) {
+            player.play(block, 0, false, 0, false);
+            int before = device.starts;
+            for (int j = 0; j < 8; j++) player.play(block, j * 3, true, 0, false);
+            assertEquals(before, device.starts);
+            player.play(block, 24, true, 0, false);
+            assertEquals(before + 1, device.starts);
+        }
+        assertEquals(99, device.flushes);
+    }
+
     @Test public void switchModesOnSameOutput() throws Exception {
         Fake device = new Fake();
         ListeningPcm player = new ListeningPcm(device);
@@ -66,7 +128,7 @@ public class QualityPcmTest {
         assertEquals(1152, device.target);
         assertEquals(2, device.starts);
         player.play(block, 30, false, 0, false);
-        assertEquals(1, device.flushes);
+        assertEquals(2, device.flushes);
         assertEquals(3, device.starts);
         assertEquals(384, device.target);
         assertEquals(11*block.length,device.output.size());

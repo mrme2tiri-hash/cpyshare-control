@@ -48,7 +48,7 @@ git pull --ff-only origin master
 2. On native builds, use **Terminal → New Terminal**. For the Flatpak build use a separate host terminal in the same project folder.
 3. Run `./install.sh --check` to see missing prerequisites or `./install.sh` to install and build.
 4. Start **cpyshare control** from the app menu or run `~/.local/bin/cpyshare-control`.
-5. If you use the companion, connect over USB or authorized Wi-Fi and select **Device settings → Profile → Update companion**. For a new installation, select **Install companion**. Then pair again.
+5. If you use the companion, connect over USB or authorized Wi-Fi and select **Device settings → Profile → Update companion**. For a new installation, select **Install companion**. Use **Reconnect** for a valid same-signer lease or **Pair device** for a new session.
 
 ## Uninstall
 

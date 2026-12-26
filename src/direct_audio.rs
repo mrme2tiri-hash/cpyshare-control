@@ -177,6 +177,9 @@ pub fn bridge() -> gtk::Expander {
     let status = gtk::Label::builder().wrap(true).xalign(0.).build();
     let start = gtk::Button::with_label("Start bridge");
     body.append(&start);
+    let restart = gtk::Button::with_label("Restart bridge audio");
+    restart.set_visible(false);
+    body.append(&restart);
     body.append(&status);
     let qr = gtk::Picture::new();
     let copy = gtk::Button::with_label("Copy private invite");
@@ -279,8 +282,19 @@ pub fn bridge() -> gtk::Expander {
     });
     // Closing stdin asks the helper to release only its own scrcpy process.
     let pipe = Rc::new(RefCell::new(None::<std::process::ChildStdin>));
+    let stream = Rc::downgrade(&pipe);
+    restart.connect_clicked(move |b| {
+        if let Some(pipe) = stream.upgrade()
+            && let Some(input) = pipe.borrow_mut().as_mut()
+            && input.write_all(b"R").is_ok()
+        {
+            b.set_sensitive(false);
+        }
+    });
     start.connect_clicked(move |b| {
-        if pipe.borrow_mut().take().is_some(){
+        if let Some(mut input)=pipe.borrow_mut().take(){
+            if restart.is_visible() {let _=input.write_all(b"S");}
+            restart.set_visible(false);
             b.set_sensitive(false);
             status.set_text("Stopping…");
             return;
@@ -309,6 +323,7 @@ pub fn bridge() -> gtk::Expander {
         let weak=b.downgrade();
         let refresh=refresh.downgrade();
         let (pipe,status,form,secret,qr,copy)=(Rc::downgrade(&pipe),status.clone(),form.clone(),secret.clone(),qr.clone(),copy.clone());
+        let restart=restart.clone();
         let mut failed=false;
         glib::timeout_add_local(Duration::from_millis(150),move ||{
             let (Some(b),Some(pipe))=(weak.upgrade(),pipe.upgrade()) else {return glib::ControlFlow::Break;};
@@ -333,6 +348,8 @@ pub fn bridge() -> gtk::Expander {
                     Ok(line) if line.starts_with("Playing ") || line.starts_with("Error ")=>{
                         clear();
                         failed=line.starts_with("Error ");
+                        restart.set_visible(!failed);
+                        restart.set_sensitive(!failed);
                         status.set_text(&line);
                     }
                     Ok(line) if line.starts_with("TV unavailable")=>status.set_text(&line),
@@ -340,6 +357,7 @@ pub fn bridge() -> gtk::Expander {
                     Err(std::sync::mpsc::TryRecvError::Empty)=>return glib::ControlFlow::Continue,
                     Err(_)=>{
                         clear();
+                        restart.set_visible(false);
                         pipe.borrow_mut().take();
                         form.set_sensitive(true);
                         b.set_sensitive(true);

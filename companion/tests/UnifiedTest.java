@@ -67,6 +67,7 @@ public class UnifiedTest {
 
     @Test public void qrRoundTrip() throws Exception {
         checkCode(DEMO);
+        checkCode("cpyadb/192.168.10.5");
         checkCode(DEMO.replace("cpy1/", "cpy2/10080/"));
     }
 
@@ -143,6 +144,66 @@ public class UnifiedTest {
             assertFalse(DirectAudioService.active);
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
         }
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    public void tvShareUsesNativeCaptureUntilExplicitOptIn() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            assertTrue(find(root, "Share").isSelected());
+            assertTrue(find(root, "Android capture").isSelected());
+            find(root, "ADB audio").performClick();
+            assertNotNull(find(root, "Show address QR"));
+            assertNull(find(root, "Start sharing"));
+            String local = "Start local ADB capture · Experimental";
+            assertNull(find(root, local));
+            find(root, "Extra · App preferences").performClick();
+            CheckBox box = (CheckBox)find(root, "Enable local ADB audio");
+            assertFalse(box.isChecked());
+            box.performClick();
+            assertFalse(box.isChecked());
+            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+                    .getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertTrue(box.isChecked());
+            assertNotNull(find(root, local));
+            box.performClick();
+            assertNull(find(root, local));
+            find(root, "Android capture").performClick();
+            assertNotNull(find(root, "Start sharing"));
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+        }
+    }
+
+    @Test public void restartTargetsOneIncomingSourceOnly() {
+        DirectAudioService.active = DirectAudioService.receiving = true;
+        DirectAudioService.occupied = DirectAudioService.ready = 3;
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            find(root, "Restart").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            dialog.getListView().performItemClick(null, 1, 1);
+            ShadowLooper.idleMainLooper();
+            Intent action = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("restart", action.getAction());
+            assertEquals(1, action.getIntExtra("slot", -1));
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+        } finally {
+            DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+        }
+    }
+
+    @Test public void resetDropsStaleSamplesButKeepsQueueOpen() throws Exception {
+        PcmQueue q = new PcmQueue(1, 4);
+        q.offer(new byte[4], 4);
+        q.offer(new byte[4], 4);
+        assertEquals(1, q.droppedFrames());
+        q.reset();
+        assertEquals(0, q.droppedFrames());
+        assertEquals(0, q.depth());
+        q.offer(new byte[4], 4);
+        assertEquals(4, q.take(new byte[4]));
     }
 
     @Test public void audioDetectionIgnoresNoiseAndUnusedBytes() {

@@ -40,6 +40,38 @@ class TestRelay(unittest.TestCase):
         with self.assertRaises(ConnectionError):
             relay.speakers(peer, "ask")
 
+    def test_legacy_client_never_reads_reverse_commands(self):
+        client = Mock()
+        client.selected_alpn_protocol.return_value = None
+        relay.MediaControl(client, "tv").poll()
+        client.recv.assert_not_called()
+
+    def test_only_explicit_media_keys_and_play_requires_pause(self):
+        client = Mock()
+        client.selected_alpn_protocol.return_value = relay.MEDIA_PROTOCOL
+        client.recv.side_effect = [b"G", b"P", b"G", b"S", b"G", b"X"]
+        control = relay.MediaControl(client, "tv")
+        with patch.object(relay.connect, "run") as run, patch.object(
+                relay.time, "monotonic", side_effect=range(5)):
+            for _ in range(5):
+                control.poll()
+            with self.assertRaises(ConnectionError):
+                control.poll()
+            self.assertEqual([call.args for call in run.call_args_list],
+                             [("adb", "-s", "tv", "shell", "input", "keyevent", key)
+                              for key in ("127", "126", "127")])
+
+    def test_restart_retains_one_pcm_header(self):
+        client = Mock()
+        client.selected_alpn_protocol.return_value = None
+        def first():
+            yield b"1234"
+            relay.RESTART.set()
+        with patch.object(relay, "capture", side_effect=[first(), [b"5678"]]):
+            relay.relay(client, "tv", "scrcpy")
+        self.assertEqual([c.args[0] for c in client.sendall.call_args_list],
+                         [b"PCM1", b"1234", b"5678"])
+
     def test_audio_only_routes(self):
         for local in (True, False):
             args = relay.command("scrcpy", "fixture", local)

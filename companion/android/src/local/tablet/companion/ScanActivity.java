@@ -44,7 +44,8 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         LuminanceSource source = new PlanarYUVLuminanceSource(yuv, width, height, 0, 0, width, height, false);
         try {
             String result = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText();
-            new AudioInvite(result);
+            if (result.startsWith("cpyadb/")) LocalAdb.address(result.substring(7));
+            else new AudioInvite(result);
             return result.trim();
         } catch (ReaderException e) { return null; }
     }

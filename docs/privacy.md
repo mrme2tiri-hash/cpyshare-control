@@ -4,7 +4,7 @@
 
 The Linux application stores profiles and settings in `~/.config/cpyshare-control/`. Profiles can include device names, USB serials, saved wireless addresses and a hash of the Android identifier. The hash helps the app check that a saved address still belongs to the same device.
 
-The default companion pairing lasts for one PC session. For an optional time-limited pairing, Linux saves a token verifier, the pinned TLS certificate and private key, the device binding, APK digest, port and expiry under `~/.config/cpyshare-control/leases/` in private files. Keep this directory out of shared backups. The PC stores no reusable PIN or plaintext bearer token there. **Forget pairing**, device removal and uninstall remove the saved lease. Expired offline records may remain on disk until replaced or removed, and cannot reconnect. The Android companion uses Android Keystore when available and otherwise keeps session credentials in memory. Select **Disconnect** on the PC to end the link or **Forget this session** in the companion to discard the saved session on Android.
+The default companion pairing lasts for one PC session. For an optional time-limited pairing, Linux saves a token verifier, the pinned TLS certificate and private key, the device binding, APK digest, signing certificate fingerprint when verified, port and expiry under `~/.config/cpyshare-control/leases/` in private files. Keep this directory out of shared backups. The PC stores no reusable PIN or plaintext bearer token there. **Forget pairing**, device removal and uninstall remove the saved lease. Expired offline records may remain on disk until replaced or removed, and cannot reconnect. The Android companion uses Android Keystore when available and otherwise keeps session credentials in memory. Select **Disconnect** on the PC to end the link or **Forget this session** in the companion to discard the saved session on Android.
 
 ## Network safety
 
@@ -28,3 +28,10 @@ Review logs and screenshots before opening a public issue. Remove personal ident
 - The contents of the application data and configuration directories under your home folder.
 
 Tests use synthetic names and documentation network ranges. Loopback addresses and protocol ports are part of the application. Device identifiers, addresses and profiles are read locally at runtime. Third-party tools including scrcpy and ADB can include real identifiers in their logs.
+
+
+### Audio controls and TV setup
+
+An authenticated listener on a supporting endpoint can request a media pause on interruption or Stop, and play after an interruption. This channel accepts fixed media controls only. Disable source requests in **Extra** as needed. Media controls can affect the active player on the source.
+
+The TV address QR contains only a private IPv4 address. ADB requires separate system approval and grants broad debugging access. Local ADB audio is an opt-in experiment. Android's connected-device foreground service uses the network-state permission for this mode. The app does not open a debugging port automatically. Changing legacy mode requires explicit confirmation and an already reachable local ADB daemon. Disable debugging on untrusted networks.

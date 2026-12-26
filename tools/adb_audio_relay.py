@@ -29,6 +29,42 @@ else:
     from companion import connect
 
 
+RESTART = threading.Event()
+STOP = threading.Event()
+MEDIA_PROTOCOL = "cpyshare-media/1"
+
+
+def media_key(serial, play=False):
+    with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
+        connect.run("adb", "-s", serial, "shell", "input", "keyevent", "126" if play else "127", timeout=2)
+
+
+class MediaControl:
+    """Only negotiated, authenticated audio clients can pause or resume this source."""
+
+    def __init__(self, client, serial):
+        self.client = client
+        self.serial = serial
+        self.enabled = client.selected_alpn_protocol() == MEDIA_PROTOCOL
+        self.paused = False
+        self.next_key = 0
+
+    def poll(self):
+        if not self.enabled or not (self.client.pending() or select.select([self.client], [], [], 0)[0]):
+            return
+        command = self.client.recv(1)
+        if command not in (b"P", b"S", b"G"):
+            raise ConnectionError("Listener disconnected.")
+        now = time.monotonic()
+        if now < self.next_key:
+            return
+        if command == b"G" and not self.paused:
+            return
+        self.next_key = now + 0.1
+        self.paused = command == b"P"
+        media_key(self.serial, command == b"G")
+
+
 def frames(fd, process):
     """Streaming WAV. Verify the negotiated format before forwarding anything."""
     header = bytearray()
@@ -36,7 +72,7 @@ def frames(fd, process):
     ready = False
     tail = b""
     last = time.monotonic()
-    while True:
+    while not RESTART.is_set():
         if not select.select([fd], [], [], 0.5)[0]:
             if process.poll() is not None:
                 raise RuntimeError(f"scrcpy exited ({process.returncode}). Check the TV connection and Android version.")
@@ -98,6 +134,25 @@ def stop(proc):
 
 
 def relay(client, serial, executable, also_pc=False):
+    controls = MediaControl(client, serial)
+    first = True
+    while True:
+        RESTART.clear()
+        for chunk in capture(executable, serial, also_pc):
+            if first:
+                client.settimeout(4)
+                client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                client.sendall(b"PCM1")
+                first = False
+                print("Sending stereo audio.", flush=True)
+            controls.poll()
+            client.sendall(chunk)
+        if not RESTART.is_set():
+            return
+        print("Playing after bridge restart.", flush=True)
+
+
+def capture(executable, serial, also_pc):
     # A FIFO carries only live samples. Keep one writer open during startup
     # so the first read cannot return EOF before scrcpy opens the pipe.
     with tempfile.TemporaryDirectory(prefix="cpyshare-live-") as directory:
@@ -112,20 +167,13 @@ def relay(client, serial, executable, also_pc=False):
                 stdout=sys.stderr, start_new_session=True,
                 env=os.environ if also_pc else {**os.environ, "SDL_VIDEODRIVER": "dummy"})
             try:
-                first = True
-                client.settimeout(4)
-                client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                for chunk in frames(fd, proc):
-                    if first:
-                        client.sendall(b"PCM1")
-                        first = False
-                        print("Sending stereo audio.", flush=True)
-                    client.sendall(chunk)
+                yield from frames(fd, proc)
             finally:
                 stop(proc)
 
 
 def accept(listener, tls, secret):
+    tls.set_alpn_protocols([MEDIA_PROTOCOL])
     proof = ("cpy1 " + secret + "\n").encode("ascii")
     deadline = time.monotonic() + 120
     for _ in range(5):
@@ -243,7 +291,13 @@ def show_tv(serial, invite):
 
 
 def watch_window():
-    os.read(0, 1)
+    while True:
+        action = os.read(0, 1)
+        if action != b"R":
+            if action == b"S":
+                STOP.set()
+            break
+        RESTART.set()
     os.kill(os.getpid(), signal.SIGTERM)
 
 
@@ -297,15 +351,22 @@ def main():
     if args.serial.endswith(":5555"):
         print("Warning: legacy ADB is unencrypted. Only use a private network you control.")
     if args.route == "pc":
-        proc = subprocess.Popen(command(executable, args.serial, True),
-                                stdin=subprocess.DEVNULL, stdout=sys.stderr)
-        try:
-            print("Playing on PC speakers.", flush=True)
-            if proc.wait():
-                raise RuntimeError("scrcpy exited. Check the source and PC audio.")
-        finally:
-            stop(proc)
-        return
+        while True:
+            RESTART.clear()
+            proc = subprocess.Popen(command(executable, args.serial, True),
+                                    stdin=subprocess.DEVNULL, stdout=sys.stderr)
+            try:
+                print("Playing on PC speakers.", flush=True)
+                while proc.poll() is None and not RESTART.wait(0.25):
+                    pass
+                if not RESTART.is_set():
+                    if proc.returncode:
+                        raise RuntimeError("scrcpy exited. Check the source and PC audio.")
+                    return
+            finally:
+                stop(proc)
+                if STOP.is_set():
+                    media_key(args.serial)
     if args.remember and (args.route != "ask" or STATE.exists()):
         raise ValueError("Choose Let Android choose speakers and forget any previous bridge.")
     identity = device_id(args.serial) if args.remember else None
@@ -336,7 +397,11 @@ def main():
         if args.remember:
             remember(peer, dict(material, address=addr, port=port, serial=args.serial, identity=identity))
         print("Playing on Android + PC." if local else "Playing on Android.", flush=True)
-        relay(peer, args.serial, executable, local)
+        try:
+            relay(peer, args.serial, executable, local)
+        finally:
+            if STOP.is_set():
+                media_key(args.serial)
 
 
 if __name__ == "__main__":

@@ -14,7 +14,10 @@ import java.util.concurrent.TimeUnit;
 final class LocalAdb {
     static InetAddress address(String host) throws IOException {
         if (!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException("Enter the TV IPv4 address");
-        InetAddress ip = InetAddress.getByName(host);
+        String[] parts = host.split("[.]");
+        byte[] raw = new byte[4];
+        for (int i = 0; i < 4; i++) raw[i] = (byte)Integer.parseInt(parts[i]);
+        InetAddress ip = InetAddress.getByAddress(raw);
         if (!ip.isSiteLocalAddress() || !host.equals(ip.getHostAddress()))
             throw new IOException("Use a private TV address");
         return ip;
@@ -77,10 +80,38 @@ final class LocalAdb {
         };
     }
 
-    interface Player { void play(DataInputStream audio) throws Exception; }
+    static void media(AdbConnection adb, boolean play) throws Exception {
+        try (AdbStream key = adb.open("shell:input keyevent " + (play ? 126 : 127))) {
+            try { key.read(); } catch (IOException closed) { }
+        }
+    }
+
+    static boolean available() {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", 5555), 1200);
+            return true;
+        } catch (IOException unavailable) { return false; }
+    }
+
+    // Only an already reachable, explicitly authorized local daemon can change mode.
+    static void configure(Context c, int port, boolean enable) throws Exception {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress("127.0.0.1", port), 3000);
+            socket.setSoTimeout(55000);
+            try (AdbConnection adb = AdbConnection.create(socket, identity(c))) {
+                if (!adb.connect(50, TimeUnit.SECONDS, false)) throw new IOException("Authorization needed");
+                socket.setSoTimeout(5000);
+                try (AdbStream request = adb.open(enable ? "tcpip:5555" : "usb:")) {
+                    request.read();
+                }
+            }
+        }
+    }
+
+    interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
     static void listen(Context c, String host, Socket socket, Player player) throws Exception {
-        socket.connect(new InetSocketAddress(address(host), 5555), 5000);
+        socket.connect(new InetSocketAddress(host == null ? InetAddress.getByName("127.0.0.1") : address(host), 5555), 5000);
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000);
         try (AdbConnection adb = AdbConnection.create(socket, identity(c))) {
@@ -101,7 +132,7 @@ final class LocalAdb {
                     catch (ConnectException waiting) { continue; }
                     try (AdbStream active = audio) {
                         DataInputStream input = new DataInputStream(reader(active));
-                        player.play(input);
+                        player.play(input, adb);
                     }
                     return;
                 }

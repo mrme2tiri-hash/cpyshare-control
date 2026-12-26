@@ -103,7 +103,7 @@ final class Help {
         });
         AlertDialog dialog = new AlertDialog.Builder(a).setTitle("Frequently asked questions")
                 .setView(body).setPositiveButton("Close",null).setNeutralButton("About",(d,i) ->
-                    new AlertDialog.Builder(a).setTitle("cpyshare control · 0.9.1")
+                    new AlertDialog.Builder(a).setTitle("cpyshare control · 0.9.2")
                     .setMessage("Built with scrcpy, Android Debug Bridge, adblib, ZXing and Audio Share.\n\ngithub.com/mrme2tiri-hash/cpyshare-control")
                     .setPositiveButton("OK",null).show()).show();
         dialog.getWindow().setLayout(-1, (int)(a.getResources().getDisplayMetrics().heightPixels * .86));

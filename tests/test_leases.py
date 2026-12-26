@@ -63,6 +63,28 @@ class LeaseTests(unittest.TestCase):
             service.assert_not_called()
         self.assertFalse(app.lease_file("demo").exists())
 
+    def test_same_signer_preserves_token_and_original_expiry_only(self):
+        with patch.object(app, "apk_signer", return_value="a" * 64):
+            original, token, pin = self.lease()
+            app.APK.write_bytes(b"new release")
+            data = app.check_resume(self.target)
+            self.assertEqual(original.expires, data["expires"])
+            self.assertTrue(app.Pairing(resume=data).accepts(token))
+            self.assertEqual(pin, app.credentials(data)[1])
+            with patch.object(app.time, "time", return_value=original.expires):
+                with self.assertRaises(RuntimeError):
+                    app.check_resume(self.target)
+        for key in ("b" * 64, None):
+            with patch.object(app, "apk_signer", return_value=key), self.assertRaises(RuntimeError):
+                app.check_resume(self.target)
+
+    def test_previous_public_build_can_migrate_without_apksigner(self):
+        previous = "6a5f64f3eaf44eae01b65be739fc4ee504f50312f9cd21358d202ac48e3473ef"
+        app.APK.write_bytes(Path("companion/cpyshare-companion.apk").read_bytes())
+        with patch.object(app.shutil, "which", return_value=None):
+            self.assertTrue(app.compatible_apk({"apk": previous}))
+            self.assertFalse(app.compatible_apk({"apk": "a" * 64}))
+
     def test_updated_companion_requires_fresh_pairing(self):
         self.lease()
         with patch.object(app, "properties", return_value={"ActiveState": "inactive"}), \

@@ -21,6 +21,20 @@ final class PcmQueue {
     synchronized int depth() { return count; }
     synchronized void clear() { head = count = 0; }
 
+    synchronized void reset() { clear(); dropped = 0; }
+
+    // Quality playback only. After a delayed burst, keep 24 ms of recent
+    // audio instead of replaying >150 ms on top of the output buffer.
+    synchronized boolean trimQualityBacklog() {
+        if (count <= 56) return false;
+        while (count > 9) {
+            dropped += sizes[head] / LivePcm.FRAME_BYTES;
+            head = (head + 1) % blocks.length;
+            count--;
+        }
+        return true;
+    }
+
     synchronized void offer(byte[] data, int bytes) {
         if (closed) return;
         if (count == blocks.length) {

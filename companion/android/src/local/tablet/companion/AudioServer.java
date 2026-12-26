@@ -102,6 +102,7 @@ final class AudioServer implements Closeable {
             Socket socket = listener.accept();
             peer = socket;
             try {
+                AudioControl.offer((SSLSocket)socket);
                 socket.setSoTimeout(3500);
                 socket.setTcpNoDelay(true);
                 byte[] answer = new byte[expected.length];

@@ -21,18 +21,27 @@ final class SessionStore {
         return context.getSharedPreferences("session", Context.MODE_PRIVATE);
     }
 
-    private static long version(Context context) {
+    private static String signer(Context context) {
         try {
-            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).getLongVersionCode();
-        } catch (android.content.pm.PackageManager.NameNotFoundException missing) {
-            return -1;
-        }
+            android.content.pm.Signature[] signatures = context.getPackageManager()
+                    .getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo.getApkContentsSigners();
+            if (signatures.length == 1)
+                return AudioServer.hex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(signatures[0].toByteArray()));
+        } catch (Exception unavailable) { }
+        return "";
     }
 
-    // The PC binds a lease to the APK. Earlier builds stored no version.
     static synchronized boolean previousBuild(Context context) {
         SharedPreferences store = prefs(context);
-        return store.contains("data") && store.getLong("build", -2) != version(context);
+        if (!store.contains("data")) return false;
+        String old = store.getString("signer", "");
+        // Migrate only the verified public 0.9.1 lineage. The PC must also
+        // approve the original, unexpired lease and prove its pinned identity.
+        if (old.isEmpty() && store.getLong("build", -1) == 25)
+            old = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7";
+        return old.isEmpty() || !old.equals(signer(context));
     }
 
     // Another MainActivity can receive a new pairing while this one is behind
@@ -66,7 +75,7 @@ final class SessionStore {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key());
             byte[] data = cipher.doFinal(String.join(" ", cached).getBytes(StandardCharsets.US_ASCII));
-            prefs(context).edit().putLong("build", version(context)).putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+            prefs(context).edit().putString("signer", signer(context)).putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                     .putString("data", Base64.encodeToString(data, Base64.NO_WRAP)).apply();
         } catch (Exception unavailable) {
             // Keep a memory-only session if the device's keystore is unavailable.

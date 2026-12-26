@@ -33,7 +33,11 @@ public final class DirectAudioActivity extends Activity {
     private final Button[] disconnect = new Button[2];
     private LinearLayout tabs, bridgeSection;
     private Button listenTab, shareTab;
-    private boolean sharing;
+    private boolean sharing, adbMode;
+    private LinearLayout methods, adbPanel;
+    private Button androidTab, adbTab, restart, localShare;
+    private TextView adbStatus;
+    private CheckBox experimental;
     private boolean adding, showStats;
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
@@ -192,6 +196,9 @@ public final class DirectAudioActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout transport = box(body, true);
         pause = button(transport, "Pause", true, v -> command(DirectAudioService.paused ? "play" : "pause", -1));
+        restart = button(transport, "Restart", false, v -> restart(false));
+        restart.setTooltipText("Refresh audio. Hold for connection options when available.");
+        restart.setOnLongClickListener(v -> { restart(true); return true; });
         stop = button(transport, "Stop sharing", true, v -> {
             warning = "";
             stopService(new Intent(this, DirectAudioService.class));
@@ -234,6 +241,7 @@ public final class DirectAudioActivity extends Activity {
             sender.addView(image, -1, dp(255));
         }
         section(bundle != null ? bundle.getBoolean("sharing", tv) : tv && !getIntent().getBooleanExtra("showListen",false));
+        selectMethod(bundle != null && bundle.getBoolean("adbMode"));
         LinearLayout extras = card(body);
         LinearLayout settings = box(null, false);
         button(extras, "Extra · App preferences", false, v ->
@@ -247,6 +255,26 @@ public final class DirectAudioActivity extends Activity {
         first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
         settings.addView(first, -1, dp(52));
         text(settings, "When off, the app opens Mirroring.", 14, muted);
+        heading(settings, "Interruptions & recovery", "interrupt");
+        option(settings, "Pause source when interrupted", "interrupt", true);
+        option(settings, "Pause source on Stop", "pauseStop", true);
+        option(settings, "Resume after temporary interruptions", "resume", false);
+        option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
+        option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
+        heading(settings, "Experimental", "localadb");
+        experimental = new CheckBox(this);
+        experimental.setText("Enable local ADB audio");
+        experimental.setTextColor(ink);
+        experimental.setChecked(prefs.getBoolean("localAdb", false));
+        experimental.setOnClickListener(v -> {
+            boolean enable = experimental.isChecked();
+            if (enable) {
+                experimental.setChecked(false);
+                confirmExperimental(null);
+            } else setExperimental(false);
+        });
+        settings.addView(experimental, -1, -2);
+        text(settings, "Requires a capable device. Capturing and sending on the TV can use significant CPU and memory.", 14, muted);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
         awake.setText("Keep CPU awake during a stream");
@@ -258,7 +286,7 @@ public final class DirectAudioActivity extends Activity {
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
         setContentView(root);
-        if (tv && sharing) send.requestFocus();
+        if (tv && sharing) (adbMode ? adbTab : send).requestFocus();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 23);
@@ -271,9 +299,13 @@ public final class DirectAudioActivity extends Activity {
 
     private void addSender(LinearLayout body) {
         sender = card(body);
-        heading(sender, "Android capture", "capture");
-        text(sender, "Device → Device  ·  Device → PC", 14, muted);
+        methods = box(sender, true);
+        androidTab = button(methods, "Android capture", true, v -> selectMethod(false));
+        adbTab = button(methods, "ADB audio", false, v -> selectMethod(true));
+        adbPanel = box(sender, false);
+        addAdbSetup();
         share = box(sender, false);
+        heading(share, "Device → Device  ·  Device → PC", "capture");
         captureButton = button(share, "", false, v -> {
             CapturePcm.Mode[] modes = CapturePcm.Mode.values();
             String[] options = new String[modes.length];
@@ -307,6 +339,7 @@ public final class DirectAudioActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle bundle) {
         bundle.putBoolean("sharing", sharing);
+        bundle.putBoolean("adbMode", adbMode);
         bundle.putInt("shareMinutes", shareMinutes);
         bundle.putBoolean("pending", pending);
         bundle.putBoolean("adding", adding);
@@ -336,7 +369,7 @@ public final class DirectAudioActivity extends Activity {
             if (sending) beginSharing(-1);
             else start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("saved", true));
         });
-        button(group, "Forget " + peer, false, v -> new AlertDialog.Builder(this)
+        button(group, sending ? "Manage saved receiver" : "Forget sender", false, v -> new AlertDialog.Builder(this)
                 .setTitle("Forget saved " + peer + "?").setMessage("You’ll need another pairing code to reconnect.")
                 .setPositiveButton("Forget", (dialog, which) -> {
                     AudioPair.forget(this, sending);
@@ -508,11 +541,167 @@ public final class DirectAudioActivity extends Activity {
                 }).setNegativeButton("Cancel", null).show();
     }
 
+    private void option(LinearLayout parent, String label, String key, boolean fallback) {
+        CheckBox check = new CheckBox(this);
+        check.setText(label);
+        check.setTextColor(ink);
+        check.setChecked(prefs.getBoolean(key, fallback));
+        check.setMinHeight(dp(48));
+        check.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(key, on).apply());
+        parent.addView(check, -1, -2);
+    }
+
+    private void restart(boolean details) {
+        if (!DirectAudioService.receiving) {
+            command("restart", -1);
+            return;
+        }
+        int live = DirectAudioService.ready;
+        if (live == 3) {
+            new AlertDialog.Builder(this).setTitle("Restart which source?")
+                    .setItems(new String[]{"Source 1", "Source 2"}, (d, index) -> restartSource(index, details))
+                    .setNegativeButton("Cancel", null).show();
+        } else if (live != 0) restartSource(live == 1 ? 0 : 1, details);
+    }
+
+    private void restartSource(int index, boolean details) {
+        boolean reusable = (DirectAudioService.reconnectable & (1 << index)) != 0;
+        if (!reusable || !details) {
+            command("restart", index);
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Restart audio")
+                .setItems(new String[]{"Refresh playback", "Reconnect to source"},
+                        (d, choice) -> command(choice == 0 ? "restart" : "reconnect", index))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void selectMethod(boolean adb) {
+        adbMode = adb;
+        adbTab.setSelected(adb);
+        androidTab.setSelected(!adb);
+        style(adbTab, adb);
+        style(androidTab, !adb);
+        adbPanel.setVisibility(adb ? View.VISIBLE : View.GONE);
+        share.setVisibility(adb ? View.GONE : View.VISIBLE);
+    }
+
+    private void setExperimental(boolean enabled) {
+        prefs.edit().putBoolean("localAdb", enabled).apply();
+        experimental.setChecked(enabled);
+        localShare.setVisibility(enabled ? View.VISIBLE : View.GONE);
+    }
+
+    private void confirmExperimental(Runnable after) {
+        new AlertDialog.Builder(this).setTitle("Enable experimental local ADB audio?")
+                .setMessage("Use a capable device. Local capture can overload a TV, interrupt playback or mute its speakers. Legacy ADB is unencrypted. Use only a private network you trust. Turn this off in Extra.")
+                .setPositiveButton("Enable", (d, i) -> {
+                    setExperimental(true);
+                    if (after != null) after.run();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void addAdbSetup() {
+        heading(adbPanel, "Set up this source", "adbsetup");
+        text(adbPanel, "1. Open Settings → About. Select Build number or your Fire TV name seven times.", 15, ink);
+        button(adbPanel, "Open device settings", false, v -> settings(Settings.ACTION_DEVICE_INFO_SETTINGS));
+        text(adbPanel, "2. In Developer options enable USB debugging or ADB debugging. Approve only your own phone or PC.", 15, ink);
+        button(adbPanel, "Open developer options", false, v -> settings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        text(adbPanel, "3. Check legacy ADB on port 5555. It is unencrypted. Use only your trusted private network.", 15, ink);
+        adbStatus = text(adbPanel, "On Fire TV, ADB debugging may already open this port.", 14, accent);
+        button(adbPanel, "Check port 5555", false, v -> checkPort());
+        button(adbPanel, "Manage legacy ADB", false, v -> manageAdb());
+        heading(adbPanel, "Listen on another device", "bridge");
+        text(adbPanel, "Scan this address in Audio streaming → Listen on your phone, or start a PC bridge on Linux. Keep this device awake for the authorization prompt.", 14, muted);
+        button(adbPanel, "Show address QR", true, v -> addressQr());
+        localShare = button(adbPanel, "Start local ADB capture · Experimental", false, v ->
+                new AlertDialog.Builder(this).setTitle("Capture audio on this device?")
+                        .setMessage("Android 11+ and local ADB authorization required. This may mute speakers and slow down the TV.")
+                        .setPositiveButton("Start sharing", (d, i) -> start(new Intent(this, DirectAudioService.class)
+                                .setAction("send").putExtra("localCapture", true)))
+                        .setNegativeButton("Cancel", null).show());
+        localShare.setVisibility(prefs.getBoolean("localAdb", false) ? View.VISIBLE : View.GONE);
+    }
+
+    private void settings(String action) {
+        try { startActivity(new Intent(action)); }
+        catch (RuntimeException unavailable) {
+            try { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+            catch (RuntimeException missing) { adbStatus.setText("Open Settings with your remote."); }
+        }
+    }
+
+    private void checkPort() {
+        adbStatus.setText("Checking this device…");
+        new Thread(() -> {
+            boolean open = LocalAdb.available();
+            runOnUiThread(() -> adbStatus.setText(open
+                    ? "Local port 5555 is open. Verify access from the phone or PC."
+                    : "Local port closed or blocked. On Fire TV try connecting from your phone or PC. For USB use adb tcpip 5555 on an authorized PC."));
+        }, "adb-port").start();
+    }
+
+    private void manageAdb() {
+        EditText port = new EditText(this);
+        port.setInputType(InputType.TYPE_CLASS_NUMBER);
+        port.setText("5555");
+        new AlertDialog.Builder(this).setTitle("Change legacy ADB mode?")
+                .setMessage("Requires an existing local ADB connection. Enter its current classic ADB port and approve the system prompt. Enabling 5555 exposes unencrypted debugging to your network. USB only disconnects network ADB.")
+                .setView(port).setPositiveButton("Enable 5555", (d,i) -> configure(port, true))
+                .setNeutralButton("USB only", (d,i) -> configure(port, false))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void configure(EditText field, boolean enable) {
+        int port;
+        try {
+            port = Integer.parseInt(field.getText().toString());
+            if (port < 1024 || port > 65535) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) { adbStatus.setText("Enter a port between 1024 and 65535."); return; }
+        adbStatus.setText("Approve the system prompt on this device if shown.");
+        new Thread(() -> {
+            try {
+                LocalAdb.configure(this, port, enable);
+                Thread.sleep(1500);
+                runOnUiThread(this::checkPort);
+            } catch (Exception unavailable) {
+                runOnUiThread(() -> adbStatus.setText("Change unconfirmed. Check port 5555. If local ADB is blocked, use Developer options or an authorized PC."));
+            }
+        }, "adb-mode").start();
+    }
+
+    private void addressQr() {
+        try {
+            String address = DirectAudioService.localAddress(this).getHostAddress();
+            ImageView qr = new ImageView(this);
+            qr.setImageBitmap(ScanActivity.renderCode("cpyadb/" + address));
+            qr.setAdjustViewBounds(true);
+            qr.setMaxHeight(getResources().getDisplayMetrics().heightPixels / 2);
+            new AlertDialog.Builder(this).setTitle(address + ":5555").setView(qr)
+                    .setMessage("Address only. Approve the listening phone separately.")
+                    .setPositiveButton("Close", null).show();
+        } catch (Exception offline) { adbStatus.setText("Connect to a private Wi-Fi or Ethernet network."); }
+    }
+
     private void localAdb() {
+        String last = prefs.getString("lastTv", "");
+        if (last.isEmpty()) localAdb("");
+        else new AlertDialog.Builder(this).setTitle("Saved TV address")
+                .setItems(new String[]{"Listen to " + last, "Enter another address", "Forget address"}, (d, i) -> {
+                    if (i == 2) prefs.edit().remove("lastTv").apply();
+                    else localAdb(i == 0 ? last : "");
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void localAdb(String addressText) {
+        if (!prefs.getBoolean("localAdb", false)) {
+            confirmExperimental(() -> localAdb(addressText));
+            return;
+        }
         EditText host = new EditText(this);
         host.setHint("TV IPv4 address");
         host.setSingleLine(true);
-        host.setText(prefs.getString("lastTv", ""));
+        host.setText(addressText);
         AlertDialog prompt = new AlertDialog.Builder(this).setTitle("On this device · Experimental")
                 .setMessage("Wake your Android 11+ TV and enable ADB debugging. Approve this phone on the TV. Port 5555 is unencrypted. Use only a trusted private network. The TV may mute.")
                 .setView(host).setPositiveButton("Listen", null).setNegativeButton("Cancel", null).show();
@@ -613,6 +802,12 @@ public final class DirectAudioActivity extends Activity {
         } else if (request == SCAN && result == RESULT_OK && data != null) {
             String value = data.getStringExtra("invite");
             if (value == null) return;
+            if (value.startsWith("cpyadb/")) {
+                if (adding || DirectAudioService.active) { invitation.setError("Stop audio first."); return; }
+                try { localAdb(LocalAdb.address(value.substring(7)).getHostAddress()); }
+                catch (IOException invalid) { invitation.setError(invalid.getMessage()); }
+                return;
+            }
             try { new AudioInvite(value); }
             catch (IOException e) { invitation.setError(e.getMessage()); return; }
             invitation.setText(value);
@@ -685,7 +880,10 @@ public final class DirectAudioActivity extends Activity {
                 savedControls(true);
                 savedControls(false);
             }
-            share.setVisibility(active ? View.GONE : View.VISIBLE);
+            methods.setVisibility(active ? View.GONE : View.VISIBLE);
+            share.setVisibility(active || adbMode ? View.GONE : View.VISIBLE);
+            adbPanel.setVisibility(!active && adbMode ? View.VISIBLE : View.GONE);
+            restart.setVisibility(active && live != 0 ? View.VISIBLE : View.GONE);
             connect.setVisibility(!active || adding ? View.VISIBLE : View.GONE);
             savedSender.setVisibility(active ? View.GONE : View.VISIBLE);
             caption(receive, adding ? "Listen to both" : "Connect");
@@ -699,7 +897,7 @@ public final class DirectAudioActivity extends Activity {
             tabs.setVisibility(active ? View.GONE : View.VISIBLE);
             receiver.setVisibility((active ? listening : !sharing) ? View.VISIBLE : View.GONE);
             sender.setVisibility((active ? !invite.isEmpty() : sharing) ? View.VISIBLE : View.GONE);
-            if (changed && tv) (active ? stop : sharing ? send : listenTab).requestFocus();
+            if (changed && tv) (active ? stop : sharing ? (adbMode ? adbTab : send) : listenTab).requestFocus();
             ui.postDelayed(this, 400);
         }
     };

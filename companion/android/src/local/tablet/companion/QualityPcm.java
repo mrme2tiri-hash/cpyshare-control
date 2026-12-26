@@ -6,6 +6,8 @@ import java.io.IOException;
  * blocking network reads. Keep one bounded spill buffer for bursty sources. */
 final class QualityPcm {
     interface Output extends LivePcm.Output {
+        // The socket has its own reader. Only the playback thread may wait.
+        default boolean waitForSpace() { return false; }
         void start();
         void pause();
     }
@@ -51,9 +53,19 @@ final class QualityPcm {
         underruns = count;
         System.arraycopy(data, 0, pending, used, LivePcm.BLOCK_BYTES);
         int total = used + LivePcm.BLOCK_BYTES;
-        int n = out.write(pending, total);
-        if (n < 0 || n > total || n % LivePcm.FRAME_BYTES != 0)
-            throw new IOException("Stereo output stopped.");
+        // Bursts can arrive faster than AudioTrack drains. Wait briefly for
+        // space before consuming more of the input queue. A paused track
+        // cannot drain, and a stalled output must never trap the worker.
+        int n = 0, waits = 0;
+        while (true) {
+            int written = out.write(pending, total - n);
+            if (written < 0 || written > total - n || written % LivePcm.FRAME_BYTES != 0)
+                throw new IOException("Stereo output stopped.");
+            n += written;
+            if (n == total) break;
+            if (written > 0) System.arraycopy(pending, written, pending, 0, total - n);
+            if (!playing || waits++ >= 12 || !out.waitForSpace()) break;
+        }
         if (!playing) {
             primed += n / LivePcm.FRAME_BYTES;
             // Some devices grant less space than requested.
@@ -65,6 +77,6 @@ final class QualityPcm {
         }
         used = Math.min(total - n, pending.length - LivePcm.BLOCK_BYTES);
         dropped += (total - n - used) / LivePcm.FRAME_BYTES;
-        if (used > 0) System.arraycopy(pending, total - used, pending, 0, used);
+        if (total - n > used) System.arraycopy(pending, total - n - used, pending, 0, used);
     }
 }

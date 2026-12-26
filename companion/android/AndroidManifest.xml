@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.tablet.companion" android:versionCode="25" android:versionName="0.9.1">
+    package="local.tablet.companion" android:versionCode="26" android:versionName="0.9.2">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:banner="@drawable/tablet" android:icon="@drawable/tablet" android:label="cpyshare control" android:allowBackup="false"
@@ -31,7 +33,7 @@
         <activity android:name=".ScanActivity" android:exported="false"/>
         <activity android:name=".DirectAudioActivity" android:exported="false" android:launchMode="singleTop"/>
         <service android:name=".DirectAudioService" android:exported="false"
-            android:foregroundServiceType="mediaPlayback|mediaProjection" android:stopWithTask="false"/>
+            android:foregroundServiceType="mediaPlayback|mediaProjection|connectedDevice" android:stopWithTask="false"/>
         <service android:name=".SpeakerService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" android:stopWithTask="true"/>
     </application>

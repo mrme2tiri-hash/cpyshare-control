@@ -252,10 +252,43 @@ def eligible(target):
     return bool(target.device_id and target.transport in ("USB", "Wi-Fi"))
 
 
+# Release digests verified with apksigner. Installed devices must still match
+# the desktop bundle byte for byte. Only lease continuity uses signer identity.
+RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
+RELEASE_APKS = {
+    "6a5f64f3eaf44eae01b65be739fc4ee504f50312f9cd21358d202ac48e3473ef",
+    "d3fb930cd93d5a737d89dd6d2551395d3a8f71dcca1517f00d81f1e951d6e5fd",
+}
+
+
+def apk_signer(digest):
+    if digest in RELEASE_APKS:
+        return RELEASE_KEY
+    # Custom builds can opt into cross-version leases with Android build tools.
+    if shutil.which("apksigner"):
+        with contextlib.suppress(*TRANSIENT):
+            result = run("apksigner", "verify", "--print-certs", str(APK), timeout=12)
+            keys = re.findall(r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-f]{64})$", result, re.M)
+            if len(keys) == 1 and hashlib.sha256(APK.read_bytes()).hexdigest() == digest:
+                return keys[0]
+    return None
+
+
+def compatible_apk(data):
+    digest = hashlib.sha256(APK.read_bytes()).hexdigest()
+    old = data.get("apk")
+    if not isinstance(old, str):
+        return False
+    if old == digest:
+        return True
+    trusted = data.get("signer") or (RELEASE_KEY if old in RELEASE_APKS else None)
+    return bool(trusted and trusted == apk_signer(digest))
+
+
 def check_resume(target):
     data = load_lease(target.device)
     if (not data or not eligible(target) or data["identity"] != target.device_id
-            or data.get("usb") != target.usb or data.get("apk") != hashlib.sha256(APK.read_bytes()).hexdigest()):
+            or data.get("usb") != target.usb or not compatible_apk(data)):
         raise RuntimeError("Pair again over USB or verified Wireless debugging.")
     return data
 
@@ -266,6 +299,7 @@ def save_lease(target, auth, port, material):
     data = dict(device=target.device, usb=target.usb, identity=target.device_id,
                 issued=auth.issued, expires=auth.expires, proof=auth.token,
                 port=port, apk=hashlib.sha256(APK.read_bytes()).hexdigest(), **material)
+    data["signer"] = apk_signer(data["apk"])
     LEASE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     if LEASE_DIR.is_symlink():
         raise RuntimeError("Invalid pairing directory.")
@@ -902,8 +936,8 @@ def inspect(device):
             result["eligible"] = eligible(target)
             package = package_status(target.endpoint)
             if lease and package == "verified":
-                if lease.get("apk") != hashlib.sha256(APK.read_bytes()).hexdigest():
-                    # Old credentials cannot be resumed after a companion update.
+                if not compatible_apk(lease):
+                    # The signer changed or could not be verified.
                     result["updated"] = True
                 else:
                     with contextlib.suppress(RuntimeError):
