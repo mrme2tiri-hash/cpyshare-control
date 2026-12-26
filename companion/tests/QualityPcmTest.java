@@ -41,6 +41,24 @@ public class QualityPcmTest {
         }
     }
 
+    @Test public void directAdbLateUnderrunKeepsFeedingRecoveredBurst() throws Exception {
+        PcmQueue q = incoming();
+        offer(q, 60);
+        for (QualityPcm.Mode mode : new QualityPcm.Mode[]{QualityPcm.Mode.LOW, QualityPcm.Mode.QUALITY}) {
+            Fake out = new Fake();
+            QualityPcm player = new QualityPcm(out, mode, 0, true);
+            player.pump(q, 0, 0, 0, false);
+            out.underruns++;
+            player.pump(q, 100, 230, 0, false);
+            assertFalse(player.priming());
+            assertEquals(0, player.refills());
+            assertEquals(2 * BLOCK.length, out.output.size());
+            assertEquals(mode == QualityPcm.Mode.LOW ? 80 : 242, player.targetMs());
+        }
+        assertEquals(56, q.depth());
+        assertEquals(0, q.droppedFrames());
+    }
+
     @Test public void primesThenAdjustsOnStarvation() throws Exception {
         for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
             Fake out = new Fake();

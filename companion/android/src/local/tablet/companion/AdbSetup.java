@@ -48,7 +48,7 @@ final class AdbSetup {
         disable = action("Disable legacy ADB", v -> confirm(false));
         RadioGroup codecs = new RadioGroup(a);
         RadioButton pcm = option(codecs, "PCM · Lossless");
-        RadioButton opus = option(codecs, "Opus · 192 kbps · Less data");
+        RadioButton opus = option(codecs, "Opus · 192 kbps · Recommended for Wi-Fi");
         codecs.check(prefs.getBoolean("adbOpus", false) ? opus.getId() : pcm.getId());
         if (!local) form.addView(codecs);
         duplicate = new CheckBox(a);

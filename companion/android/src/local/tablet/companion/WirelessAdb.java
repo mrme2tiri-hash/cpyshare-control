@@ -128,9 +128,7 @@ final class WirelessAdb {
 
     static void negotiate(Socket socket) throws IOException {
         OutputStream out = socket.getOutputStream();
-        // Let adbd deliver accumulated PCM in one write after a slow acknowledgment.
-        out.write(AdbProtocol.generateMessage(AdbProtocol.CMD_CNXN, AdbProtocol.CONNECT_VERSION,
-                65536, AdbProtocol.CONNECT_PAYLOAD));
+        out.write(LocalAdb.hello());
         out.flush();
         byte[] response = new byte[STLS.length];
         new DataInputStream(socket.getInputStream()).readFully(response);
@@ -153,32 +151,6 @@ final class WirelessAdb {
             String actual = pin((X509Certificate)tls.getSession().getPeerCertificates()[0]);
             peers(c).edit().putString(address, actual).apply();
         }
-        return new Transport(tls, command);
-    }
-
-    // adblib sends CNXN once at connect(). It already went over the wire before
-    // STLS. Consume exactly that write and give the encrypted response to adblib.
-    static final class Transport extends Socket {
-        private final Socket tls;
-        private final InputStream input;
-        Transport(Socket tls, byte[] prefix) throws IOException {
-            this.tls = tls;
-            input = new SequenceInputStream(new ByteArrayInputStream(prefix), tls.getInputStream());
-        }
-        @Override public InputStream getInputStream() { return input; }
-        @Override public OutputStream getOutputStream() throws IOException {
-            return new FilterOutputStream(tls.getOutputStream()) {
-                boolean first = true;
-                @Override public void write(byte[] b, int off, int len) throws IOException {
-                    if (!first) { out.write(b, off, len); return; }
-                    if (!Arrays.equals(Arrays.copyOfRange(b, off, off + len), AdbProtocol.generateConnect()))
-                        throw new IOException("Unexpected initial ADB command");
-                    first = false;
-                }
-            };
-        }
-        @Override public void setTcpNoDelay(boolean enabled) throws SocketException { tls.setTcpNoDelay(enabled); }
-        @Override public void setSoTimeout(int ms) throws SocketException { tls.setSoTimeout(ms); }
-        @Override public void close() throws IOException { tls.close(); }
+        return new LocalAdb.Transport(tls, command);
     }
 }

@@ -1,4 +1,4 @@
-# cpyshare control 0.9.5 · Android audio streaming
+# cpyshare control 0.9.6 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.5 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.6 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.9.5.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.9.6.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -47,12 +47,12 @@ When listening, open the Android media panel or use the controls in **Audio stre
 Use the same APK on each Android device. Start with one ordinary or remembered connection. The second connection uses a separate one-time invite and leaves the saved pairing intact. Choose one direction at a time.
 
 - **One sharing device to two listeners.** Once the first listener connects, reopen Audio streaming on the sharing device. Select **Add second listener**. On the other listening device scan the new QR and tap **Connect** within two minutes. Keep both codes private. Each admits only one listener. **Cancel invite** keeps the first connection. The sharing device captures once and sends two encrypted streams. Each receiver controls its own playback and may have a different delay.
-- **Two sources to one listening device.** While listening to the first device, select **Start sharing** on the other sender. On the listening device tap **Add second source**, scan or paste that sender’s one-time invite and choose **Listen to both**. The listening device mixes both streams at half level each to reduce clipping. The channel, click filter and quality settings apply to both. The remaining stream returns to full level when the other disconnects.
+- **Two sources to one listening device.** Tap **Add second source** on the listening device. For Android capture, scan or paste the second sender’s one-time invite and choose **Listen to both**. For a second ADB connection, choose **ADB audio → On this device** and enter a different sharing device’s address, or scan its address QR. You can also add a saved PC bridge. The listening device mixes both streams at half level each to reduce clipping. The channel, click filter and quality settings apply to both. The remaining stream returns to full level when the other disconnects.
 - Use the numbered **Stop source** or **Stop listener** buttons to disconnect one device. The overall Stop control ends the session. A freed slot can be reused. An extra stream uses roughly 1.54 Mbit/s plus network overhead. Prefer a stable private network.
 
 ## Remember the listening device for later
 
-1. Install 0.9.5 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.6 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -149,9 +149,13 @@ Adjust media volume on each device separately. Some devices also scale captured 
 
 ## ADB audio on the listening device
 
-For direct ADB, choose **PCM** (lossless, default) or **Opus** (192 kbps). Opus needs a compatible encoder on the sharing device and a decoder on the listener. Stop and reconnect to switch codecs. The PC bridge and Android capture keep their existing formats.
+For direct ADB, choose **PCM** (lossless, default) or **Opus** (192 kbps). Opus needs a compatible encoder on the sharing device and a decoder on the listener. For Wi-Fi, try Opus first. To switch during playback, tap **ADB codec** or the numbered source’s codec and confirm **Switch**. Only that source reconnects. Expect a short gap while capture starts again. The PC bridge and Android capture keep their existing formats.
 
-[Pair or authorize the sharing device](#set-up-adb-on-the-sharing-device) and choose **Listen**. The listening device uploads the bundled scrcpy 5.0.1 server and requests raw audio only. It needs no PC or companion on the sharing device. The sharing device can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods.
+[Pair or authorize the sharing device](#set-up-adb-on-the-sharing-device) and choose **Listen**. The listening device uploads the bundled scrcpy 5.0.1 server and requests audio only in the selected format. It needs no PC or companion on the sharing device. The sharing device can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods.
+
+**Show diagnostics** reports the ADB payload rate in bytes per second, packet count and largest packet in the latest sample (about two seconds) for each direct source. The 1 MiB limit applies to a single incoming ADB message on each connection. Smaller packets are normal. A stereo PCM source needs about 192,000 bytes/s on average. Two need 384,000 bytes/s before network overhead. Opus at 192 kbps uses roughly 24,000 bytes/s per source plus framing. The playback queue and frame rate are measured after decoding.
+
+Changing playback presets keeps the direct ADB queue. If sound falls behind the picture, hold **Restart**, select the affected source if prompted and choose **Clear buffer and resume live**. This skips queued audio.
 
 ## PC audio bridge
 

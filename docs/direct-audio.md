@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · 0.9.4
+# Audio streaming and remembered pairing · Companion 0.9.6
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -32,7 +32,7 @@ The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a s
 
 ### Restart and interruptions
 
-- Tap **Restart** on the listener to release and reopen the selected Android audio output and refill from live audio. Hold it on direct ADB or a saved PC bridge to reconnect. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
+- Tap **Restart** on the listener to release and reopen the selected Android audio output while retaining queued audio. Hold it to clear the queue or reconnect a direct ADB source or saved PC bridge. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
 - On the sender, **Restart** rebuilds capture for both listeners within the existing session. Linux **Restart bridge audio** restarts only that bridge’s scrcpy process. Neither action resets the system ADB server or revokes pairing.
 - All four listening modes use separate per-source queues and paced output. Silent samples keep the stream clock running. Read gaps alone no longer force a flush. If the device runs dry, the receiver refills from incoming audio. A one-second input limit bounds memory. Lost frames count overflow. The playback rate can adjust by up to 0.3% on supported devices to correct sustained drift, with a possible small pitch change.
 - See [playback settings](../companion/tv/README.md#playback-on-the-listening-device) for buffer targets and [sharing device speakers](../companion/tv/README.md#sharing-device-speakers) for simultaneous listening.

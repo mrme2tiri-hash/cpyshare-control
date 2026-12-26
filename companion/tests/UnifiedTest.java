@@ -108,7 +108,7 @@ public class UnifiedTest {
             public java.io.OutputStream getOutputStream() { return sent; }
         };
         try { WirelessAdb.negotiate(plain); fail(); } catch (java.io.IOException expected) { }
-        assertEquals(65536, java.nio.ByteBuffer.wrap(sent.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(8));
+        assertEquals(1048576, java.nio.ByteBuffer.wrap(sent.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(8));
     }
 
     @Test public void adbRouteRequiresExplicitChoice() throws Exception {
@@ -407,6 +407,59 @@ public class UnifiedTest {
         prefs.edit().putLong("start", 1).putLong("end", 3600001).apply();
         assertEquals(0, AudioPair.expiry(c,true));
         assertTrue(prefs.getAll().isEmpty());
+    }
+
+    @Test public void secondAdbSourceAndCodecActionsTargetSeparateSlots() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            View root = view.findViewById(android.R.id.content);
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.occupied = DirectAudioService.ready = DirectAudioService.adbSources = 1;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertNotNull(find(root, "ADB codec · PCM"));
+            find(root, "Add second source").performClick();
+            assertNotNull(find(root, "ADB audio"));
+            view.onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", "cpyadb/192.168.10.6"));
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View setup = dialog.getWindow().getDecorView();
+            find(setup, "Legacy ADB · unencrypted").performClick();
+            find(setup, "Opus · 192 kbps · Recommended for Wi-Fi").performClick();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            Intent add = Shadows.shadowOf(view).getNextStartedService();
+            assertEquals("add", add.getAction());
+            assertEquals("192.168.10.6", add.getStringExtra("tvAddress"));
+            assertTrue(add.getBooleanExtra("adbOpus", false));
+            DirectAudioService.occupied = DirectAudioService.ready = DirectAudioService.adbSources = 3;
+            DirectAudioService.opusSources = 2;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            for (int i = 0; i < 2; i++) {
+                find(root, i == 0 ? "Source 1 · PCM" : "Source 2 · Opus").performClick();
+                dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+                dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+                ShadowLooper.idleMainLooper();
+                Intent change = Shadows.shadowOf(view).getNextStartedService();
+                assertEquals(i == 0 ? "opus" : "pcm", change.getAction());
+                assertEquals(i, change.getIntExtra("slot", -1));
+            }
+        } finally {
+            DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+            DirectAudioService.adbSources = DirectAudioService.opusSources = 0;
+        }
+    }
+
+    @Test public void legacyAdvertisesLargePayloadOnlyOnConnect() throws Exception {
+        java.io.ByteArrayOutputStream sent = new java.io.ByteArrayOutputStream();
+        java.net.Socket plain = new java.net.Socket() {
+            public java.io.InputStream getInputStream() { return new java.io.ByteArrayInputStream(new byte[0]); }
+            public java.io.OutputStream getOutputStream() { return sent; }
+        };
+        java.io.OutputStream out = new LocalAdb.Transport(plain, null).getOutputStream();
+        out.write(com.tananaev.adblib.AdbProtocol.generateConnect());
+        assertEquals(1048576, java.nio.ByteBuffer.wrap(sent.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(8));
+        sent.reset();
+        out.write(new byte[]{1,2,3});
+        assertArrayEquals(new byte[]{1,2,3}, sent.toByteArray());
     }
 
     @Test public void secondSourceUsesSeparateOneTimeCode() {

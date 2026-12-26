@@ -30,6 +30,7 @@ public final class DirectAudioActivity extends Activity {
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
     private Button diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema, stability;
+    private final Button[] codec = new Button[2];
     private final Button[] disconnect = new Button[2];
     private LinearLayout tabs, bridgeSection;
     private Button listenTab, shareTab;
@@ -216,9 +217,19 @@ public final class DirectAudioActivity extends Activity {
             showStats = !showStats;
             diagnostics.setText(showStats ? "Hide diagnostics" : "Show diagnostics");
         });
+        LinearLayout codecs = box(body, true);
         LinearLayout peers = box(body, true);
         for (int i = 0; i < 2; i++) {
             final int index = i;
+            codec[i] = button(codecs, "", false, v -> {
+                boolean opus = (DirectAudioService.opusSources & (1 << index)) != 0;
+                String next = opus ? "PCM" : "Opus";
+                new AlertDialog.Builder(this).setTitle("Switch source " + (index + 1) + " to " + next + "?")
+                        .setMessage("This source will reconnect briefly. "
+                                + (opus ? "PCM is lossless and uses more data." : "Opus uses less data at 192 kbps."))
+                        .setPositiveButton("Switch", (d, which) -> command(opus ? "pcm" : "opus", index))
+                        .setNegativeButton("Cancel", null).show();
+            });
             disconnect[i] = button(peers, "", false, v -> command("remove", index));
         }
         tabs = box(body, true);
@@ -403,7 +414,7 @@ public final class DirectAudioActivity extends Activity {
                 .setTitle("ADB audio")
                 .setItems(new String[]{"On this device", "Via PC bridge"}, (dialog, index) -> {
                     if (index == 0) localAdb();
-                    else if (SavedBridge.exists(this) && !adding) bridgeChoice(null, false);
+                    else if (SavedBridge.exists(this)) bridgeChoice(null, false);
                     else new AlertDialog.Builder(this).setTitle("Via PC bridge")
                             .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the sharing device or PC. You can also paste its invite here.")
                             .setPositiveButton("OK", null).show();
@@ -686,6 +697,12 @@ public final class DirectAudioActivity extends Activity {
     private String pendingWireless;
 
     private void start(Intent intent) {
+        if (adding && "receive".equals(intent.getAction())) {
+            startService(intent.setAction("add"));
+            adding = false;
+            clearInvite();
+            return;
+        }
         pendingWireless = intent.getBooleanExtra("adbWireless", false) ? intent.getStringExtra("tvAddress") : null;
         warning = "";
         try { startForegroundService(intent); }
@@ -730,7 +747,7 @@ public final class DirectAudioActivity extends Activity {
             String value = data.getStringExtra("invite");
             if (value == null) return;
             if (value.startsWith("cpyadb/")) {
-                if (adding || DirectAudioService.active) { invitation.setError("Stop audio first."); return; }
+                if (!adding && DirectAudioService.active) { invitation.setError("Stop audio first."); return; }
                 try { localAdb(LocalAdb.address(value.substring(7)).getHostAddress()); }
                 catch (IOException invalid) { invitation.setError(invalid.getMessage()); }
                 return;
@@ -806,6 +823,10 @@ public final class DirectAudioActivity extends Activity {
             caption(add, listening ? (adding ? "Cancel adding source" : "Add second source") : "Add second listener");
             for (int i = 0; i < 2; i++) {
                 boolean connected = (live & (1 << i)) != 0;
+                boolean adb = (DirectAudioService.adbSources & (1 << i)) != 0;
+                boolean opus = (DirectAudioService.opusSources & (1 << i)) != 0;
+                codec[i].setVisibility(listening && connected && adb ? View.VISIBLE : View.GONE);
+                caption(codec[i], (mask == 3 ? "Source " + (i + 1) : "ADB codec") + (opus ? " · Opus" : " · PCM"));
                 disconnect[i].setVisibility(active && mask == 3 && (live == 3 || !connected)
                         ? View.VISIBLE : View.GONE);
                 caption(disconnect[i], connected ? (listening ? "Stop source " : "Stop listener ") + (i+1)
@@ -826,10 +847,10 @@ public final class DirectAudioActivity extends Activity {
             String hint = adding ? "Second one-time invite" : "Paste the sender’s invite";
             if (!hint.contentEquals(invitation.getHint())) invitation.setHint(hint);
             diagnostics.setVisibility(active && live != 0 ? View.VISIBLE : View.GONE);
-            boolean remembered = !active && SavedBridge.exists(DirectAudioActivity.this);
+            boolean remembered = (!active || adding) && SavedBridge.exists(DirectAudioActivity.this);
             savedBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
-            forgetBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
-            bridgeSection.setVisibility(active ? View.GONE : View.VISIBLE);
+            forgetBridge.setVisibility(remembered && !active ? View.VISIBLE : View.GONE);
+            bridgeSection.setVisibility(active && !adding ? View.GONE : View.VISIBLE);
             tabs.setVisibility(active ? View.GONE : View.VISIBLE);
             receiver.setVisibility((active ? listening : !sharing) ? View.VISIBLE : View.GONE);
             sender.setVisibility((active ? !invite.isEmpty() : sharing) ? View.VISIBLE : View.GONE);

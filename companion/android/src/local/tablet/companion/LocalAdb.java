@@ -8,6 +8,7 @@ import java.net.*;
 import java.nio.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 /** An explicit ADB connection to a single sharing device. */
@@ -51,20 +52,47 @@ final class LocalAdb {
             }
             sync.write(header("DONE", (int)(System.currentTimeMillis() / 1000)));
             byte[] response = new byte[4];
-            new DataInputStream(reader(sync)).readFully(response);
+            new DataInputStream(reader(sync, null)).readFully(response);
             if (!"OKAY".equals(new String(response, StandardCharsets.US_ASCII))) throw new IOException("Upload failed");
             sync.write(header("QUIT", 0));
         }
     }
 
-    private static InputStream reader(AdbStream stream) {
+    // Counts WRTE payloads consumed by the audio reader, before Opus decoding.
+    static final class Traffic {
+        private long bytes, packets;
+        private int largest;
+
+        synchronized void record(int size) {
+            bytes += size;
+            packets++;
+            largest = Math.max(largest, size);
+        }
+
+        synchronized String sample(long elapsedMs) {
+            String result = "ADB · " + bytes * 1000 / elapsedMs + " B/s · "
+                    + packets + (packets == 1 ? " packet" : " packets") + " · Max " + largest + " B";
+            reset();
+            return result;
+        }
+
+        synchronized void reset() {
+            bytes = packets = largest = 0;
+        }
+    }
+
+    static InputStream reader(AdbStream stream, Traffic traffic) {
         return new InputStream() {
             byte[] packet = new byte[0];
             int offset;
             public int read(byte[] out, int start, int count) throws IOException {
                 if (count == 0) return 0;
                 while (offset == packet.length) {
-                    try { packet = stream.read(); offset = 0; }
+                    try {
+                        packet = stream.read();
+                        if (traffic != null) traffic.record(packet.length);
+                        offset = 0;
+                    }
                     catch (InterruptedException stopped) { throw new InterruptedIOException(); }
                 }
                 int len = Math.min(count, packet.length - offset);
@@ -104,7 +132,7 @@ final class LocalAdb {
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000);
         AdbCrypto key = identity(c);
-        Socket transport = wireless ? WirelessAdb.upgrade(c, socket) : socket;
+        Socket transport = wireless ? WirelessAdb.upgrade(c, socket) : new Transport(socket, null);
         AdbConnection adb = AdbConnection.create(transport, key);
         try {
             if (!adb.connect(55, TimeUnit.SECONDS, false)) throw new IOException("Authorization needed");
@@ -143,7 +171,7 @@ final class LocalAdb {
     interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
     static void listen(Context c, String host, Socket socket, int port, boolean wireless,
-                       boolean duplicate, boolean opus, Player player) throws Exception {
+                       boolean duplicate, boolean opus, Traffic traffic, Player player) throws Exception {
         try (AdbConnection adb = connect(c, host, socket, port, wireless)) {
             if (duplicate) {
                 try (AdbStream sdk = adb.open("shell:getprop ro.build.version.sdk")) {
@@ -171,7 +199,7 @@ final class LocalAdb {
                     try { audio = adb.open("localabstract:scrcpy_" + id); }
                     catch (ConnectException waiting) { continue; }
                     try (AdbStream active = audio) {
-                        DataInputStream input = new DataInputStream(reader(active));
+                        DataInputStream input = new DataInputStream(reader(active, traffic));
                         player.play(input, adb);
                     }
                     return;
@@ -179,5 +207,41 @@ final class LocalAdb {
                 throw new IOException("Sharing device audio unavailable");
             }
         }
+    }
+
+    // The advertised receive limit is per ADB message. Keep adblib's
+    // checksum protocol and let the remote daemon choose smaller writes.
+    static byte[] hello() {
+        return AdbProtocol.generateMessage(AdbProtocol.CMD_CNXN, AdbProtocol.CONNECT_VERSION,
+                1 << 20, AdbProtocol.CONNECT_PAYLOAD);
+    }
+
+    // Wireless has already exchanged CNXN before TLS. Replay its response
+    // prefix and consume adblib's first write. Legacy sends our CNXN here.
+    static final class Transport extends Socket {
+        private final Socket socket;
+        private final boolean negotiated;
+        private final InputStream input;
+        Transport(Socket socket, byte[] prefix) throws IOException {
+            this.socket = socket;
+            negotiated = prefix != null;
+            input = !negotiated ? socket.getInputStream() : new SequenceInputStream(new ByteArrayInputStream(prefix), socket.getInputStream());
+        }
+        @Override public InputStream getInputStream() { return input; }
+        @Override public OutputStream getOutputStream() throws IOException {
+            return new FilterOutputStream(socket.getOutputStream()) {
+                boolean first = true;
+                @Override public void write(byte[] b, int off, int len) throws IOException {
+                    if (!first) { out.write(b, off, len); return; }
+                    if (!Arrays.equals(Arrays.copyOfRange(b, off, off + len), AdbProtocol.generateConnect()))
+                        throw new IOException("Unexpected initial ADB command");
+                    first = false;
+                    if (!negotiated) out.write(hello());
+                }
+            };
+        }
+        @Override public void setTcpNoDelay(boolean enabled) throws SocketException { socket.setTcpNoDelay(enabled); }
+        @Override public void setSoTimeout(int ms) throws SocketException { socket.setSoTimeout(ms); }
+        @Override public void close() throws IOException { socket.close(); }
     }
 }

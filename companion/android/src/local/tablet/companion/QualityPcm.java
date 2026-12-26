@@ -32,6 +32,7 @@ final class QualityPcm {
     private static final int RATE = LivePcm.RATE;
     private final Output out;
     private final Mode mode;
+    private final boolean directAdb;
     private final ListeningPcm filter = new ListeningPcm();
     private final byte[] block = new byte[LivePcm.BLOCK_BYTES];
     private int offset = block.length;
@@ -40,6 +41,11 @@ final class QualityPcm {
     private boolean started, priming = true, adjustable = true;
     private int refills, warmup;
     QualityPcm(Output output, Mode mode, long now) {
+        this(output, mode, now, false);
+    }
+
+    QualityPcm(Output output, Mode mode, long now, boolean directAdb) {
+        this.directAdb = directAdb;
         this.mode = mode;
         out = output;
         target = mode.minMs;
@@ -53,7 +59,7 @@ final class QualityPcm {
     long repaired() { return filter.repaired(); }
     boolean priming() { return priming; }
 
-    private void adapt(long now, int gapMs) {
+    private void adapt(long now, int gapMs, int depth) {
         int count = out.underruns();
         if (started && !priming && warmup == 0 && count > underruns) {
             // Let the empty track wait for a reserve. Never flush playable samples
@@ -62,11 +68,13 @@ final class QualityPcm {
             stableSince = windowStart = now;
             low = Integer.MAX_VALUE;
             high = 0;
-            priming = true;
+            // ADB can deliver a burst before Android reports the preceding
+            // underrun. Feed an entire available output buffer immediately.
+            priming = !directAdb || depth * FRAMES < mode.outputMs * 48;
             // Some mixers increment the counter while the track is still
             // starting. Give the new reserve time to reach the output.
             warmup = mode.outputMs * 48;
-            refills++;
+            if (priming) refills++;
         } else if (now - stableSince >= 20000 && !priming) {
             target = Math.max(mode.minMs, target - 8);
             stableSince = now;
@@ -101,8 +109,9 @@ final class QualityPcm {
         if (offset == block.length) {
             // The original Cinema path kept feeding a nonempty output queue.
             // A delayed underrun report alone should not start another refill.
-            if (mode == Mode.CINEMA && queue.depth() >= 4) underruns = out.underruns();
-            adapt(now, gapMs);
+            int depth = queue.depth();
+            if (mode == Mode.CINEMA && depth >= 4) underruns = out.underruns();
+            adapt(now, gapMs, depth);
             int need = priming ? (target * 48 + FRAMES - 1) / FRAMES : 1;
             int n = queue.poll(block, need);
             if (n < 0) throw new java.io.EOFException("Stream ended");
