@@ -63,6 +63,20 @@ class LeaseTests(unittest.TestCase):
             service.assert_not_called()
         self.assertFalse(app.lease_file("demo").exists())
 
+    def test_updated_companion_requires_fresh_pairing(self):
+        self.lease()
+        with patch.object(app, "properties", return_value={"ActiveState": "inactive"}), \
+                patch.object(app, "select_target", return_value=self.target), \
+                patch.object(app, "package_status", return_value="verified"):
+            self.assertTrue(app.inspect("demo")["resume"])
+            app.APK.write_bytes(b"updated apk")
+            state = app.inspect("demo")
+            self.assertTrue(state["verified"])
+            self.assertTrue(state["updated"])
+            self.assertFalse(state.get("resume"))
+            self.assertFalse(state["paired"])
+            self.assertGreater(state["expires"], 0)  # Can still revoke the old lease.
+
     def test_default_and_bounds(self):
         pair = app.Pairing()
         token = pair.pair(pair.code)

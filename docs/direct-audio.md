@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · 0.9.0
+# Audio streaming and remembered pairing · 0.9.1
 
 See the [Fire TV guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 

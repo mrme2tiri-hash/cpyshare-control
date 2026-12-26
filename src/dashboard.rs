@@ -16,6 +16,10 @@ pub(crate) const QUALITY: Profile = &[("MAX_SIZE", "1280"), ("MAX_FPS", "30"), (
 pub fn install_style() {
     let css = gtk::CssProvider::new();
     css.load_from_data("
+        .cpyshare-help > button { padding: 3px; min-width: 22px; min-height: 22px; }
+        .cpyshare-help > button label { min-width: 18px; min-height: 18px; padding: 0;
+            border: 1px solid alpha(currentColor, 0.65); border-radius: 50%; font-weight: bold; }
+        .cpyshare-help > button arrow { -gtk-icon-source: none; min-width: 0; min-height: 0; margin: 0; }
         .cpyshare-tabs button { min-width: 54px; padding: 5px 9px; }
         .cpyshare-choice button { background: transparent; box-shadow: none; padding: 2px 6px; }
         .cpyshare-choice button:hover { background-color: alpha(currentColor, 0.07); }
@@ -406,6 +410,11 @@ pub(crate) fn help(key: &str) -> gtk::MenuButton {
         .build();
     button.add_css_class("flat");
     button.add_css_class("circular");
+    button.add_css_class("cpyshare-help");
+    // A custom child suppresses GTK's menu arrow. Older GTK uses the CSS fallback.
+    if button.has_property("child") {
+        button.set_property("child", gtk::Label::new(Some("?")));
+    }
     button
 }
 

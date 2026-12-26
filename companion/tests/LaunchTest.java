@@ -54,7 +54,7 @@ public class LaunchTest {
 
     private static void checkScreen(MainActivity activity, String route, String theme) throws Exception {
         View root = activity.findViewById(android.R.id.content);
-        String status = route != null ? route + " link ready to pair" : "Start pairing on the PC over USB or Wi-Fi.";
+        String status = route != null ? route + " link ready to pair" : "Screen mirroring can work without phone controls.";
         // SessionStore reads on a worker thread and posts its result to the UI.
         long deadline = System.nanoTime() + 2_000_000_000L;
         while (find(root, status) == null && System.nanoTime() < deadline) {
@@ -65,7 +65,9 @@ public class LaunchTest {
         assertNotNull(status, find(root, status));
         assertNotNull(find(root, "Theme · " + theme));
         assertNotNull(find(root, "Audio streaming"));
-        assertEquals(route != null, find(root, "Pair").isEnabled());
+        assertNotNull(find(root, "Pairing required"));
+        if (route == null) assertNull(find(root, "Pair"));
+        else assertTrue(find(root, "Pair").isEnabled());
         ArrayList<View> warnings = new ArrayList<>();
         root.findViewsWithText(warnings, "someone else’s Wi-Fi", View.FIND_VIEWS_WITH_TEXT);
         assertEquals("Legacy 5555".equals(route) || "Unverified Wi-Fi".equals(route),
@@ -162,6 +164,77 @@ public class LaunchTest {
             state.put("server", true).put("installing", false);
             render.invoke(activity);
             assertFalse(button.isShown());
+        }
+    }
+
+    private static View awaitText(View root, String text) throws Exception {
+        long deadline = System.nanoTime() + 3_000_000_000L;
+        while (find(root, text) == null && System.nanoTime() < deadline) {
+            Thread.sleep(10);
+            ShadowLooper.idleMainLooper();
+        }
+        View match = find(root, text);
+        assertNotNull(text, match);
+        return match;
+    }
+
+    @Test public void oldBuildOffersPairingInsteadOfLoopingOnDeadLink() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        SessionStore.clear(c);
+        c.getSharedPreferences("session", Context.MODE_PRIVATE).edit().putString("data","legacy").commit();
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            View root = controller.get().findViewById(android.R.id.content);
+            awaitText(root, "Companion updated. Pair again to restore controls.");
+            assertNull(find(root, "Reconnecting…"));
+            assertNull(find(root, "Mirroring controls"));
+            assertNotNull(find(root, "Pairing required"));
+            assertNull(find(root, "Pair"));
+            controller.newIntent(new Intent(c, MainActivity.class)
+                    .putExtra("port", 40555).putExtra("fingerprint", "a".repeat(64)));
+            checkScreen(controller.get(), "USB", "System");
+        } finally { SessionStore.clear(c); }
+    }
+
+    @Test public void offlineRetryAndReturnToMirroringUseCurrentSession() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        // A malformed test pin fails locally, before a socket can connect.
+        SessionStore.save(c, 40555, "invalid", "first");
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            View root = controller.get().findViewById(android.R.id.content);
+            assertTrue(awaitText(root, "Retry controls").isEnabled());
+            assertNotNull(find(root, "Controls offline"));
+            assertNull(find(root, "Mirroring controls"));
+            assertTrue(SessionStore.current("first"));
+            controller.pause();
+            SessionStore.save(c, 40666, "invalid", "second");
+            controller.resume();
+            awaitText(root, "Retry controls");
+            java.lang.reflect.Field field = MainActivity.class.getDeclaredField("port");
+            field.setAccessible(true);
+            assertEquals(40666, field.getInt(controller.get()));
+            assertTrue(SessionStore.current("second"));
+            controller.newIntent(new Intent(c, MainActivity.class)
+                    .putExtra("port", 40777).putExtra("fingerprint", "b".repeat(64)));
+            checkScreen(controller.get(), "USB", "System");
+            assertNull(find(root, "Retry controls"));
+        } finally { SessionStore.clear(c); }
+    }
+
+    @Test @Config(qualifiers="w320dp-h640dp")
+    public void compactHelpKeepsTouchTargetAndButtonGaps() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            View root = controller.get().findViewById(android.R.id.content);
+            checkScreen(controller.get(), null, "System");
+            View badge = find(root, "?");
+            float density = root.getResources().getDisplayMetrics().density;
+            assertEquals(Math.round(48 * density), badge.getLayoutParams().width);
+            assertTrue(badge.getBackground() instanceof android.graphics.drawable.InsetDrawable);
+            android.graphics.Rect pad = new android.graphics.Rect();
+            badge.getBackground().getPadding(pad);
+            assertEquals(Math.round(13 * density), pad.left);
+            View faq = find(root, "FAQ & about");
+            assertEquals(Math.round(6 * density), ((android.view.ViewGroup.MarginLayoutParams)
+                    faq.getLayoutParams()).topMargin);
         }
     }
 

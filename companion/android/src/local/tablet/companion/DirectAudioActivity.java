@@ -407,9 +407,12 @@ public final class DirectAudioActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan();
             else requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
         });
-        input.addView(camera, dp(50), dp(50));
+        LinearLayout.LayoutParams cameraSize = new LinearLayout.LayoutParams(dp(50), dp(50));
+        cameraSize.setMarginStart(dp(6));
+        input.addView(camera, cameraSize);
         scanFeedback = text(connect, "", 14, accent);
         scanFeedback.setVisibility(View.GONE);
+        connect.setPadding(0, 0, 0, dp(6));
         heading(receiver, "Playback mode", "quality");
         LinearLayout options = box(receiver, true);
         latency = button(options, "Low latency", false, v -> choose(false));
@@ -462,7 +465,11 @@ public final class DirectAudioActivity extends Activity {
         });
         receiver.removeView(receive);
         connect.addView(receive);
-        connect.addView(via, SavedBridge.exists(this) ? 0 : -1, new LinearLayout.LayoutParams(-1,-2));
+        boolean first = SavedBridge.exists(this);
+        LinearLayout.LayoutParams group = new LinearLayout.LayoutParams(-1, -2);
+        if (first) group.bottomMargin = dp(6);
+        else group.topMargin = dp(6);
+        connect.addView(via, first ? 0 : -1, group);
         bridgeSection = via;
 
     }

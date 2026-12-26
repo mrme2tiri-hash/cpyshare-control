@@ -30,6 +30,7 @@ struct State {
     target: String,
     first: bool,
     update: bool,
+    updated: bool,
     detail: String,
 }
 
@@ -70,8 +71,12 @@ impl State {
         } else {
             format!("{} · {}", self.transport, self.endpoint)
         };
-        let instruction = if self.verified {
-            "Companion verified. Unlock the device to pair."
+        let instruction = if self.updated {
+            "Pairing required after update. Choose Pair device."
+        } else if self.resume {
+            "Choose Reconnect to restore controls."
+        } else if self.verified {
+            "Pairing required for phone controls. Unlock Android and choose Pair device."
         } else if self.update {
             "Update the companion to match this PC."
         } else {
@@ -198,7 +203,9 @@ impl Panel {
             .ok()
             .and_then(|v| v.format("%x %H:%M").ok())
             .unwrap_or_default();
-        self.lease.set_text(&if remembered {
+        self.lease.set_text(&if s.updated {
+            "The previous pairing cannot be reused with this APK.".into()
+        } else if remembered {
             format!(
                 "Remembered until {expiry}. Pausing keeps the original expiry. Forget ends access."
             )
@@ -591,6 +598,27 @@ mod tests {
                 assert_eq!(state.warning(), expected);
             }
         }
+    }
+
+    #[test]
+    fn installation_does_not_imply_a_live_control_connection() {
+        let mut state = State {
+            attached: true,
+            verified: true,
+            transport: "Unverified Wi-Fi".into(),
+            endpoint: "192.0.2.1:37113".into(),
+            ..State::default()
+        };
+        assert!(state.connection_text().contains("Pairing required"));
+        assert_eq!(state.warning(), UNKNOWN_WARNING);
+        state.updated = true;
+        assert!(state.connection_text().contains("Pair device"));
+        state.updated = false;
+        state.resume = true;
+        assert!(state.connection_text().contains("Reconnect"));
+        state.connected = true;
+        state.paired = true;
+        assert!(state.connection_text().starts_with("Paired"));
     }
 
     #[test]

@@ -902,9 +902,13 @@ def inspect(device):
             result["eligible"] = eligible(target)
             package = package_status(target.endpoint)
             if lease and package == "verified":
-                with contextlib.suppress(RuntimeError):
-                    check_resume(target)
-                    result["resume"] = True
+                if lease.get("apk") != hashlib.sha256(APK.read_bytes()).hexdigest():
+                    # Old credentials cannot be resumed after a companion update.
+                    result["updated"] = True
+                else:
+                    with contextlib.suppress(RuntimeError):
+                        check_resume(target)
+                        result["resume"] = True
             result.update(attached=True, transport=target.transport, target=target.key,
                           endpoint=target.endpoint if target.transport != "USB" else "",
                           first=target.first, verified=package == "verified", update=package == "update")

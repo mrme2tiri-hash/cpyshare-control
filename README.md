@@ -4,13 +4,15 @@ I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop to
 
 ![cpyshare control with a demo device](docs/cpyshare-control.png)
 
-## Finding controls in 0.9.0
+## Finding controls in 0.9.1
 
 On Linux, open **Preferences** in the main window. The back arrow returns to the session.
 
 - **Device settings** shows the selected device above **Profile**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
 - **General** holds app startup options, shared audio routes, extra tools and a searchable **Help** tab. Both audio tabs lead to the same PC bridge.
 - On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
+
+If Android shows **Pairing required**, unlock the phone, click **Device settings → Profile → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant phone controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).
 
 Select **?** beside a setting for an explanation. The FAQ works offline on both platforms.
 

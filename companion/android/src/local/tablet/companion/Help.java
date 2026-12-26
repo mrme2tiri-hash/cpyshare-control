@@ -23,13 +23,26 @@ final class Help {
     static void question(Activity a, LinearLayout row, String key, int color) {
         Button b = new Button(a);
         b.setText("?");
-        b.setTextSize(18);
+        // Keep the 48 dp touch target, but draw a compact ring inside it.
+        float density = a.getResources().getDisplayMetrics().density;
+        int inset = Math.round(13 * density);
+        int stroke = Math.max(1, Math.round(density));
+        b.setTextSize(14);
+        b.setSingleLine(true);
+        b.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_DIP);
+        b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
         b.setTextColor(color);
         android.graphics.drawable.GradientDrawable badge = new android.graphics.drawable.GradientDrawable();
-        badge.setColor((color & 0x00ffffff) | 0x17000000);
+        badge.setColor(android.graphics.Color.TRANSPARENT);
+        badge.setStroke(stroke, color);
         badge.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-        b.setBackground(badge);
-        b.setOnFocusChangeListener((v,focus) -> badge.setStroke(focus ? 4 : 0, color));
+        b.setBackground(new android.graphics.drawable.InsetDrawable(badge, inset));
+        b.setStateListAnimator(null);
+        b.setOnFocusChangeListener((v,focus) -> {
+            badge.setStroke(focus ? stroke * 2 : stroke, color);
+            badge.setColor(focus ? (color & 0x00ffffff) | 0x22000000 : android.graphics.Color.TRANSPARENT);
+        });
         b.setContentDescription("Help · " + key);
         b.setOnClickListener(v -> {
             load(a);
@@ -38,7 +51,7 @@ final class Help {
             new AlertDialog.Builder(a).setTitle(t[1]).setMessage(t[2])
                     .setPositiveButton("OK", null).setNeutralButton("FAQ", (d,i) -> faq(a)).show();
         });
-        int size = Math.round(48 * a.getResources().getDisplayMetrics().density);
+        int size = Math.round(48 * density);
         b.setPadding(0,0,0,0);
         row.addView(b, size, size);
     }
@@ -90,7 +103,7 @@ final class Help {
         });
         AlertDialog dialog = new AlertDialog.Builder(a).setTitle("Frequently asked questions")
                 .setView(body).setPositiveButton("Close",null).setNeutralButton("About",(d,i) ->
-                    new AlertDialog.Builder(a).setTitle("cpyshare control · 0.9.0")
+                    new AlertDialog.Builder(a).setTitle("cpyshare control · 0.9.1")
                     .setMessage("Built with scrcpy, Android Debug Bridge, adblib, ZXing and Audio Share.\n\ngithub.com/mrme2tiri-hash/cpyshare-control")
                     .setPositiveButton("OK",null).show()).show();
         dialog.getWindow().setLayout(-1, (int)(a.getResources().getDisplayMetrics().heightPixels * .86));

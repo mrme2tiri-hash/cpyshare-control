@@ -15,9 +15,31 @@ import javax.crypto.spec.GCMParameterSpec;
 /** Restore only this running PC session, including after Android reclaims the process. */
 final class SessionStore {
     private static final String ALIAS = "cpyshare-companion.session";
-    private static String[] cached;
+    private static volatile String[] cached;
+    static boolean hasCachedSession() { return cached != null; }
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("session", Context.MODE_PRIVATE);
+    }
+
+    private static long version(Context context) {
+        try {
+            return context.getPackageManager().getPackageInfo(context.getPackageName(), 0).getLongVersionCode();
+        } catch (android.content.pm.PackageManager.NameNotFoundException missing) {
+            return -1;
+        }
+    }
+
+    // The PC binds a lease to the APK. Earlier builds stored no version.
+    static synchronized boolean previousBuild(Context context) {
+        SharedPreferences store = prefs(context);
+        return store.contains("data") && store.getLong("build", -2) != version(context);
+    }
+
+    // Another MainActivity can receive a new pairing while this one is behind
+    // Audio streaming. Never send commands with that older activity's token.
+    static boolean current(String token) {
+        String[] session = cached;
+        return session == null ? token == null : session[2].equals(token);
     }
 
     private static SecretKey key() throws Exception {
@@ -44,7 +66,7 @@ final class SessionStore {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key());
             byte[] data = cipher.doFinal(String.join(" ", cached).getBytes(StandardCharsets.US_ASCII));
-            prefs(context).edit().putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
+            prefs(context).edit().putLong("build", version(context)).putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
                     .putString("data", Base64.encodeToString(data, Base64.NO_WRAP)).apply();
         } catch (Exception unavailable) {
             // Keep a memory-only session if the device's keystore is unavailable.
@@ -53,6 +75,10 @@ final class SessionStore {
 
     static synchronized String[] load(Context context) {
         if (cached != null) return cached;
+        if (previousBuild(context)) {
+            clear(context);
+            return null;
+        }
         SharedPreferences store = prefs(context);
         if (!store.contains("data")) return null;
         try {

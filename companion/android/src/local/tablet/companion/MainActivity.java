@@ -93,14 +93,15 @@ public final class MainActivity extends Activity {
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private LinearLayout pairing, controls;
+    private LinearLayout pairing, pairingActions, controls;
+    private TextView pairingSteps;
     private EditText code;
     private TextView webcamHint, floorHint, transport, title, summary, message, audioStatus, videoSettings, soundSettings, serverStatus, networkWarning;
     private String launchTransport = "";
-    private Button pair, paste, recover, editVideo, editAudio, forget, installAudio, installWebcam;
+    private Button retry, pair, paste, recover, editVideo, editAudio, forget, installAudio, installWebcam;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
     private final Map<String, Button> choices = new LinkedHashMap<>();
-    private int port, generation;
+    private int port, generation, failures;
     private boolean busy, polling, online;
     private String token, fingerprint;
     private JSONObject state;
@@ -244,7 +245,10 @@ public final class MainActivity extends Activity {
         b.setMinWidth(dp(60));
         b.setMinimumWidth(dp(60));
         b.setOnClickListener(action);
-        row.addView(b, new LinearLayout.LayoutParams(-1, dp(48)));
+        b.setMinHeight(dp(48));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        if (row.getOrientation() == LinearLayout.VERTICAL && row.getChildCount() > 0) lp.topMargin = dp(6);
+        row.addView(b, lp);
         return b;
     }
 
@@ -303,7 +307,7 @@ public final class MainActivity extends Activity {
             return insets;
         });
         LinearLayout body = box(null, false);
-        body.setPadding(dp(18), dp(28), dp(18), dp(32));
+        body.setPadding(dp(16), dp(12), dp(16), dp(24));
         scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
         scroll.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, h) -> {
             int width = Math.min(dp(560), c - a - v.getPaddingLeft() - v.getPaddingRight());
@@ -321,7 +325,7 @@ public final class MainActivity extends Activity {
         appearance = button(header, "Theme · " + THEMES[themeChoice], v -> chooseTheme());
         appearance.setTextColor(accent);
         appearance.setBackground(shape(soft, 12));
-        appearance.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(48)));
+        appearance.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         title = label(body, "Mirroring", 28, ink, true);
         button(body, "Audio streaming", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
         summary = label(body, "", 16, muted, false);
@@ -329,7 +333,18 @@ public final class MainActivity extends Activity {
         networkWarning.setVisibility(View.GONE);
         message = label(body, "", 15, errorColor, false);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        message.setVisibility(View.GONE);
+        message.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                message.setVisibility(s.length() == 0 ? View.GONE : View.VISIBLE);
+            }
+            public void afterTextChanged(android.text.Editable s) {}
+        });
 
+        retry = button(body, "Retry controls", v -> {
+            if (!busy && !polling) command("status");
+        });
         forget = button(body, "Forget this session", v -> {
             dialog = new AlertDialog.Builder(this).setTitle("Forget this session?")
                     .setMessage("This stops audio playback on this device. On the PC, disconnect the old session and choose Pair device over USB or Wi-Fi.")
@@ -337,8 +352,8 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("Forget", (d, which) -> endSession()).show();
         });
         pairing = box(body, true);
-        label(pairing, "Pair with your PC", 20, ink, true);
-        label(pairing, "On Linux choose Device settings → Profile → Pair device.", 15, muted, false);
+        label(pairing, "Pairing required", 20, ink, true);
+        pairingSteps = label(pairing, "", 15, muted, false);
         code = new EditText(this);
         code.setHint("Pairing code");
         code.setTextColor(ink);
@@ -356,9 +371,9 @@ public final class MainActivity extends Activity {
             return true;
         });
         pairing.addView(code);
-        LinearLayout actions = line(pairing);
-        paste = half(actions, "Paste code", v -> pasteCode());
-        pair = half(actions, "Pair", v -> submitCode());
+        pairingActions = line(pairing);
+        paste = half(pairingActions, "Paste code", v -> pasteCode());
+        pair = half(pairingActions, "Pair", v -> submitCode());
         summary.setFocusableInTouchMode(true);
 
         controls = box(body, false);
@@ -424,7 +439,8 @@ public final class MainActivity extends Activity {
         }
         // Android 11+ needs the window's decor view before looking up the insets controller.
         styleBars();
-        begin(getIntent());
+        // An older activity recreated after pairing must not replay its old launch.
+        begin(bundle != null && SessionStore.hasCachedSession() ? new Intent() : getIntent());
     }
 
     private LinearLayout line(LinearLayout parent) {
@@ -534,6 +550,18 @@ public final class MainActivity extends Activity {
         if (intent.hasExtra("port")) {
             setIntent(intent);
             begin(intent);
+        } else if (intent.getBooleanExtra("pcControls", false)) {
+            refreshControls();
+        }
+    }
+
+    private void refreshControls() {
+        if (busy) return;
+        if (!SessionStore.current(token)) {
+            // Do not replay old ADB launch extras or clear the newer session.
+            begin(new Intent());
+        } else if (token != null && !online && !polling) {
+            command("status");
         }
     }
 
@@ -543,6 +571,7 @@ public final class MainActivity extends Activity {
         if (dialog != null) dialog.dismiss();
         busy = true;
         polling = online = false;
+        failures = 0;
         token = null;
         state = null;
         port = 0;
@@ -556,6 +585,7 @@ public final class MainActivity extends Activity {
         String pin = intent.getStringExtra("fingerprint");
         boolean launch = launchPort >= 35000 && launchPort < 55000 && pin != null && pin.matches("[0-9a-f]{64}");
         worker.execute(() -> {
+            boolean updated = SessionStore.previousBuild(getApplicationContext());
             String[] saved = SessionStore.load(getApplicationContext());
             boolean restore = saved != null && (!launch || (launchPort == Integer.parseInt(saved[0]) && pin.equals(saved[1])));
             if (launch && !restore) SessionStore.clear(getApplicationContext());
@@ -578,7 +608,9 @@ public final class MainActivity extends Activity {
                                 : "unverified".equals(route) ? "Unverified Wi-Fi"
                                 : "wifi".equals(route) ? "Wi-Fi" : "USB";
                     }
-                    summary.setText(launch ? launchTransport + " link ready to pair" : "Start pairing on the PC over USB or Wi-Fi.");
+                    summary.setText(launch ? launchTransport + " link ready to pair"
+                            : updated ? "Companion updated. Pair again to restore controls."
+                            : "Screen mirroring can work without phone controls.");
                 }
                 render();
             });
@@ -615,7 +647,7 @@ public final class MainActivity extends Activity {
         SessionStore.clear(getApplicationContext());
         stopService(new Intent(this, SpeakerService.class));
         title.setText("Mirroring");
-        summary.setText("Session ended. Choose Pair device on the PC.");
+        summary.setText("The PC control session ended.");
         message.setText("");
         render();
     }
@@ -628,8 +660,19 @@ public final class MainActivity extends Activity {
 
     private void render() {
         boolean paired = token != null;
-        forget.setVisibility(paired && !online && !polling ? View.VISIBLE : View.GONE);
-        pairing.setVisibility(paired ? View.GONE : View.VISIBLE);
+        boolean offline = paired && !online && failures > 0;
+        retry.setVisibility(offline ? View.VISIBLE : View.GONE);
+        retry.setEnabled(!busy && !polling);
+        forget.setVisibility(offline ? View.VISIBLE : View.GONE);
+        pairing.setVisibility(paired || (busy && port == 0) ? View.GONE : View.VISIBLE);
+        if (!paired) {
+            pairingSteps.setText(port == 0
+                    ? "On the PC, select this device and open Device settings → Profile → Pair device. "
+                            + "The eight-digit code field will appear here."
+                    : "Enter the eight-digit code shown on your PC, then tap Pair.");
+            pairingActions.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
+            code.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
+        }
         controls.setVisibility(paired && state != null ? View.VISIBLE : View.GONE);
         pair.setEnabled(!busy && port != 0);
         paste.setEnabled(!busy && port != 0);
@@ -637,8 +680,8 @@ public final class MainActivity extends Activity {
         pair.setText(busy && port != 0 ? "Pairing…" : "Pair");
         appearance.setEnabled(!busy);
         String route = paired && state != null ? state.optString("transport") : launchTransport;
-        transport.setText(!paired ? "PAIRING" : online && state != null
-                ? "cpyshare control  ·  " + route : "Reconnecting…");
+        transport.setText(!paired ? (port != 0 ? launchTransport : busy ? "Checking…" : "Not paired") : online && state != null
+                ? "cpyshare control  ·  " + route : offline ? "Controls offline" : "Reconnecting…");
         boolean legacy = "Legacy 5555".equals(route);
         boolean warn = legacy || "Unverified Wi-Fi".equals(route);
         networkWarning.setVisibility(warn ? View.VISIBLE : View.GONE);
@@ -724,8 +767,10 @@ public final class MainActivity extends Activity {
     private void request(String text, String cmd) {
         boolean poll = "status".equals(cmd);
         if (busy || (poll && polling)) return;
-        if (poll) polling = true;
-        else {
+        if (poll) {
+            polling = true;
+            retry.setEnabled(false);
+        } else {
             busy = true;
             message.setText("");
             render();
@@ -742,6 +787,12 @@ public final class MainActivity extends Activity {
                     if (session != generation) return;
                     if (poll) polling = false;
                     else busy = false;
+                    if (token != null && !SessionStore.current(token)) {
+                        begin(new Intent());
+                        return;
+                    }
+                    if (poll && failures > 0) message.setText("");
+                    failures = 0;
                     online = true;
                     if (data.has("token")) {
                         hideKeyboard();
@@ -764,12 +815,23 @@ public final class MainActivity extends Activity {
                     if (session != generation) return;
                     if (poll) polling = false;
                     else busy = false;
+                    if (token != null && !SessionStore.current(token)) {
+                        begin(new Intent());
+                        return;
+                    }
                     if (error instanceof Link.Rejected && ((Link.Rejected)error).expired) {
                         endSession();
                         return;
-                    } else if (token != null && !(error instanceof Link.Rejected)) {
+                    } else if (token != null && (poll || !(error instanceof Link.Rejected))) {
                         online = false;
-                        summary.setText("Reconnecting over USB or Wi-Fi… Choose Reconnect or Pair device on the PC.");
+                        failures++;
+                        String cause = error instanceof java.net.SocketTimeoutException
+                                ? "The PC took too long to reply."
+                                : error instanceof Link.Rejected ? "The PC could not load controls."
+                                : error instanceof javax.net.ssl.SSLHandshakeException ? "Could not verify the PC session."
+                                : "The control connection is unavailable.";
+                        summary.setText(cause + " Mirroring can still work. On the PC, open Device settings → Profile "
+                                + "and choose Reconnect. If you see Pair device, pairing is required.");
                         if (!poll) message.setText("Reply lost. Check the setting after reconnection.");
                     } else {
                         String detail = error instanceof Link.Rejected ? error.getMessage()
@@ -787,13 +849,19 @@ public final class MainActivity extends Activity {
         int count;
         public void run() {
             if (online) startMixer(); else if (mixing) stopMixer();
-            if (!busy && !polling && token != null && count++ % 4 == 0) command("status");
+            if (!busy && !polling && token != null && count++ % (failures < 3 ? 4 : 20) == 0) command("status");
             renderAudio();
             ui.postDelayed(this, 500);
         }
     };
 
-    @Override protected void onResume() { super.onResume(); if (isFinishing()) return; resumed = true; tick.run(); }
+    @Override protected void onResume() {
+        super.onResume();
+        if (isFinishing()) return;
+        resumed = true;
+        refreshControls();
+        tick.run();
+    }
     @Override protected void onPause() { resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
         generation++;
