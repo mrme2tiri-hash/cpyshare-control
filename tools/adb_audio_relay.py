@@ -164,6 +164,84 @@ def speakers(peer, route):
     return bool(choice[0])
 
 
+STATE = Path.home() / ".config/cpyshare-control/bridge.json"
+UNIT = "cpyshare-bridge.service"
+
+
+def device_id(serial):
+    identity = connect.digest("bridge", connect.identity(serial))
+    if not identity:
+        raise ValueError("This device has no stable identity. Use a one-time bridge.")
+    return identity
+
+
+def verify_source(config):
+    serial = config["serial"]
+    if serial not in connect.online() and serial.endswith(":5555") and private(serial[:-5]):
+        connect.run("adb", "connect", serial, timeout=4)
+    if serial not in connect.online() or device_id(serial) != config["identity"]:
+        raise ValueError("Wake and authorize the saved TV. Check its address.")
+
+
+def remember(peer, config):
+    # A QR is only an enrollment ticket. The durable secret travels inside TLS.
+    token = secrets.token_bytes(16)
+    peer.sendall(b"PAIR" + token)
+    peer.settimeout(8)
+    if connect.receive(peer, 1) != b"\x01":
+        raise ValueError("The listener did not save the bridge.")
+    STATE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=STATE.parent, mode="w") as out:
+        json.dump(dict(config, secret=token.hex()), out)
+        out.flush()
+        try:
+            os.link(out.name, STATE)
+        except FileExistsError:
+            raise ValueError("Forget the existing bridge before pairing another phone.")
+    try:
+        connect.run("systemctl", "--user", "enable", "--now", UNIT)
+    except Exception:
+        STATE.unlink(missing_ok=True)
+        raise
+
+
+def saved_server(executable):
+    config = json.loads(STATE.read_text())
+    tls, _, _ = connect.credentials(config)
+    if not private(config["address"]):
+        raise ValueError("Invalid saved LAN address.")
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((config["address"], config["port"]))
+        listener.listen(2)
+        while STATE.exists():
+            try:
+                with accept(listener, tls, config["secret"]) as peer:
+                    action = connect.receive(peer, 1)
+                    if action == b"\x02":
+                        STATE.unlink(missing_ok=True)
+                        peer.sendall(b"OK")
+                        return
+                    if action not in (b"\x00", b"\x01"):
+                        continue
+                    verify_source(config)
+                    relay(peer, config["serial"], executable, bool(action[0]))
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+                continue
+
+
+def show_tv(serial, invite):
+    # Keep one-time invites out of host process arguments and journals.
+    command = "am start -n local.tablet.companion/.BridgeQrActivity --es invite " + invite
+    try:
+        result = subprocess.run(["adb", "-s", serial, "shell", "-T"], input=command+"\n",
+                                timeout=6, capture_output=True, text=True)
+        if result.returncode or "Error" in result.stdout + result.stderr:
+            raise RuntimeError()
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        print("TV unavailable. Update the TV companion or use the PC invite.", flush=True)
+
+
 def watch_window():
     os.read(0, 1)
     os.kill(os.getpid(), signal.SIGTERM)
@@ -176,14 +254,30 @@ def main():
     parser.add_argument("--route", choices=["ask", "phone", "both", "pc"], default="phone")
     parser.add_argument("--gui", action="store_true")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--remember", action="store_true")
+    parser.add_argument("--show-tv", action="store_true")
+    parser.add_argument("--serve", action="store_true")
+    parser.add_argument("--forget", action="store_true")
     args = parser.parse_args()
     os.environ["PATH"] = str(Path.home() / ".local/lib/cpyshare-control/bin") + os.pathsep + os.environ["PATH"]
+    if args.forget:
+        connect.run("systemctl", "--user", "disable", "--now", UNIT, timeout=12)
+        STATE.unlink(missing_ok=True)
+        return
+    if args.serve:
+        os.environ["ADB"] = shutil.which("adb") or "adb"
+        saved_server(shutil.which("scrcpy") or "scrcpy")
+        return
     if args.list:
         addresses = []
         with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError, ValueError):
             interfaces = json.loads(connect.run("ip", "-j", "-4", "addr", "show", "up"))
             addresses = [a["local"] for i in interfaces for a in i["addr_info"] if private(a["local"])]
-        print(json.dumps({"devices": sorted(connect.online()), "addresses": addresses}))
+        devices = []
+        with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
+            devices = sorted(connect.online())
+        print(json.dumps({"devices": devices, "addresses": addresses,
+                          "saved": json.loads(STATE.read_text())["serial"] if STATE.exists() else None}))
         return
     if args.gui:
         threading.Thread(target=watch_window, daemon=True).start()
@@ -212,12 +306,17 @@ def main():
         finally:
             stop(proc)
         return
-    tls, pin, _ = connect.credentials()
+    if args.remember and (args.route != "ask" or STATE.exists()):
+        raise ValueError("Choose Let Android choose speakers and forget any previous bridge.")
+    identity = device_id(args.serial) if args.remember else None
+    tls, pin, material = connect.credentials()
     secret = secrets.token_hex(16)
     with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((str(addr), 0))
         listener.listen(1)
-        prefix = "cpyb" if args.route == "ask" else "cpy1"
+        port = listener.getsockname()[1]
+        prefix = "cpyr" if args.remember else "cpyb" if args.route == "ask" else "cpy1"
         invite = f"{prefix}/{addr}/{listener.getsockname()[1]}/{pin}/{secret}"
         print("Private invite for one receiver, valid for two minutes. Keep it secret.")
         print("The TV output may mute while streaming. Stop any previous capture first.")
@@ -229,9 +328,13 @@ def main():
                 print("QR " + base64.b64encode(png).decode(), flush=True)
         if shutil.which("qrencode") and sys.stdout.isatty():
             subprocess.run(["qrencode", "-t", "UTF8"], input=invite.encode("ascii"), check=False)
+        if args.show_tv:
+            show_tv(args.serial, invite)
         peer = accept(listener, tls, secret)
     with peer:
         local = speakers(peer, args.route)
+        if args.remember:
+            remember(peer, dict(material, address=addr, port=port, serial=args.serial, identity=identity))
         print("Playing on Android + PC." if local else "Playing on Android.", flush=True)
         relay(peer, args.serial, executable, local)
 

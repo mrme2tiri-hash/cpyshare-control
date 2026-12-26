@@ -16,7 +16,7 @@ import java.net.InetSocketAddress;
 import java.net.SocketTimeoutException;
 import javax.net.ssl.SSLSocket;
 
-/** Independent of ADB, scrcpy, Audio Share and the remote-control session. */
+/** Independent of PC Audio Share and the remote-control session. */
 public final class DirectAudioService extends Service {
     static final String CHANNEL = "direct-audio";
     static volatile boolean active;
@@ -227,6 +227,8 @@ public final class DirectAudioService extends Service {
         refreshPeers();
         boolean send = !receiving;
         boolean reconnect = !additional && intent.getBooleanExtra("saved", false);
+        boolean bridge = intent.getBooleanExtra("savedBridge", false);
+        String tv = intent.getStringExtra("tvAddress");
         int minutes = additional ? 0 : intent.getIntExtra("minutes", 0);
         new Thread(() -> {
             audioPriority();
@@ -234,8 +236,14 @@ public final class DirectAudioService extends Service {
             try {
                 AudioInvite saved = reconnect ? AudioPair.load(this, send) : null;
                 if (send) sendAudio(peer, minutes, saved);
-                else {
-                    AudioInvite code = reconnect ? saved : new AudioInvite(intent.getStringExtra("invite"));
+                else if (tv != null) {
+                    try (Socket socket = new Socket()) {
+                        peer.connection = socket;
+                        if (!stopped && !peer.closed)
+                            LocalAdb.listen(this, tv, socket, input -> playPcm(peer, input));
+                    }
+                } else {
+                    AudioInvite code = bridge ? SavedBridge.load(this) : reconnect ? saved : new AudioInvite(intent.getStringExtra("invite"));
                     if (code.minutes != minutes) throw new IOException("Unexpected pairing request");
                     receiveAudio(peer, code, reconnect, intent.getBooleanExtra("pcSpeakers", false));
                 }
@@ -243,6 +251,8 @@ public final class DirectAudioService extends Service {
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
             } catch (Exception error) {
                 result = peer.connected ? "Device disconnected."
+                        : tv != null ? "Wake the TV, check ADB debugging and authorize this phone. Android 11+ required."
+                        : bridge ? "Check that the PC is signed in, the TV is awake and both addresses are unchanged."
                         : reconnect ? "Saved connection failed. Check Wi-Fi and expiry or pair again."
                         : minutes > 0 ? "Pairing failed. Check Wi-Fi and device storage."
                         : send ? "Check Wi-Fi and Android capture permission."
@@ -443,10 +453,18 @@ public final class DirectAudioService extends Service {
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);
             client.startHandshake();
+            if (invite.bridge) client.setSoTimeout(25000);
             if (reconnect && AudioPair.expiry(this, false) == 0) throw new IOException("Expired");
             client.getOutputStream().write(invite.request());
             if (invite.bridge) client.getOutputStream().write(speakers ? 1 : 0);
             DataInputStream input = new DataInputStream(client.getInputStream());
+            if (invite.enroll) {
+                if (input.readInt() != 0x50414952) throw new IOException("Missing bridge pairing");
+                byte[] token = new byte[16];
+                input.readFully(token);
+                SavedBridge.save(this, invite, token);
+                client.getOutputStream().write(1);
+            }
             if (invite.minutes > 0) {
                 if (input.readInt() != 0x50414952) throw new IOException("Missing pairing response");
                 byte[] token = new byte[16];
@@ -455,84 +473,89 @@ public final class DirectAudioService extends Service {
                 client.getOutputStream().write(1);
             }
             if (input.readInt() != 0x50434d31) throw new IOException("Invalid format");
-            AudioTrack track = SpeakerService.openTrack(QualityPcm.MAX_FRAMES);
-            try {
-                ListeningPcm.Output output = new ListeningPcm.Output() {
-                    public int write(byte[] pcm, int bytes) {
-                        return track.write(pcm, 0, bytes, AudioTrack.WRITE_NON_BLOCKING);
-                    }
-                    public int underruns() { return track.getUnderrunCount(); }
-                    public void setBufferFrames(int frames) { track.setBufferSizeInFrames(frames); }
-                    public void start() { track.play(); }
-                    public void flush() { track.flush(); }
-                    public void pause() { track.pause(); }
-                };
-                ListeningPcm player = new ListeningPcm(output);
-                byte[] data = new byte[LivePcm.BLOCK_BYTES];
-                connected(peer);
-                new Thread(() -> readNetwork(peer, input), "direct-read-" + peer.index).start();
-                long nextStats = 0, epoch = publishedEpoch;
-                float gain = 1f;
-                boolean previous = quality, movie = cinema, priming = true;
-                int lastUnderruns = output.underruns();
-                while (!stopped && !peer.closed) {
-                    long current = publishedEpoch;
-                    boolean selected = cinema;
-                    if (epoch != current || movie != selected) {
-                        track.pause();
-                        track.flush();
-                        peer.queue.clear();
-                        player = new ListeningPcm(output);
-                        movie = selected;
-                        priming = true;
-                        epoch = current;
-                        nextStats = 0;
-                    }
-                    int bytes = peer.queue.poll(data, movie && priming ? PcmQueue.CINEMA_PRIME : 1);
-                    if (bytes < 0) throw new EOFException("Stream ended");
-                    if (bytes == 0 || paused || epoch != publishedEpoch || movie != cinema) continue;
-                    float volume = (ready | (1 << peer.index)) == 3 ? 0.5f : 1f;
-                    if (gain != volume) { track.setVolume(volume); gain = volume; }
-                    long now = SystemClock.elapsedRealtime();
-                    boolean mode = quality;
-                    if (movie) {
-                        // The independent reader absorbs bursts while AudioTrack paces writes.
-                        player.process(data, channels, reduceClicks);
-                        if (priming) {
-                            track.setBufferSizeInFrames(1152);
-                            writeCinema(track, data);
-                            track.play();
-                            priming = false;
-                            lastUnderruns = output.underruns();
-                        } else {
-                            writeCinema(track, data);
-                            int underruns = output.underruns();
-                            if (underruns > lastUnderruns && peer.queue.depth() < 4) {
-                                track.pause();
-                                priming = true;
-                            }
-                            lastUnderruns = underruns;
-                        }
-                    } else player.play(data, now, mode, channels, reduceClicks);
-                    if (mode != previous || now >= nextStats) {
-                        previous = mode;
-                        String metrics = "Network · " + peer.arrivals.summary()
-                                + " · Queue " + Math.round(peer.queue.depth() * 128 / 48f)
-                                + " ms · Lost frames " + peer.queue.droppedFrames()
-                                + "\nOutput · " + Math.round(track.getBufferSizeInFrames() / 48f)
-                                + " ms · Underruns " + output.underruns()
-                                + (!movie && mode ? " · Dropped frames " + player.droppedFrames() : "")
-                                + (reduceClicks ? " · Samples smoothed " + player.repaired() : "");
-                        main.post(() -> {
-                            if (stopped || peer.closed) return;
-                            peer.stats = metrics;
-                            refreshPeers();
-                        });
-                        nextStats = now + 1000;
-                    }
-                }
-            } finally { track.release(); }
+            if (invite.bridge) client.setSoTimeout(6000);
+            playPcm(peer, input);
         }
+    }
+
+    private void playPcm(Peer peer, DataInputStream input) throws Exception {
+        AudioTrack track = SpeakerService.openTrack(QualityPcm.MAX_FRAMES);
+        try {
+            ListeningPcm.Output output = new ListeningPcm.Output() {
+                public int write(byte[] pcm, int bytes) {
+                    return track.write(pcm, 0, bytes, AudioTrack.WRITE_NON_BLOCKING);
+                }
+                public int underruns() { return track.getUnderrunCount(); }
+                public void setBufferFrames(int frames) { track.setBufferSizeInFrames(frames); }
+                public void start() { track.play(); }
+                public void flush() { track.flush(); }
+                public void pause() { track.pause(); }
+            };
+            ListeningPcm player = new ListeningPcm(output);
+            byte[] data = new byte[LivePcm.BLOCK_BYTES];
+            connected(peer);
+            new Thread(() -> readNetwork(peer, input), "direct-read-" + peer.index).start();
+            long nextStats = 0, epoch = publishedEpoch;
+            float gain = 1f;
+            boolean previous = quality, movie = cinema, priming = true;
+            int lastUnderruns = output.underruns();
+            while (!stopped && !peer.closed) {
+                long current = publishedEpoch;
+                boolean selected = cinema;
+                if (epoch != current || movie != selected) {
+                    track.pause();
+                    track.flush();
+                    peer.queue.clear();
+                    player = new ListeningPcm(output);
+                    movie = selected;
+                    priming = true;
+                    epoch = current;
+                    nextStats = 0;
+                }
+                int bytes = peer.queue.poll(data, movie && priming ? PcmQueue.CINEMA_PRIME : 1);
+                if (bytes < 0) throw new EOFException("Stream ended");
+                if (bytes == 0 || paused || epoch != publishedEpoch || movie != cinema) continue;
+                float volume = (ready | (1 << peer.index)) == 3 ? 0.5f : 1f;
+                if (gain != volume) { track.setVolume(volume); gain = volume; }
+                long now = SystemClock.elapsedRealtime();
+                boolean mode = quality;
+                if (movie) {
+                    // The independent reader absorbs bursts while AudioTrack paces writes.
+                    player.process(data, channels, reduceClicks);
+                    if (priming) {
+                        track.setBufferSizeInFrames(1152);
+                        writeCinema(track, data);
+                        track.play();
+                        priming = false;
+                        lastUnderruns = output.underruns();
+                    } else {
+                        writeCinema(track, data);
+                        int underruns = output.underruns();
+                        if (underruns > lastUnderruns && peer.queue.depth() < 4) {
+                            track.pause();
+                            priming = true;
+                        }
+                        lastUnderruns = underruns;
+                    }
+                } else player.play(data, now, mode, channels, reduceClicks);
+                if (mode != previous || now >= nextStats) {
+                    previous = mode;
+                    String metrics = "Network · " + peer.arrivals.summary()
+                            + " · Queue " + Math.round(peer.queue.depth() * 128 / 48f)
+                            + " ms · Lost frames " + peer.queue.droppedFrames()
+                            + "\nOutput · " + Math.round(track.getBufferSizeInFrames() / 48f)
+                            + " ms · Underruns " + output.underruns()
+                            + (!movie && mode ? " · Dropped frames " + player.droppedFrames() : "")
+                            + (reduceClicks ? " · Samples smoothed " + player.repaired() : "");
+                    main.post(() -> {
+                        if (stopped || peer.closed) return;
+                        peer.stats = metrics;
+                        refreshPeers();
+                    });
+                    nextStats = now + 1000;
+                }
+            }
+        } finally { track.release(); }
     }
 
     @Override public void onDestroy() {

@@ -20,16 +20,19 @@ if (( $# )); then echo "Usage: ./build.sh (one APK for Android and TV)" >&2; exi
 # https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
 zxing=../third_party/zxing-core-3.5.3.jar
 echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum -c -
+adb=../third_party/adblib-1.3.jar
+echo "09cc65b6c457e54f796ebd262aa663a94d84ec13b983cf6f8dd84b29a2416c2e  $adb" | sha256sum -c -
+echo "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536  android/assets/scrcpy-server.jar" | sha256sum -c -
 mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/classes" "$work/dex"
-javac -classpath "$zxing" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
+javac -classpath "$zxing:$adb" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
 classes=("$work"/classes/local/tablet/companion/*.class)
-"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "$zxing"
+"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "$zxing" "$adb"
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
 "$tools/aapt2" link "$work/res.zip" -A android/assets -I "$platform" --manifest "$manifest" -o "$work/base.apk"
-zip -qj "$work/base.apk" "$work/dex/classes.dex" ../LICENSE ../NOTICE
+zip -qj "$work/base.apk" "$work/dex/classes.dex" ../LICENSE ../NOTICE ../third_party/adblib-LICENSE ../third_party/scrcpy-LICENSE
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 # Keep the development signing key off Git and reuse it for local updates.
 keys="${XDG_DATA_HOME:-$HOME/.local/share}/cpyshare-control"

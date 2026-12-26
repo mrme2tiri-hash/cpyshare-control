@@ -1,4 +1,4 @@
-# Direct audio and remembered pairing · 0.7.0 test build
+# Direct audio and remembered pairing · 0.8.0 test build
 
 See the [Fire TV guide](../companion/tv/README.md) for Direct audio and PC controls, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -9,18 +9,19 @@ See the [Fire TV guide](../companion/tv/README.md) for Direct audio and PC contr
 | Android → Linux, including an audio-only mirror | On Linux turn **Video and input** off, **Play audio** on, then **Start** | Existing scrcpy and authorized ADB |
 | Android → Linux on the local network | **Direct audio** on Android, **Receive Android audio over Wi-Fi** on Linux | Companion on the source, Linux app with pacat |
 | Android → Android directly | **Direct audio** on both | Companion on both devices, no PC required |
-| Fire TV → Termux on Android (experimental) | [Audio-only setup on phone](termux-audio.md) | Android 11+ TV and authorized ADB on a trusted private network |
-| Linux → Android | **Preferences → Share → Audio Share** | Paired companion and optional Audio Share server |
+| TV → phone via ADB | **Direct audio → ADB audio → On this device** | Android 11+ TV with authorized port 5555 on trusted Wi-Fi |
+| TV → Linux → phone | [PC audio bridge](../companion/tv/README.md#pc-audio-bridge) | Authorized TV and Linux PC. Optionally remember one phone until revoked. |
+| Linux → Android | **Preferences → Audio → Audio Share** | Paired companion and optional Audio Share server |
 
 The new direct stream runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.
 
 ## Test direct audio
 
-1. Install the matching companion APK on each Android device (Android 10 or later). Use **Preferences → Share → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
+1. Install the matching companion APK on each Android device (Android 10 or later). Use **Preferences → Pairing → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
 2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
 3. On the source, select **Direct audio · Send or receive → Start sharing audio**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
 4. Scan the QR using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
-5. On another Android device open **Direct audio** and scan or paste under **Receive from Android**. Select **Quality**, **Low latency** or **Cinema**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
+5. On another Android device open **Direct audio** and scan or paste under **Playback**. Select **Quality**, **Low latency** or **Cinema**. On Linux expand **Preferences → Audio → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
 6. Start a local media track that permits playback capture. Use the Android **Stop direct audio** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 
 Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. Each new stream requires fresh Android consent. One-time invites remain the default. No automatic forwarding, background discovery or PC control is enabled.
@@ -49,7 +50,7 @@ Click the pencil beside the selected device on Linux. Enter a unique display nam
 
 ## Remember a PC control pairing
 
-1. On Linux open **Preferences → Share**. Use USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
+1. On Linux open **Preferences → Pairing**. Use USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
 2. Set **Remember pairing (minutes)** before selecting **Pair device**. Zero keeps session-only behavior. Select 1–10,080 minutes for a fixed lease of up to seven days. Complete the normal eight-digit PIN exchange. Check the expiry displayed on both devices.
 3. Choose **Pause link** to close the connection and retain the lease. Reopen Linux, select the same device, unlock Android and click **Reconnect**. Reconnecting never extends the original expiry. A PC restart also permits this manual reconnect. There is no automatic audio capture or automatic grant of ADB access.
 4. Choose **Forget pairing** on Linux to revoke early, even while offline. After expiry, device removal, APK change, loss of Android app data or a missing Android Keystore credential, pair again. Use **Forget pairing** first if a previous lease is still listed. A given Android installation remembers one PC session at a time.

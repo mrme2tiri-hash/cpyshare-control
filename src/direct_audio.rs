@@ -117,6 +117,7 @@ fn helper() -> Command {
 
 #[derive(serde::Deserialize)]
 struct Sources {
+    saved: Option<String>,
     devices: Vec<String>,
     addresses: Vec<String>,
 }
@@ -126,7 +127,7 @@ pub fn bridge() -> gtk::Expander {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     panel.set_child(Some(&body));
     let hint = gtk::Label::builder().wrap(true).xalign(0.).label(
-        "Wake your TV or Android device and authorize ADB. Stop other captures of this source first. The TV may mute. ADB on port 5555 is unencrypted. Use only a private network you trust. Keep this window open.").build();
+        "Wake your TV or Android device and authorize ADB. Stop other captures of this source first. The TV may mute. ADB on port 5555 is unencrypted. Use only a private network you trust. Keep open for the initial stream.").build();
     body.append(&hint);
     let form = gtk::Box::new(gtk::Orientation::Vertical, 6);
     body.append(&form);
@@ -145,13 +146,34 @@ pub fn bridge() -> gtk::Expander {
     let ip = gtk::Entry::builder()
         .placeholder_text("PC LAN IPv4 address")
         .build();
+    let remember = gtk::CheckButton::with_label("Remember one phone until revoked");
+    let show_tv = gtk::CheckButton::with_label("Show private QR on TV companion");
+    let forget = gtk::Button::with_label("Revoke saved bridge");
+    forget.set_visible(false);
     let address = ip.clone();
-    route.connect_changed(move |r| address.set_sensitive(r.active_id().as_deref() != Some("pc")));
+    let options = (remember.clone(), show_tv.clone());
+    route.connect_changed(move |r| {
+        let id = r.active_id();
+        let remote = id.as_deref() != Some("pc");
+        address.set_sensitive(remote);
+        options.0.set_sensitive(id.as_deref() == Some("ask"));
+        options.1.set_sensitive(remote);
+    });
     form.append(&refresh);
     form.append(&source);
     form.append(&route);
     form.append(&gtk::Label::new(Some("PC address for Android listeners")));
     form.append(&ip);
+    form.append(&show_tv);
+    form.append(&remember);
+    let note = gtk::Label::builder().wrap(true).xalign(0.).label(
+        "The first phone to connect can start TV audio until revoked. Keep the code private. Showing it on TV over legacy ADB exposes it to network eavesdroppers.").build();
+    remember
+        .bind_property("active", &note, "visible")
+        .sync_create()
+        .build();
+    form.append(&note);
+    form.append(&forget);
     let status = gtk::Label::builder().wrap(true).xalign(0.).build();
     let start = gtk::Button::with_label("Start bridge");
     body.append(&start);
@@ -165,6 +187,28 @@ pub fn bridge() -> gtk::Expander {
     let value = secret.clone();
     copy.connect_clicked(move |b| b.clipboard().set_text(&value.borrow()));
 
+    let renew = refresh.downgrade();
+    let message = status.clone();
+    forget.connect_clicked(move |b| {
+        let (button, refresh, status) = (b.clone(), renew.clone(), message.clone());
+        button.set_sensitive(false);
+        glib::spawn_future_local(async move {
+            let ok = gtk::gio::spawn_blocking(|| {
+                helper().arg("--forget").status().is_ok_and(|s| s.success())
+            })
+            .await;
+            button.set_sensitive(true);
+            if matches!(ok, Ok(true)) {
+                if let Some(refresh) = refresh.upgrade() {
+                    refresh.emit_clicked();
+                }
+            } else {
+                status.set_text("Could not revoke. Check the user service.");
+            }
+        });
+    });
+    let revoke = forget.clone();
+    let persist = remember.clone();
     let fields = (
         source.clone(),
         ip.clone(),
@@ -173,6 +217,7 @@ pub fn bridge() -> gtk::Expander {
     );
     refresh.connect_clicked(move |b| {
         let (source, ip, status, start) = fields.clone();
+        let (forget, remember) = (revoke.clone(), persist.clone());
         let button = b.clone();
         button.set_sensitive(false);
         if let Some(s) = start.upgrade() {
@@ -192,20 +237,28 @@ pub fn bridge() -> gtk::Expander {
             let previous = source.active_text();
             source.remove_all();
             if let Ok(Some(list)) = result {
+                forget.set_visible(list.saved.is_some());
+                remember.set_visible(list.saved.is_none());
+                if let Some(serial) = &list.saved {
+                    remember.set_active(false);
+                    forget.set_label(&format!("Revoke bridge · {serial}"));
+                }
                 for serial in &list.devices {
                     source.append(Some(serial), serial);
                 }
                 if list.devices.len() == 1 {
                     source.set_active(Some(0));
                 } else {
-                    source.set_active_id(previous.as_deref());
+                    source.set_active_id(previous.as_deref().or(list.saved.as_deref()));
                 }
                 if ip.text().is_empty()
                     && let Some(addr) = list.addresses.first()
                 {
                     ip.set_text(addr);
                 }
-                status.set_text(if list.devices.is_empty() {
+                status.set_text(if list.saved.is_some() {
+                    "Saved. On your phone, open Direct audio → Listen via saved PC bridge."
+                } else if list.devices.is_empty() {
                     "No authorized source. Connect with adb, then refresh."
                 } else {
                     "Select the source and verify the PC address."
@@ -233,7 +286,10 @@ pub fn bridge() -> gtk::Expander {
             return;
         }
         let Some(serial)=source.active_text() else {status.set_text("Select an authorized source first."); return;};
-        let Ok(mut child)=helper().arg("--gui").arg(format!("--serial={serial}"))
+        let mut cmd=helper();
+        if remember.is_visible() && remember.is_sensitive() && remember.is_active(){cmd.arg("--remember");}
+        if show_tv.is_sensitive() && show_tv.is_active(){cmd.arg("--show-tv");}
+        let Ok(mut child)=cmd.arg("--gui").arg(format!("--serial={serial}"))
             .arg(format!("--route={}",route.active_id().unwrap()))
             .arg(format!("--bind={}",ip.text().trim()))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() else {
@@ -251,6 +307,7 @@ pub fn bridge() -> gtk::Expander {
             let _=child.wait();
         });
         let weak=b.downgrade();
+        let refresh=refresh.downgrade();
         let (pipe,status,form,secret,qr,copy)=(Rc::downgrade(&pipe),status.clone(),form.clone(),secret.clone(),qr.clone(),copy.clone());
         let mut failed=false;
         glib::timeout_add_local(Duration::from_millis(150),move ||{
@@ -262,7 +319,7 @@ pub fn bridge() -> gtk::Expander {
             };
             loop {
                 match rx.try_recv(){
-                    Ok(line) if line.starts_with("cpy1/") || line.starts_with("cpyb/")=>{
+                    Ok(line) if line.starts_with("cpy1/") || line.starts_with("cpyb/") || line.starts_with("cpyr/")=>{
                         *secret.borrow_mut()=line;
                         copy.set_visible(true);
                         status.set_text("In Direct audio, scan or paste this private invite within two minutes and tap Listen.");
@@ -278,6 +335,7 @@ pub fn bridge() -> gtk::Expander {
                         failed=line.starts_with("Error ");
                         status.set_text(&line);
                     }
+                    Ok(line) if line.starts_with("TV unavailable")=>status.set_text(&line),
                     Ok(_)=>(),
                     Err(std::sync::mpsc::TryRecvError::Empty)=>return glib::ControlFlow::Continue,
                     Err(_)=>{
@@ -286,7 +344,7 @@ pub fn bridge() -> gtk::Expander {
                         form.set_sensitive(true);
                         b.set_sensitive(true);
                         b.set_label("Start bridge");
-                        if !failed {status.set_text("Bridge ended.");}
+                        if !failed && let Some(refresh)=refresh.upgrade(){refresh.emit_clicked();}
                         return glib::ControlFlow::Break;
                     }
                 }

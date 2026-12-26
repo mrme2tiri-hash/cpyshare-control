@@ -24,4 +24,4 @@ chmod 755 audio-share-server-cmd/bin/as-cmd
 audio-share-server-cmd/bin/as-cmd --version
 mv -f audio-share-server-cmd/LICENSE "$dest/LICENSE"
 mv -f audio-share-server-cmd/bin/as-cmd "$dest/as-cmd"
-echo "Installed Audio Share $version. Open cpyshare control → Preferences → Share to start it."
+echo "Installed Audio Share $version. Open cpyshare control → Preferences → Audio to start it."

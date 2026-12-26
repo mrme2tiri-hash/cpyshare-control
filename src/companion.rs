@@ -202,7 +202,7 @@ pub fn remember(id: &str, usb: &str, digest: &str) -> io::Result<()> {
             .devices
             .iter_mut()
             .find(|p| p.id == id && p.id == store.active_device)
-            .ok_or_else(|| io::Error::other("Selected device changed. Reopen Share."))?;
+            .ok_or_else(|| io::Error::other("Selected device changed. Reopen Pairing."))?;
         if device.settings.get("USB").map_or("", String::as_str) != usb
             || device
                 .settings

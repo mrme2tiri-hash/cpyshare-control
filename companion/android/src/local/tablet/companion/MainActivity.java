@@ -333,7 +333,7 @@ public final class MainActivity extends Activity {
         });
         pairing = box(body, true);
         label(pairing, "Pair with your PC", 20, ink, true);
-        label(pairing, "Connect over USB or Wireless debugging. On the PC, select Preferences → Share → Pair device. Copy the eight digits and paste them here.", 15, muted, false);
+        label(pairing, "Connect over USB or Wireless debugging. On the PC, select Preferences → Pairing → Pair device. Copy the eight digits and paste them here.", 15, muted, false);
         code = new EditText(this);
         code.setHint("Pairing code");
         code.setTextColor(ink);
@@ -362,13 +362,9 @@ public final class MainActivity extends Activity {
         new Toggle(session, "Session", "mirror");
         recover = button(session, "Restart scrcpy for this device", v -> command("recover"));
 
-        LinearLayout stream = box(controls, true);
-        label(stream, "Streaming", 19, ink, true);
-        label(stream, "Presets change video for this device only. Its video window may reopen.", 14, muted, false);
-        optionRow(stream, "preset", "Latency", "Quality");
-
         LinearLayout capture = box(controls, true);
         label(capture, "Video", 19, ink, true);
+        optionRow(capture, "preset", "Latency", "Quality");
         new Toggle(capture, "Video and input", "video");
         videoSettings = label(capture, "", 14, muted, false);
         editVideo = button(capture, "Edit video settings", v -> editStream(false));
@@ -378,18 +374,6 @@ public final class MainActivity extends Activity {
         new Toggle(capture, "Fullscreen", "fullscreen");
         new Toggle(capture, "Borderless", "borderless");
         label(capture, "Cursor ON shows the Android pointer. Fullscreen takes priority over Borderless.", 14, muted, false);
-
-        label(capture, "Camera settings restart an active webcam. The mirror stays open.", 14, muted, false);
-        new Toggle(capture, "Webcam", "webcam");
-        webcamHint = label(capture, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.", 14, muted, false);
-        installWebcam = button(capture, "Install Webcam on PC", v -> command("webcam.install"));
-        new Toggle(capture, "PC preview · 20 s", "preview");
-        LinearLayout camera = box(capture, false);
-        fold(capture, "Camera settings", camera);
-        optionRow(camera, "camera", "Front", "Back");
-        optionRow(camera, "rotate", "0°", "90°", "180°", "270°");
-        new Toggle(camera, "Mirror left/right", "reflect");
-        new Toggle(camera, "Flip top/bottom", "flip");
 
         LinearLayout sound = box(controls, true);
         label(sound, "Audio", 19, ink, true);
@@ -402,7 +386,6 @@ public final class MainActivity extends Activity {
         deviceVolume = new Channel(sound, "device", "Device → PC");
         soundSettings = label(sound, "", 14, muted, false);
         editAudio = button(sound, "Edit audio settings", v -> editStream(true));
-        new Toggle(sound, "Microphone", "mic");
         label(sound, "Audio Share", 19, ink, true);
         serverStatus = label(sound, "", 14, muted, false);
         installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
@@ -410,6 +393,23 @@ public final class MainActivity extends Activity {
         new Toggle(sound, "PC → device", "audio");
         audioStatus = label(sound, "", 14, muted, false);
         shareVolume = new Channel(sound, "share", "PC → device");
+
+        LinearLayout peripherals = box(controls, true);
+        label(peripherals, "Mic & camera", 19, ink, true);
+        new Toggle(peripherals, "Microphone", "mic");
+        label(peripherals, "Camera settings restart an active webcam. The mirror stays open.", 14, muted, false);
+        new Toggle(peripherals, "Webcam", "webcam");
+        webcamHint = label(peripherals, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.", 14, muted, false);
+        installWebcam = button(peripherals, "Install Webcam on PC", v -> command("webcam.install"));
+        new Toggle(peripherals, "PC preview · 20 s", "preview");
+        LinearLayout camera = box(peripherals, false);
+        fold(peripherals, "Camera settings", camera);
+        optionRow(camera, "camera", "Front", "Back");
+        optionRow(camera, "rotate", "0°", "90°", "180°", "270°");
+        new Toggle(camera, "Mirror left/right", "reflect");
+        new Toggle(camera, "Flip top/bottom", "flip");
+
+
         setContentView(scroll);
         if (DirectAudioActivity.isTV(this)) {
             scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((old, current) -> {

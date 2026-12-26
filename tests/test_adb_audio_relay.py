@@ -53,3 +53,50 @@ class TestRelay(unittest.TestCase):
         self.assertTrue(relay.private("172.16.0.1"))
         for addr in ("127.0.0.1", "0.0.0.0", "172.32.0.1", "8.8.8.8"):
             self.assertFalse(relay.private(addr))
+
+    def test_enrollment_uses_separate_secret_and_private_file(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        peer = Mock()
+        peer.recv.return_value = b"\x01"
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(relay, "STATE", Path(directory) / "bridge.json") as state, \
+                patch.object(relay.connect, "run") as run:
+            relay.remember(peer, {"serial": "fixture"})
+            data = json.loads(state.read_text())
+            self.assertEqual(0o600, state.stat().st_mode & 0o777)
+            self.assertEqual(32, len(data["secret"]))
+            peer.sendall.assert_called_once_with(b"PAIR" + bytes.fromhex(data["secret"]))
+            with self.assertRaises(ValueError):
+                relay.remember(peer, {"serial": "other"})
+            self.assertEqual(data, json.loads(state.read_text()))
+            run.assert_called_once_with("systemctl", "--user", "enable", "--now", relay.UNIT)
+
+    def test_no_saved_access_without_ack_or_service(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(relay, "STATE", Path(directory) / "bridge.json") as state, \
+                patch.object(relay.connect, "run", side_effect=RuntimeError("unavailable")) as run:
+            peer = Mock()
+            peer.recv.return_value = b"\x00"
+            with self.assertRaises(ValueError):
+                relay.remember(peer, {})
+            run.assert_not_called()
+            peer.recv.return_value = b"\x01"
+            with self.assertRaises(RuntimeError):
+                relay.remember(peer, {})
+            self.assertFalse(state.exists())
+
+    def test_rejects_different_tv_at_saved_address(self):
+        with patch.object(relay.connect, "online", return_value={"192.168.10.2:5555"}), \
+                patch.object(relay, "device_id", return_value="other"):
+            with self.assertRaises(ValueError):
+                relay.verify_source({"serial":"192.168.10.2:5555", "identity":"original"})
+
+    def test_tv_handoff_uses_only_selected_device_and_no_invite_in_host_argv(self):
+        with patch.object(relay.subprocess, "run", return_value=Mock(returncode=0, stdout="", stderr="")) as run:
+            relay.show_tv("fixture", "cpyr/ticket")
+            self.assertEqual(["adb", "-s", "fixture", "shell", "-T"], run.call_args.args[0])
+            self.assertIn(".BridgeQrActivity --es invite cpyr/ticket", run.call_args.kwargs["input"])

@@ -1,6 +1,6 @@
-# cpyshare control 0.7.0 · Fire TV and Android
+# cpyshare control 0.8.0 · Fire TV and Android
 
-Use the **same APK on both devices**. TVs open **Direct audio** by default. Phones and tablets open **PC controls**. Tap the other screen’s name to switch. In Direct audio, change **Open Direct audio at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
+Use the **same APK on both devices**. TVs open **Direct audio** by default. Phones and tablets open **PC controls**. Tap the other screen’s name to switch. In Direct audio, expand **Extra · App preferences** and change **Open Direct audio at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
 ## Upgrade
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.7.0 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.8.0 source. Open **Preferences → Pairing**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.7.0.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.8.0.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the phone for later
 
-1. Install 0.7.0 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.8.0 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the phone scan the new code, tap **Listen** and confirm **Save and listen**. This saves one sender on the phone and one receiver on the TV. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the TV and approve Android’s capture request. On the phone tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Forget receiver** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -61,7 +61,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Test capture on the TV
 
-In **Send to Android or Linux**, open **Capture · Standard** before starting. The TV remembers your selection. Stop and start sharing to change capture modes. Android still requires permission. You can reuse an unexpired saved connection.
+In **Android capture**, open **Capture · Standard** before starting. The TV remembers your selection. Stop and start sharing to change capture modes. Android still requires permission. You can reuse an unexpired saved connection.
 
 | TV setting | Request to Android | What changes |
 | --- | --- | --- |
@@ -101,25 +101,37 @@ Phone-only controls work during playback. These settings persist on this receive
 | Network, per source | Intervals over 25 ms between received blocks, maximum gap, current queue depth and frames lost to local queue overflow. These numbers include sender stalls and scheduling delays. They do not measure Wi-Fi packet loss. |
 | Output | Android buffer size, underruns, Quality spill-buffer drops and optional filter edits. Local processing counters can restart after pause or Cinema changes. |
 
-The app keeps counters in memory. It does not record clips. Clean TV speakers can coexist with distorted playback capture. If only Prime Video crackles and timing counters stay steady, try an available stereo audio track. Neither a channel difference nor a high jump count proves the cause.
+During playback choose **Show diagnostics** to view the counters. The app keeps counters in memory. It does not record clips. Clean TV speakers can coexist with distorted playback capture. If only Prime Video crackles and timing counters stay steady, try an available stereo audio track. Neither a channel difference nor a high jump count proves the cause.
 
 ## If the TV closes the app
 
 Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is optional and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
 
-## Experimental Termux fallback without a PC
+## ADB audio on the phone (experimental)
 
-On the phone select **Direct audio → Receive from Android → Fire TV audio via Termux**. The [Termux guide](../../docs/termux-audio.md) explains how to play audio directly on your phone via an authorized Fire TV running Android 11 or later. Leave the direct stream stopped. Only use legacy ADB on a private network you control. The TV can mute its speakers. App-specific restrictions may still apply.
+Wake an Android 11+ TV, enable ADB debugging and connect both devices to your own trusted network. On your phone choose **Direct audio → ADB audio → On this device**. Enter the TV’s private IPv4 address, tap **Listen** and approve the phone on the TV. The phone remembers the last address and stores its ADB identity in its private app directory. Revoke debugging authorizations on the TV to remove that trust. ADB grants broad device access and port 5555 is unencrypted.
+
+The phone uploads the bundled scrcpy 5.0.1 server and requests raw audio only. It needs no PC or TV APK. The TV can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods. If this fails, try the PC route below.
 
 ## PC audio bridge
 
 This route uses scrcpy on Linux to capture one authorized Android 11+ source. The TV needs no companion APK. Its speakers may mute. The bridge sends only this source, leaving the PC desktop mix and Audio Share settings alone.
 
 1. Wake and unlock the TV. Stop any previous scrcpy capture of that source. On trusted private Wi-Fi, connect with `adb connect TV_IP:5555`, approve on the TV and verify `adb devices` shows **device**. Legacy ADB traffic is unencrypted.
-2. Install `qrencode` for QR display (`sudo dnf install qrencode` on Fedora), or copy the private invite. In Linux open **Preferences → Share → PC audio bridge**. Select the authorized source. Verify the PC address is on the phone’s LAN. Allow the phone to reach the invite’s TCP port through the PC firewall.
+2. Install `qrencode` for QR display (`sudo dnf install qrencode` on Fedora), or copy the private invite. In Linux open **Preferences → Audio → PC audio bridge**. Select the authorized source. Verify the PC address is on the phone’s LAN. Allow the phone to reach the invite’s TCP port through the PC firewall.
 3. Choose **PC speakers only** for local playback without a listener. **Android only** and **Android + PC speakers** fix the destination on Linux. **Let Android choose speakers** lets the listener decide at connection time. Select **Start bridge** and leave this window open.
 4. For Android playback open **Direct audio** on the phone. Scan or paste the invitation and tap **Listen** within two minutes. A single listener gets a pinned TLS stream. Anyone with the invitation and network access can claim it first, so keep it private.
 5. Use **Stop bridge** when finished. Disconnect ADB and disable TV debugging when no longer needed.
+
+### Show the QR on the TV and remember a phone
+
+Update the TV and phone with the same APK. Before starting on Linux choose **Let Android choose speakers**. Turn on **Show private QR on TV companion** to display the one-time invite on the TV. Turn on **Remember one phone until revoked** for repeat use. Anyone who obtains the enrollment invite first can claim access. The TV handoff uses the selected ADB transport, which can expose the invite on legacy Wi-Fi. Only use a trusted network. Leave TV display off for a PC-only QR.
+
+Scan once, tap **Listen**, approve saving and choose speakers. Close the TV code with Back. Keep the PC window open for the initial stream. Stop playback on the phone, then use **Direct audio → Listen via saved PC bridge** for later sessions, even with the PC app closed. The PC must be awake with the user service running. The TV must be awake and authorized. Use stable LAN addresses. If an address changes, revoke and pair again.
+
+Linux enables the user service `cpyshare-bridge.service`. It waits for the saved phone’s TLS connection before starting capture, checks the TV identity and can reconnect to the saved private ADB address on port 5555. The phone stores a separate credential protected by Android Keystore. Neither the normal PC control lease nor a timed Android pairing grants this access.
+
+Use **Revoke bridge** on Linux or **Forget bridge** on the phone after stopping playback. If the PC was unreachable, revoke on Linux too. Revocation does not remove ADB authorizations on the TV.
 
 ### Terminal alternative
 

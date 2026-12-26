@@ -114,7 +114,7 @@ impl Presets {
     }
 }
 
-fn presets(status: &gtk::Label) -> (gtk::Box, gtk::Box) {
+fn presets(status: &gtk::Label) -> (gtk::Box, gtk::Box, gtk::Box) {
     let buttons = Presets {
         name: label("Preset"),
         latency: gtk::ToggleButton::with_label("Latency"),
@@ -123,7 +123,7 @@ fn presets(status: &gtk::Label) -> (gtk::Box, gtk::Box) {
     buttons.quality.set_group(Some(&buttons.latency));
     buttons.name.set_hexpand(true);
     buttons.sync();
-    let (advanced, entries) = crate::settings_box(status, &buttons);
+    let (advanced, audio_settings, entries) = crate::settings_box(status, &buttons);
     let choices = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     choices.add_css_class("linked");
     for (button, values) in [(&buttons.latency, LATENCY), (&buttons.quality, QUALITY)] {
@@ -139,7 +139,7 @@ fn presets(status: &gtk::Label) -> (gtk::Box, gtk::Box) {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.append(&buttons.name);
     row.append(&choices);
-    (row, advanced)
+    (row, advanced, audio_settings)
 }
 
 fn connection_hint(device: &profiles::DeviceProfile) -> String {
@@ -377,6 +377,7 @@ fn preferences(
     status: &gtk::Label,
     devices: &DeviceControls,
     advanced: &gtk::Box,
+    audio_settings: &gtk::Box,
 ) -> gtk::Box {
     let body = column(6);
     let tabs = gtk::Stack::new();
@@ -390,6 +391,9 @@ fn preferences(
     body.append(&tabs);
 
     let device = column(15);
+    let (companion, pc_audio) = crate::audio_share::panels();
+    device.append(&companion);
+    device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     device.append(&devices.add);
     device.append(&crate::usb_start::controls(id));
     device.append(&label("USB takes priority and prepares port 5555. Without USB, the last working Wi-Fi address is tried first."));
@@ -398,9 +402,9 @@ fn preferences(
     warning.add_css_class("warning");
     device.append(&warning);
     device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    device.append(&crate::login_row());
+
     device.append(&devices.remove);
-    tabs.add_titled(&page(&device), Some("device"), "Device");
+    tabs.add_titled(&page(&device), Some("device"), "Pairing");
 
     let stream = column(14);
     let window = group();
@@ -419,11 +423,15 @@ fn preferences(
     });
     stream.append(&window);
     stream.append(&label("Fullscreen takes priority over Borderless. For an external mirror, choose Restart video on the main panel to apply these settings."));
+    let audio = column(14);
+    audio.append(&crate::direct_audio::bridge());
+    audio.append(&crate::direct_audio::receiver());
+    audio.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let volumes = label("Audio volume and levels");
     volumes.add_css_class("heading");
-    stream.append(&volumes);
+    audio.append(&volumes);
     let silence = crate::mixer::Silence::default();
-    stream.append(&crate::mixer::panel(id.to_owned(), silence.clone()));
+    audio.append(&crate::mixer::panel(id.to_owned(), silence.clone()));
     let sound = group();
     item(
         &sound,
@@ -432,21 +440,26 @@ fn preferences(
     );
     let (floor, info) = crate::volume_floor::controls(id, status, silence);
     item(&sound, "", &floor);
-    stream.append(&sound);
-    stream.append(&info);
-    stream.append(&label("Duplicate audio ON keeps sound on Android 13+ too. Choose OFF for PC-only sound or if an app blocks duplication. Video stays on."));
-    let heading = label("Streaming settings");
+    audio.append(&sound);
+    audio.append(&info);
+    audio.append(&label("Duplicate audio ON keeps sound on Android 13+ too. Choose OFF for PC-only sound or if an app blocks duplication. Video stays on."));
+    audio.append(audio_settings);
+    audio.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    audio.append(&pc_audio);
+    tabs.add_titled(&page(&audio), Some("audio"), "Audio");
+    let heading = label("Video settings");
     heading.add_css_class("heading");
     stream.append(&heading);
     stream.append(advanced);
-    tabs.add_titled(&page(&stream), Some("stream"), "Stream");
+    tabs.add_titled(&page(&stream), Some("stream"), "Video");
 
     let capture = column(14);
     capture.append(&crate::mic_meter::row());
     capture.append(&crate::webcam_controls::controls(status));
-    tabs.add_titled(&page(&capture), Some("capture"), "Capture");
-    tabs.add_titled(&page(&crate::audio_share::panel()), Some("share"), "Share");
-    tabs.add_titled(&page(&diagnostics(status)), Some("tools"), "Tools");
+    tabs.add_titled(&page(&capture), Some("capture"), "Mic & camera");
+    let extra = diagnostics(status);
+    extra.prepend(&crate::login_row());
+    tabs.add_titled(&page(&extra), Some("tools"), "Extra");
     body
 }
 
@@ -588,6 +601,12 @@ pub fn show(app: &adw::Application) {
         });
         dialog.present();
     });
+    let add = gtk::Button::from_icon_name("list-add-symbolic");
+    add.set_tooltip_text(Some("Add device…"));
+    add.add_css_class("flat");
+    let dialog = devices.add.clone();
+    add.connect_clicked(move |_| dialog.emit_clicked());
+    picker_row.append(&add);
     picker_row.append(&rename);
     picker_row.append(&remove);
     identity.append(&picker_row);
@@ -628,7 +647,7 @@ pub fn show(app: &adw::Application) {
 
     body.append(&hint);
 
-    let (preset, advanced) = presets(&status);
+    let (preset, advanced, audio_settings) = presets(&status);
     let list = group();
     let preset_row = item(&list, "power-profile-performance-symbolic", &preset);
     let video_row = item(
@@ -662,7 +681,7 @@ pub fn show(app: &adw::Application) {
     }
     body.append(&capture);
     pages.add_named(
-        &preferences(&device.id, &status, &devices, &advanced),
+        &preferences(&device.id, &status, &devices, &advanced, &audio_settings),
         Some("preferences"),
     );
 

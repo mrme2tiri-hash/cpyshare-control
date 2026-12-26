@@ -1,0 +1,112 @@
+package local.tablet.companion;
+
+import android.content.Context;
+import android.util.Base64;
+import com.tananaev.adblib.*;
+import java.io.*;
+import java.net.*;
+import java.nio.*;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+/** An explicit, authorized legacy ADB connection to one private TV. Audio only. */
+final class LocalAdb {
+    static InetAddress address(String host) throws IOException {
+        if (!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException("Enter the TV IPv4 address");
+        InetAddress ip = InetAddress.getByName(host);
+        if (!ip.isSiteLocalAddress() || !host.equals(ip.getHostAddress()))
+            throw new IOException("Use a private TV address");
+        return ip;
+    }
+
+    private static synchronized AdbCrypto identity(Context c) throws Exception {
+        File priv = new File(c.getNoBackupFilesDir(), "tv-adb.key");
+        File pub = new File(c.getNoBackupFilesDir(), "tv-adb.pub");
+        AdbBase64 encoder = bytes -> Base64.encodeToString(bytes, Base64.NO_WRAP);
+        if (priv.exists() && pub.exists()) return AdbCrypto.loadAdbKeyPair(encoder, priv, pub);
+        AdbCrypto key = AdbCrypto.generateAdbKeyPair(encoder);
+        key.saveAdbKeyPair(priv, pub);
+        return key;
+    }
+
+    static byte[] header(String tag, int value) {
+        return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+                .put(tag.getBytes(StandardCharsets.US_ASCII)).putInt(value).array();
+    }
+
+    private static void upload(Context c, AdbConnection adb, String path) throws Exception {
+        try (AdbStream sync = adb.open("sync:");
+             InputStream jar = c.getAssets().open("scrcpy-server.jar")) {
+            byte[] name = (path + ",33152").getBytes(StandardCharsets.US_ASCII);
+            sync.write(header("SEND", name.length));
+            sync.write(name);
+            byte[] data = new byte[4088];
+            int count;
+            while ((count = jar.read(data)) > 0) {
+                sync.write(ByteBuffer.allocate(count + 8).put(header("DATA", count)).put(data, 0, count).array());
+            }
+            sync.write(header("DONE", (int)(System.currentTimeMillis() / 1000)));
+            byte[] response = new byte[4];
+            new DataInputStream(reader(sync)).readFully(response);
+            if (!"OKAY".equals(new String(response, StandardCharsets.US_ASCII))) throw new IOException("Upload failed");
+            sync.write(header("QUIT", 0));
+        }
+    }
+
+    private static InputStream reader(AdbStream stream) {
+        return new InputStream() {
+            byte[] packet = new byte[0];
+            int offset;
+            public int read(byte[] out, int start, int count) throws IOException {
+                if (count == 0) return 0;
+                while (offset == packet.length) {
+                    try { packet = stream.read(); offset = 0; }
+                    catch (InterruptedException stopped) { throw new InterruptedIOException(); }
+                }
+                int len = Math.min(count, packet.length - offset);
+                System.arraycopy(packet, offset, out, start, len);
+                offset += len;
+                return len;
+            }
+            public int read() throws IOException {
+                byte[] b = new byte[1];
+                read(b, 0, 1);
+                return b[0] & 255;
+            }
+        };
+    }
+
+    interface Player { void play(DataInputStream audio) throws Exception; }
+
+    static void listen(Context c, String host, Socket socket, Player player) throws Exception {
+        socket.connect(new InetSocketAddress(address(host), 5555), 5000);
+        socket.setTcpNoDelay(true);
+        socket.setSoTimeout(60000);
+        try (AdbConnection adb = AdbConnection.create(socket, identity(c))) {
+            if (!adb.connect(55, TimeUnit.SECONDS, false)) throw new IOException("Authorize this phone");
+            socket.setSoTimeout(12000);
+            String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
+            String path = "/data/local/tmp/cpyshare-" + id + ".jar";
+            upload(c, adb, path);
+            String command = "shell:CLASSPATH=" + path
+                    + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
+                    + " tunnel_forward=true video=false control=false audio_source=output audio_codec=raw"
+                    + " raw_stream=true cleanup=false power_on=false; rm -f " + path;
+            try (AdbStream shell = adb.open(command)) {
+                for (int attempt = 0; attempt < 60 && !shell.isClosed(); attempt++) {
+                    Thread.sleep(100);
+                    AdbStream audio;
+                    try { audio = adb.open("localabstract:scrcpy_" + id); }
+                    catch (ConnectException waiting) { continue; }
+                    try (AdbStream active = audio) {
+                        DataInputStream input = new DataInputStream(reader(active));
+                        player.play(input);
+                    }
+                    return;
+                }
+                throw new IOException("TV audio unavailable");
+            }
+        }
+    }
+}

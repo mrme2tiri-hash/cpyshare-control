@@ -7,12 +7,12 @@ The cause of the difference is unknown.
 ## Choose a setting for each device
 
 1. Connect the device and select it in cpyshare control. Start playback with
-   **Play audio** and **Preferences → Stream → Duplicate audio** on.
+   **Play audio** and **Preferences → Audio → Duplicate audio** on.
 2. Play a local song continuously. Lower Android media volume to zero.
    If the PC keeps playing, leave **Keep volume above 0** off. This is the default.
 3. If both go silent, check that **Device → PC** is active and its Linux
    playback volume is above zero. Enable **Keep volume above 0** in
-   **Preferences → Stream** on Linux or **Audio → Device → PC** in the
+   **Preferences → Audio** on Linux or **Audio → Device → PC** in the
    paired companion only if some sound from the device is acceptable.
    Both switches control the same saved preference for this device.
 4. To stop the workaround, turn it off while the device is connected.
@@ -45,7 +45,7 @@ limit. Stopping the session and starting it again resets the limit.
   An audible signal at zero needs no workaround.
 
 The notification never changes a setting. Paused media can also be silent.
-When **Stream** is open, an inline hint may appear after three checks at zero if the
+When **Audio** is open, an inline hint may appear after three checks at zero if the
 selected device has a silent playback meter and a positive PC playback volume.
 The hint waits for you to choose **Enable**.
 A missing meter, a muted PC stream or an unreadable volume cannot trigger it.

@@ -18,7 +18,7 @@ BINARIES = (
     "cpyshare-audio-share", "cpyshare-uninstall",
 )
 UNITS = (
-    "cpyshare-companion.service", "cpyshare-audio-share.service",
+    "cpyshare-bridge.service", "cpyshare-companion.service", "cpyshare-audio-share.service",
     "cpyshare-scrcpy.service", "cpyshare-scrcpy@.service", "cpyshare-usb@.service",
     "cpyshare-mic@.service", "cpyshare-webcam@.service",
 )
@@ -75,6 +75,7 @@ def user_files(home, runtime, purge):
     lib = home / ".local/lib/cpyshare-control"
     paths = [home / ".local/bin" / name for name in BINARIES]
     paths.extend(units / name for name in UNITS)
+    paths.append(config / "bridge.json")
     paths.extend([share / "cpyshare-companion.apk",
                   home / ".local/share/icons/hicolor/scalable/apps/local.cpyshare.control.svg",
                   home / ".local/share/applications/local.cpyshare.control.desktop",

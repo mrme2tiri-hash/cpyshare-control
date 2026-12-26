@@ -29,9 +29,9 @@ public final class DirectAudioActivity extends Activity {
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
-    private Button termux, channel, pause, add, captureButton, cinema;
+    private Button adbOptions, diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema;
     private final Button[] disconnect = new Button[2];
-    private boolean adding;
+    private boolean adding, showStats;
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
     private static final String[] CHANNELS = {"Stereo", "Mono mix", "Left only", "Right only"};
@@ -183,6 +183,10 @@ public final class DirectAudioActivity extends Activity {
                 if (adding) invitation.requestFocus();
             } else command("add", -1);
         });
+        diagnostics = button(body, "Show diagnostics", false, v -> {
+            showStats = !showStats;
+            diagnostics.setText(showStats ? "Hide diagnostics" : "Show diagnostics");
+        });
         LinearLayout peers = box(body, true);
         for (int i = 0; i < 2; i++) {
             final int index = i;
@@ -204,7 +208,12 @@ public final class DirectAudioActivity extends Activity {
             addSender(body);
             sender.addView(image, -1, dp(255));
         }
-        LinearLayout settings = card(body);
+        LinearLayout extras = card(body);
+        LinearLayout settings = box(null, false);
+        button(extras, "Extra · App preferences", false, v ->
+                settings.setVisibility(settings.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        extras.addView(settings, -1, -2);
+        settings.setVisibility(View.GONE);
         CheckBox first = new CheckBox(this);
         first.setText("Open Direct audio at launch");
         first.setTextColor(ink);
@@ -236,8 +245,8 @@ public final class DirectAudioActivity extends Activity {
 
     private void addSender(LinearLayout body) {
         sender = card(body);
-        text(sender, "Send to Android or Linux", 19, ink);
-        text(sender, "Allow audio recording and screen capture. Only permitted app audio is sent. No video or microphone.", 14, muted);
+        text(sender, "Android capture", 19, ink);
+        text(sender, "Send this device’s audio to Android or Linux. Approve capture when prompted. No video or microphone.", 14, muted);
         share = box(sender, false);
         captureButton = button(share, "", false, v -> {
             CapturePcm.Mode[] modes = CapturePcm.Mode.values();
@@ -335,10 +344,21 @@ public final class DirectAudioActivity extends Activity {
 
     private void addReceiver(LinearLayout body) {
         receiver = card(body);
-        text(receiver, "Receive from Android", 19, ink);
+        text(receiver, "Playback", 19, ink);
         connect = box(receiver, false);
         savedSender = box(connect, false);
-        text(connect, "Scan an Android or PC bridge invite. On Linux open Preferences → Share → PC audio bridge. The PC can let you choose the speakers here.", 14, muted);
+        savedBridge = button(connect, "Listen via saved PC bridge", true, v -> bridgeChoice(null, false));
+        forgetBridge = button(connect, "Forget bridge", false, v -> forgetBridge());
+        adbOptions = button(connect, "ADB audio", false, v -> new AlertDialog.Builder(this)
+                .setTitle("ADB audio")
+                .setItems(new String[]{"On this device", "Via PC bridge"}, (dialog, index) -> {
+                    if (index == 0) localAdb();
+                    else if (SavedBridge.exists(this) && !adding) bridgeChoice(null, false);
+                    else new AlertDialog.Builder(this).setTitle("Via PC bridge")
+                            .setMessage("On Linux open Audio → PC audio bridge. Start the bridge and scan the code on the TV or PC. You can also paste its invite here.")
+                            .setPositiveButton("OK", null).show();
+                }).setNegativeButton("Cancel", null).show());
+        text(connect, "Scan or paste an invite from Android capture or a PC bridge.", 14, muted);
         LinearLayout input = box(connect, true);
         invitation = new EditText(this);
         invitation.setHint("Paste the sender’s invite");
@@ -363,6 +383,9 @@ public final class DirectAudioActivity extends Activity {
         scanFeedback.setVisibility(View.GONE);
         LinearLayout options = box(receiver, true);
         latency = button(options, "Low latency", false, v -> choose(false));
+        latency.setPadding(0,0,0,0);
+        latency.setSingleLine(true);
+        latency.setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         quality = button(options, "Quality", false, v -> choose(true));
         cinema = button(options, "Cinema", false, v -> choose(true, true));
         info = text(receiver, "", 14, muted);
@@ -390,10 +413,11 @@ public final class DirectAudioActivity extends Activity {
                     return;
                 }
                 if (code.bridge) {
-                    new AlertDialog.Builder(this).setTitle("PC audio bridge")
-                            .setItems(new String[]{"This device only", "This device + PC speakers"},
-                                    (dialog, index) -> listen(value, 0, index == 1))
-                            .setNegativeButton("Cancel", null).show();
+                    if (code.enroll && (adding || SavedBridge.exists(this))) {
+                        invitation.setError("Forget the previous bridge and stop playback before pairing.");
+                        return;
+                    }
+                    bridgeChoice(value, code.enroll);
                     return;
                 }
                 if (code.minutes == 0) listen(value, 0);
@@ -406,7 +430,7 @@ public final class DirectAudioActivity extends Activity {
         });
         receiver.removeView(receive);
         connect.addView(receive);
-        if (!tv) termux = button(receiver, "Fire TV audio via Termux", false, v -> termuxGuide());
+
     }
 
     private void selectChannel(int index) {
@@ -416,47 +440,49 @@ public final class DirectAudioActivity extends Activity {
         DirectAudioService.channels = index;
     }
 
-    private void termuxGuide() {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout body = box(null, false);
-        body.setPadding(dp(20), dp(12), dp(20), dp(16));
-        scroll.addView(body);
-        text(body, "Experimental · TV running Android 11 or later", 15, accent);
-        text(body, "Termux on this phone plays audio through scrcpy. No PC or TV companion is needed. The TV can mute its speakers. Protected content can still be silent or distorted.", 15, ink);
-        text(body, "Use only your own trusted Wi-Fi. Legacy ADB on port 5555 is unencrypted and authorizes more than audio. Never use public or shared Wi-Fi.", 15, dark ? 0xffffb69d : 0xff963521);
-        text(body, "1. Install Termux on this phone. Paste the setup command into Termux and press Enter. Review the Termux package upgrades and wait for setup to finish.", 15, ink);
-        button(body, "Termux on F-Droid", false, v -> {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/")));
-            } catch (ActivityNotFoundException e) {
-                Toast.makeText(this, "Open f-droid.org/packages/com.termux/ in your browser.", Toast.LENGTH_LONG).show();
-            }
-        });
-        String setup = "pkg update && pkg upgrade && pkg install x11-repo && pkg update && pkg upgrade && pkg install android-tools pulseaudio scrcpy";
-        button(body, "Copy setup command", false, v -> copyTermux(setup));
-        text(body, "2. Stop other streams. On Fire TV, find its IP in My Fire TV → About → Network. Enable ADB Debugging in Developer Options. Keep the TV awake.", 15, ink);
-        text(body, "3. Paste the script into Termux’s default Bash shell and press Enter. Enter the TV IP when asked. Approve only this phone on the TV. Start with low phone volume.", 15, ink);
-        button(body, "Copy audio-only script", true, v -> {
-            try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(getAssets().open("termux-audio.sh"), "UTF-8"))) {
-                StringBuilder script = new StringBuilder();
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    if (!line.startsWith("#")) script.append(line).append('\n');
-                }
-                copyTermux(script.toString().trim());
-            } catch (IOException e) {
-                Toast.makeText(this, "Could not read the bundled script.", Toast.LENGTH_LONG).show();
-            }
-        });
-        text(body, "4. In Termux press Ctrl+C or Volume Down + C to stop. Disable ADB Debugging on the TV. A connection you already had open stays open.", 15, ink);
-        new AlertDialog.Builder(this).setTitle("Fire TV audio via Termux").setView(scroll)
-                .setPositiveButton("Close", null).show();
+    private void bridgeChoice(String code, boolean enroll) {
+        new AlertDialog.Builder(this)
+                .setTitle(enroll ? "Save this PC bridge until revoked?" : "PC audio bridge")
+                .setItems(new String[]{"This device only", "This device + PC speakers"}, (dialog, index) -> {
+                    if (code != null) listen(code, 0, index == 1);
+                    else start(new Intent(this, DirectAudioService.class).setAction("receive")
+                            .putExtra("savedBridge", true).putExtra("pcSpeakers", index == 1));
+                }).setNegativeButton("Cancel", null).show();
     }
 
-    private void copyTermux(String text) {
-        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Termux", text));
-        Toast.makeText(this, "Copied. Paste into Termux.", Toast.LENGTH_SHORT).show();
+    private void forgetBridge() {
+        new AlertDialog.Builder(this).setTitle("Forget bridge?")
+                .setMessage("Remove access from this phone and revoke it on the PC if reachable.")
+                .setPositiveButton("Forget", (dialog, which) -> {
+                    forgetBridge.setEnabled(false);
+                    savedBridge.setEnabled(false);
+                    new Thread(() -> {
+                        boolean revoked = SavedBridge.forget(getApplicationContext());
+                        runOnUiThread(() -> {
+                            forgetBridge.setEnabled(true);
+                            savedBridge.setEnabled(true);
+                            warning = revoked ? "Bridge revoked." : "Forgot on this phone. Revoke the bridge on the PC too.";
+                        });
+                    }).start();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void localAdb() {
+        EditText host = new EditText(this);
+        host.setHint("TV IPv4 address");
+        host.setSingleLine(true);
+        host.setText(prefs.getString("lastTv", ""));
+        AlertDialog prompt = new AlertDialog.Builder(this).setTitle("On this device · Experimental")
+                .setMessage("Wake your Android 11+ TV and enable ADB debugging. Approve this phone on the TV. Port 5555 is unencrypted. Use only a trusted private network. The TV may mute.")
+                .setView(host).setPositiveButton("Listen", null).setNegativeButton("Cancel", null).show();
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String address = host.getText().toString().trim();
+            try { LocalAdb.address(address); }
+            catch (IOException invalid) { host.setError(invalid.getMessage()); return; }
+            prefs.edit().putString("lastTv", address).apply();
+            start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("tvAddress", address));
+            prompt.dismiss();
+        });
     }
 
     private void choose(boolean preferQuality) { choose(preferQuality, false); }
@@ -552,7 +578,7 @@ public final class DirectAudioActivity extends Activity {
             catch (IOException e) { invitation.setError(e.getMessage()); return; }
             invitation.setText(value);
             invitation.setError(null);
-            scanFeedback.setText(value.startsWith("cpyb/") ? "PC bridge · Tap Listen to choose speakers"
+            scanFeedback.setText((value.startsWith("cpyb/") || value.startsWith("cpyr/")) ? "PC bridge · Tap Listen to choose speakers"
                     : "Invite scanned · Tap Listen to connect");
             scanFeedback.setVisibility(View.VISIBLE);
             receive.requestFocus();
@@ -595,9 +621,9 @@ public final class DirectAudioActivity extends Activity {
                 long age = (SystemClock.elapsedRealtime() - last) / 1000;
                 value = (live == 3 ? "2 listeners · " : "1 listener · ") + (last == 0 ? "Connected · No audio detected yet" : age < 2
                         ? "Audio detected" : "Last audio detected " + age + " seconds ago")
-                        + "\n" + DirectAudioService.captureStats
+                        + (showStats ? "\n" + DirectAudioService.captureStats : "")
                         + (tv ? "\nPress Home to play a video. Reopen this app to stop." : "");
-            } else if (active && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
+            } else if (active && showStats && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
             if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";
             if (active && !DirectAudioService.notice.isEmpty()) value += "\n" + DirectAudioService.notice;
             if (!value.contentEquals(status.getText())) status.setText(value);
@@ -626,7 +652,11 @@ public final class DirectAudioActivity extends Activity {
             caption(receive, adding ? "Listen to both" : "Listen");
             String hint = adding ? "Second one-time invite" : "Paste the sender’s invite";
             if (!hint.contentEquals(invitation.getHint())) invitation.setHint(hint);
-            if (termux != null) termux.setVisibility(active ? View.GONE : View.VISIBLE);
+            diagnostics.setVisibility(active && live != 0 ? View.VISIBLE : View.GONE);
+            boolean remembered = !active && SavedBridge.exists(DirectAudioActivity.this);
+            savedBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
+            forgetBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
+            adbOptions.setVisibility(active ? View.GONE : View.VISIBLE);
             receiver.setVisibility(active && !DirectAudioService.receiving ? View.GONE : View.VISIBLE);
             sender.setVisibility(active && invite.isEmpty() ? View.GONE : View.VISIBLE);
             if (changed && tv) (active ? stop : send).requestFocus();

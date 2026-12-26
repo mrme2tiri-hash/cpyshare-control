@@ -385,10 +385,11 @@ fn stream_values() -> Vec<String> {
 fn settings_box(
     status: &gtk::Label,
     presets: &dashboard::Presets,
-) -> (gtk::Box, Vec<(&'static str, gtk::Entry)>) {
-    let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
+) -> (gtk::Box, gtk::Box, Vec<(&'static str, gtk::Entry)>) {
+    let video = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let sound = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let mut entries: Vec<(&'static str, gtk::Entry)> = Vec::new();
-    let flow = gtk::Box::new(gtk::Orientation::Vertical, 8);
+
     for (title, key, def) in STREAM_FIELDS {
         let e = gtk::Entry::new();
         e.set_text(&env_get(key).unwrap_or_else(|| def.to_string()));
@@ -399,16 +400,18 @@ fn settings_box(
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.append(&name);
         row.append(&e);
-        flow.append(&row);
+        if key.starts_with("AUDIO_") {
+            sound.append(&row);
+        } else {
+            video.append(&row);
+        }
         entries.push((key, e));
     }
-    b.append(&flow);
-    let save = gtk::Button::with_label("Save & apply");
-    let st = status.clone();
+
     let fields = entries.clone();
     let buttons = presets.clone();
     let values = std::cell::RefCell::new(stream_values());
-    watch_stream(&b, move || {
+    watch_stream(&video, move || {
         buttons.sync();
         let next = stream_values();
         let mut previous = values.borrow_mut();
@@ -420,33 +423,45 @@ fn settings_box(
         }
         *previous = next;
     });
-    let saved_entries = entries.clone();
-    let presets = presets.clone();
-    save.connect_clicked(move |_| {
-        let edited: Vec<_> = saved_entries
+    for (audio, group) in [(true, &sound), (false, &video)] {
+        let save = gtk::Button::with_label(if audio {
+            "Apply audio settings"
+        } else {
+            "Apply video settings"
+        });
+        let st = status.clone();
+        let saved_entries: Vec<_> = entries
             .iter()
-            .map(|(key, entry)| (*key, entry.text().trim().to_owned()))
-            .filter(|(key, v)| {
-                !v.is_empty()
-                    && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
-                    && env_get(key).as_ref() != Some(v)
-            })
+            .filter(|(k, _)| k.starts_with("AUDIO_") == audio)
+            .cloned()
             .collect();
-        let updates: Vec<_> = edited
-            .iter()
-            .map(|(key, value)| (*key, value.as_str()))
-            .collect();
-        if let Err(e) = profiles::active_profile()
-            .and_then(|d| profiles::update_device_settings(&d.id, &updates))
-        {
-            st.set_text(&format!("Cannot save settings: {e}"));
-            return;
-        }
-        presets.sync();
-        apply_flags(&st);
-    });
-    b.append(&save);
-    (b, entries)
+        let presets = presets.clone();
+        save.connect_clicked(move |_| {
+            let edited: Vec<_> = saved_entries
+                .iter()
+                .map(|(key, entry)| (*key, entry.text().trim().to_owned()))
+                .filter(|(key, v)| {
+                    !v.is_empty()
+                        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+                        && env_get(key).as_ref() != Some(v)
+                })
+                .collect();
+            let updates: Vec<_> = edited
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
+            if let Err(e) = profiles::active_profile()
+                .and_then(|d| profiles::update_device_settings(&d.id, &updates))
+            {
+                st.set_text(&format!("Cannot save settings: {e}"));
+                return;
+            }
+            presets.sync();
+            apply_flags(&st);
+        });
+        group.append(&save);
+    }
+    (video, sound, entries)
 }
 
 fn adb_all(args: &[&str]) -> String {

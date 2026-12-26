@@ -45,7 +45,7 @@ final class AudioPair {
         return 0;
     }
 
-    private static SecretKey key() throws Exception {
+    static synchronized SecretKey key() throws Exception {
         KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
         if (keys.containsAlias(KEY)) return (SecretKey)keys.getKey(KEY, null);

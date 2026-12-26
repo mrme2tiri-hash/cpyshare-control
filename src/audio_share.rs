@@ -408,22 +408,21 @@ impl Panel {
     }
 }
 
-pub fn panel() -> gtk::Box {
+pub fn panels() -> (gtk::Box, gtk::Box) {
+    let pairing = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let Ok(device) = profiles::active_profile() else {
-        return page;
+        return (pairing, page);
     };
     let heading = label(&device.name);
     heading.add_css_class("title-3");
-    page.append(&heading);
-    page.append(&crate::direct_audio::receiver());
-    page.append(&crate::direct_audio::bridge());
+    pairing.append(&heading);
     let connection = label("Checking the device…");
-    page.append(&connection);
+    pairing.append(&connection);
     let warning = label("");
     warning.add_css_class("warning");
     warning.set_visible(false);
-    page.append(&warning);
+    pairing.append(&warning);
     let code = label("");
     code.add_css_class("title-1");
     code.add_css_class("accent");
@@ -442,7 +441,7 @@ pub fn panel() -> gtk::Box {
     });
     code_row.append(&code);
     code_row.append(&copy);
-    page.append(&code_row);
+    pairing.append(&code_row);
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let install = gtk::Button::with_label("Install companion");
     install.set_sensitive(false);
@@ -453,7 +452,7 @@ pub fn panel() -> gtk::Box {
     link.set_hexpand(true);
     actions.append(&install);
     actions.append(&link);
-    page.append(&actions);
+    pairing.append(&actions);
     let duration = gtk::SpinButton::with_range(0., 10080., 1.);
     duration.set_numeric(true);
     duration.set_sensitive(false);
@@ -462,12 +461,12 @@ pub fn panel() -> gtk::Box {
     caption.set_hexpand(true);
     time_row.append(&caption);
     time_row.append(&duration);
-    page.append(&time_row);
+    pairing.append(&time_row);
     let lease = label("");
-    page.append(&lease);
+    pairing.append(&lease);
     let forget = gtk::Button::with_label("Forget pairing");
     forget.set_visible(false);
-    page.append(&forget);
+    pairing.append(&forget);
     let title = label("Audio Share");
     title.add_css_class("heading");
     title.set_margin_top(6);
@@ -560,17 +559,18 @@ pub fn panel() -> gtk::Box {
             }
         }
     });
+    let companion = pairing.downgrade();
     let parent = page.downgrade();
     glib::spawn_future_local(async move {
         while let Some(widget) = parent.upgrade() {
-            if widget.is_mapped() {
+            if widget.is_mapped() || companion.upgrade().is_some_and(|p| p.is_mapped()) {
                 panel.run("inspect");
             }
             drop(widget);
             glib::timeout_future(Duration::from_millis(1500)).await;
         }
     });
-    page
+    (pairing, page)
 }
 
 #[cfg(test)]

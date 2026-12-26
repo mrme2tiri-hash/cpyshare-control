@@ -64,7 +64,7 @@ def profile(expected=None):
     data = json.loads((Path.home() / ".config/cpyshare-control/devices.json").read_text())
     selected = data["active_device"]
     if expected is not None and selected != expected:
-        raise RuntimeError("The selected profile changed. Reopen Share.")
+        raise RuntimeError("The selected profile changed. Reopen Pairing.")
     device = next((p for p in data["devices"] if p["id"] == selected), None)
     if not device or not re.fullmatch(r"[a-zA-Z0-9_-]+", selected):
         raise RuntimeError("Select the device in cpyshare control first.")
@@ -218,7 +218,7 @@ def select_target(expected=None):
         return fallback
     if mismatch:
         raise RuntimeError("Cannot verify the selected device. Check its address or reconnect it by USB.")
-    raise RuntimeError("Authorize USB or connect a saved wireless address in Preferences → Device.")
+    raise RuntimeError("Authorize USB or connect a saved wireless address in Preferences → Pairing.")
 
 
 LEASE_DIR = Path.home() / ".config/cpyshare-control/leases"
@@ -1129,7 +1129,7 @@ def control(action, device, selected="", minutes=0):
         link = link_info()
         if action != "forget" or link.get("device") == device:
             if link.get("device", device) != device:
-                raise RuntimeError("The selected link changed. Reopen Share.")
+                raise RuntimeError("The selected link changed. Reopen Pairing.")
             service("stop", LINK_UNIT)
         if action != "pause":
             lease_file(device).unlink(missing_ok=True)
@@ -1148,7 +1148,7 @@ def control(action, device, selected="", minutes=0):
         if selected != target.key:
             raise RuntimeError("The selected connection changed. Review the device and try again.")
         if target.needs_confirmation and not action.startswith("confirm."):
-            raise RuntimeError("Confirm the wireless device and network in Preferences → Share.")
+            raise RuntimeError("Confirm the wireless device and network in Preferences → Pairing.")
         if action.endswith("install"):
             install(target.endpoint)
             if select_target(device).key != target.key:
@@ -1167,7 +1167,7 @@ def control(action, device, selected="", minutes=0):
     elif action == "start":
         verified_link(device)
         if not os.access(SERVER, os.X_OK):
-            raise RuntimeError("Choose Preferences → Share → Install Audio Share on the PC first.")
+            raise RuntimeError("Choose Preferences → Audio → Install Audio Share on the PC first.")
         service("start", AUDIO_UNIT)
     elif action != "inspect":
         raise RuntimeError("Unsupported action.")
@@ -1236,6 +1236,6 @@ if __name__ == "__main__":
         elif len(sys.argv) in (3, 4, 5):
             print(json.dumps(control(*sys.argv[1:])))
         else:
-            sys.exit("Open cpyshare control → Preferences → Share.")
+            sys.exit("Open cpyshare control → Preferences → Pairing.")
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
         sys.exit(str(error)[:350])

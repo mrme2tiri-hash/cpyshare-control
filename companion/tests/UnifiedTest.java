@@ -27,20 +27,21 @@ public class UnifiedTest {
         return null;
     }
 
-    @Test public void termuxGuideIsManualAndDoesNotStartStreaming() {
-        if (android.os.Build.VERSION.SDK_INT >= 33)
-            Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    @Test public void adbRouteRequiresExplicitChoice() throws Exception {
+        assertTrue(new AudioInvite(DEMO.replace("cpy1/", "cpyr/")).enroll);
+        assertFalse(new AudioInvite(DEMO.replace("cpy1/", "cpyb/")).enroll);
+        assertEquals("192.168.1.12", LocalAdb.address("192.168.1.12").getHostAddress());
+        for (String invalid : new String[]{"localhost", "127.0.0.1", "8.8.8.8", "192.168.1.1:5555"}) {
+            try { LocalAdb.address(invalid); fail(); } catch (java.io.IOException expected) {}
+        }
+        assertArrayEquals(new byte[]{68,65,84,65,1,2,0,0}, LocalAdb.header("DATA",513));
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity view = screen.get();
-            find(view.findViewById(android.R.id.content), "Fire TV audio via Termux").performClick();
+            find(view.findViewById(android.R.id.content), "ADB audio").performClick();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-            View body = dialog.getWindow().getDecorView();
-            assertNotNull(find(body, "Copy audio-only script"));
-            find(body, "Copy setup command").performClick();
-            CharSequence copied = view.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText();
-            assertTrue(copied.toString().contains("pkg install android-tools pulseaudio scrcpy"));
-            assertFalse(DirectAudioService.active);
-            assertNull(Shadows.shadowOf(view).getNextStartedActivity());
+            assertEquals("On this device", dialog.getListView().getItemAtPosition(0));
+            assertEquals("Via PC bridge", dialog.getListView().getItemAtPosition(1));
+            assertNull(Shadows.shadowOf(view).getNextStartedService());
             dialog.dismiss();
         }
     }
@@ -97,6 +98,7 @@ public class UnifiedTest {
             assertFalse(DirectAudioActivity.audioFirst(c));
         }
         try (ActivityController<DirectAudioActivity> audio = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            find(audio.get().findViewById(android.R.id.content), "Extra · App preferences").performClick();
             find(audio.get().findViewById(android.R.id.content), "Open Direct audio at launch").performClick();
             assertTrue(DirectAudioActivity.audioFirst(c));
         }
@@ -289,6 +291,20 @@ public class UnifiedTest {
             find(root,"Quality").performClick();
             assertFalse(DirectAudioService.cinema);
             assertNotNull(find(root,"Capture · Native mono"));
+        }
+    }
+
+    @Test public void tvDisplaysEnrollmentWithoutStartingCapture() {
+        Intent qr = new Intent().putExtra("invite", DEMO.replace("cpy1/", "cpyr/"));
+        try (ActivityController<BridgeQrActivity> screen = Robolectric.buildActivity(BridgeQrActivity.class, qr).setup()) {
+            assertFalse(screen.get().isFinishing());
+            assertNotNull(find(screen.get().findViewById(android.R.id.content), "Close · Code expires in 2 minutes"));
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+            assertFalse(screen.get().getIntent().hasExtra("invite"));
+        }
+        try (ActivityController<BridgeQrActivity> screen = Robolectric.buildActivity(BridgeQrActivity.class,
+                new Intent().putExtra("invite","bad")).setup()) {
+            assertTrue(screen.get().isFinishing());
         }
     }
 
