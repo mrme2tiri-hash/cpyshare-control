@@ -201,7 +201,7 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. No microphone, camera, storage or accessibility permissions are requested.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `678603cc170b9a17f1efe386d4532a699cd4d222875d0de346ce6ad235ba1b52`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `b3ee89cf5981cc0ee19af9e38e6ffc35711d562a2755d5a3d1a747fe3beeb82d`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
 For your own builds install a JDK, zip, unzip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
 

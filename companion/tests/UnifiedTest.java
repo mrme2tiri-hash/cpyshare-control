@@ -266,6 +266,18 @@ public class UnifiedTest {
         }
     }
 
+    @Test public void opusFramingChecksFlagsAndLength() throws Exception {
+        byte[] bytes = {0,0,1,0};
+        assertEquals(256, OpusInput.size(new java.io.DataInputStream(
+                new java.io.ByteArrayInputStream(bytes)), OpusInput.CONFIG, true));
+        for (long invalid : new long[]{Long.MIN_VALUE, OpusInput.CONFIG}) {
+            try {
+                OpusInput.size(new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes)), invalid, false);
+                fail();
+            } catch (java.io.IOException expected) {}
+        }
+    }
+
     @Test public void restartTargetsOneIncomingSourceOnly() {
         DirectAudioService.active = DirectAudioService.receiving = true;
         DirectAudioService.occupied = DirectAudioService.ready = 3;
@@ -278,6 +290,16 @@ public class UnifiedTest {
             Intent action = Shadows.shadowOf(screen.get()).getNextStartedService();
             assertEquals("restart", action.getAction());
             assertEquals(1, action.getIntExtra("slot", -1));
+            find(root, "Restart").performLongClick();
+            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+                    .getListView().performItemClick(null, 0, 0);
+            ShadowLooper.idleMainLooper();
+            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
+                    .getListView().performItemClick(null, 0, 0);
+            ShadowLooper.idleMainLooper();
+            Intent clear = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("catchUp", clear.getAction());
+            assertEquals(0, clear.getIntExtra("slot", -1));
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
         } finally {
             DirectAudioService.active = DirectAudioService.receiving = false;

@@ -46,6 +46,11 @@ final class AdbSetup {
         action("Test connection", v -> testConnection());
         enable = action("Enable legacy port 5555", v -> confirm(true));
         disable = action("Disable legacy ADB", v -> confirm(false));
+        RadioGroup codecs = new RadioGroup(a);
+        RadioButton pcm = option(codecs, "PCM · Lossless");
+        RadioButton opus = option(codecs, "Opus · 192 kbps · Less data");
+        codecs.check(prefs.getBoolean("adbOpus", false) ? opus.getId() : pcm.getId());
+        if (!local) form.addView(codecs);
         duplicate = new CheckBox(a);
         duplicate.setText("Keep sharing device speakers on (Android 13+)");
         if (!local) form.addView(duplicate);
@@ -79,12 +84,12 @@ final class AdbSetup {
             boolean secure = wireless.isChecked();
             SharedPreferences.Editor edit = prefs.edit().putBoolean(prefix + "Wireless", secure)
                     .putInt(prefix + (secure ? "TlsPort" : "LegacyPort"), number);
-            if (!local) edit.putString("lastTv", target);
+            if (!local) edit.putString("lastTv", target).putBoolean("adbOpus", opus.isChecked());
             edit.apply();
             dialog.dismiss();
             if (!local) start.run(new Intent(a, DirectAudioService.class).setAction("receive")
                     .putExtra("tvAddress", target).putExtra("adbPort", number).putExtra("adbWireless", secure)
-                    .putExtra("tvSpeakers", duplicate.isChecked()));
+                    .putExtra("adbOpus", opus.isChecked()).putExtra("tvSpeakers", duplicate.isChecked()));
         });
     }
 

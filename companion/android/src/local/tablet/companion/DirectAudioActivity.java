@@ -559,13 +559,13 @@ public final class DirectAudioActivity extends Activity {
 
     private void restartSource(int index, boolean details) {
         boolean reusable = (DirectAudioService.reconnectable & (1 << index)) != 0;
-        if (!reusable || !details) {
+        if (!details) {
             command("restart", index);
             return;
         }
         new AlertDialog.Builder(this).setTitle("Restart audio")
-                .setItems(new String[]{"Refresh playback", "Reconnect to source"},
-                        (d, choice) -> command(choice == 0 ? "restart" : "reconnect", index))
+                .setItems(reusable ? new String[]{"Clear buffer and resume live", "Reconnect to source"} : new String[]{"Clear buffer and resume live"},
+                        (d, choice) -> command(choice == 0 ? "catchUp" : "reconnect", index))
                 .setNegativeButton("Cancel", null).show();
     }
 

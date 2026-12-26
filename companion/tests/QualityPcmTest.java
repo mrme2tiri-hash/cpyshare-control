@@ -24,7 +24,7 @@ public class QualityPcmTest {
         for (int i = 0; i < count; i++) queue.offer(BLOCK, BLOCK.length);
     }
 
-    @Test public void sustainedBacklogReturnsToReserveWithoutDroppingTransientBursts() throws Exception {
+    @Test public void backlogPreservesAudioUntilManualReset() throws Exception {
         for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
             Fake out = new Fake();
             QualityPcm player = new QualityPcm(out, mode, 0);
@@ -35,8 +35,8 @@ public class QualityPcmTest {
                 if (i < 160) assertEquals(0, q.droppedFrames());
                 offer(q, 1);
             }
-            assertTrue(q.depth()*128 <= (mode.minMs + 20)*48);
-            assertTrue(q.depth()*128 >= mode.minMs*48);
+            assertEquals(350, q.depth());
+            assertEquals(0, q.droppedFrames()); q.reset(); assertEquals(0, q.depth());
             assertEquals(1, out.starts);
         }
     }

@@ -143,7 +143,7 @@ final class LocalAdb {
     interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
     static void listen(Context c, String host, Socket socket, int port, boolean wireless,
-                       boolean duplicate, Player player) throws Exception {
+                       boolean duplicate, boolean opus, Player player) throws Exception {
         try (AdbConnection adb = connect(c, host, socket, port, wireless)) {
             if (duplicate) {
                 try (AdbStream sdk = adb.open("shell:getprop ro.build.version.sdk")) {
@@ -160,8 +160,10 @@ final class LocalAdb {
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                    + " tunnel_forward=true video=false control=false " + audioOptions(duplicate) + " audio_codec=raw"
-                    + " raw_stream=true cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
+                    + " tunnel_forward=true video=false control=false " + audioOptions(duplicate)
+                    + (opus ? " audio_codec=opus audio_bit_rate=192000 send_device_meta=false send_stream_meta=false send_dummy_byte=false send_frame_meta=true"
+                            : " audio_codec=raw raw_stream=true")
+                    + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             try (AdbStream shell = adb.open(command)) {
                 for (int attempt = 0; attempt < 60 && !shell.isClosed(); attempt++) {
                     Thread.sleep(100);

@@ -1,4 +1,4 @@
-# cpyshare control 0.9.4.2 · Android audio streaming
+# cpyshare control 0.9.5 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.4.2 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.5 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.9.4.2.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.9.5.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.9.4.2 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.5 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -83,7 +83,7 @@ The listening device remembers its own preset independently of the sharing devic
 | Cinema | 150 ms | Larger interruptions during video playback |
 | Stability | 400–800 ms | Troubleshooting bursts, with noticeable delay |
 
-These are refill targets. Hardware and transport delays vary. The receiver waits for Android to accept each block, including partial writes. It keeps silent audio in time and refills after underruns. The target steps down after stable playback. Persistent queue drift can adjust playback rate slightly. If the queue stays well above target for half a second, playback skips stale audio to catch up. Short bursts that drain quickly are preserved. Switching presets, pausing and tapping **Restart** release the old Android output and refill on a new one without pairing again.
+These are refill targets. Hardware and transport delays vary. The receiver waits for Android to accept each block, including partial writes. It keeps silent audio in time and refills after underruns. The target steps down after stable playback. Persistent queue drift can adjust playback rate slightly. Only a full one-second queue drops the oldest blocks automatically. Hold **Restart → Clear buffer and resume live** to discard queued audio manually. Switching presets and pausing release the old Android output and refill on a new one without pairing again.
 
 Playback controls work during playback. These settings persist on this receiver and leave the transmitted audio intact.
 
@@ -115,7 +115,7 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 ## Restart and interruptions
 
-Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** for a full reconnection on direct ADB or a saved bridge. Compare **Show diagnostics → Underruns** before and after a stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
+Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** to clear the queue or reconnect on direct ADB or a saved bridge. Compare **Show diagnostics → Underruns** before and after a stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
 
 ## Set up ADB on the sharing device
 
@@ -148,6 +148,8 @@ For Android 13+ sources and supported apps, choose **Keep sharing device speaker
 Adjust media volume on each device separately. Some devices also scale captured samples with system volume. Simultaneous playback can produce echo. If the sharing device stays silent, stop all captures, check the sharing device output and ARC settings, then restart the sharing device if necessary. After updating Linux with no active stream, run `systemctl --user try-restart cpyshare-bridge.service` to reload a running saved bridge without revoking its pairing.
 
 ## ADB audio on the listening device
+
+For direct ADB, choose **PCM** (lossless, default) or **Opus** (192 kbps). Opus needs a compatible encoder on the sharing device and a decoder on the listener. Stop and reconnect to switch codecs. The PC bridge and Android capture keep their existing formats.
 
 [Pair or authorize the sharing device](#set-up-adb-on-the-sharing-device) and choose **Listen**. The listening device uploads the bundled scrcpy 5.0.1 server and requests raw audio only. It needs no PC or companion on the sharing device. The sharing device can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods.
 

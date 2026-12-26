@@ -96,7 +96,7 @@ public final class DirectAudioService extends Service {
         main.postDelayed(() -> { if (!stopped && message.equals(notice)) notice = ""; }, 2500);
     }
 
-    private void restart(int index, boolean reconnect) {
+    private void restart(int index, boolean reconnect, boolean catchUp) {
         if (!receiving) {
             for (Peer peer : outputs) { peer.queue.reset(); peer.slowWrites = 0; }
             lastSignal = 0;
@@ -113,7 +113,7 @@ public final class DirectAudioService extends Service {
             return;
         }
         peer.arrivals = new AudioTiming();
-        peer.queue.reset();
+        if (catchUp) peer.queue.reset();
         peer.stats = "";
         peer.revision++;
         refreshPeers();
@@ -142,7 +142,8 @@ public final class DirectAudioService extends Service {
         volatile int gap;
         volatile boolean stopping;
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
-        boolean remotePaused, interrupted;
+        boolean remotePaused, interrupted, opus;
+        volatile boolean decoderFailed;
         volatile com.tananaev.adblib.AdbConnection adb;
         volatile Intent retry;
         int attempts;
@@ -273,9 +274,9 @@ public final class DirectAudioService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        if ("restart".equals(action) || "reconnect".equals(action)) {
+        if ("catchUp".equals(action) || "restart".equals(action) || "reconnect".equals(action)) {
             if (!active) stopSelf();
-            else restart(intent.getIntExtra("slot", -1), "reconnect".equals(action));
+            else restart(intent.getIntExtra("slot", -1), "reconnect".equals(action), "catchUp".equals(action));
             return START_NOT_STICKY;
         }
         if ("play".equals(action) || "pause".equals(action)) {
@@ -366,6 +367,7 @@ public final class DirectAudioService extends Service {
         boolean reconnect = !additional && intent.getBooleanExtra("saved", false);
         boolean bridge = intent.getBooleanExtra("savedBridge", false);
         String tv = intent.getStringExtra("tvAddress");
+        peer.opus = tv != null && intent.getBooleanExtra("adbOpus", false);
         boolean duplicate = intent.getBooleanExtra("tvSpeakers", false);
         int minutes = additional ? 0 : intent.getIntExtra("minutes", 0);
         new Thread(() -> {
@@ -380,7 +382,7 @@ public final class DirectAudioService extends Service {
                         peer.connection = socket;
                         if (!stopped && !peer.closed)
                             LocalAdb.listen(this, tv, socket, intent.getIntExtra("adbPort", 5555),
-                                    intent.getBooleanExtra("adbWireless", false), duplicate, (input, adb) -> {
+                                    intent.getBooleanExtra("adbWireless", false), duplicate, peer.opus, (input, adb) -> {
                                 authorized[0] = true;
                                 peer.adb = adb;
                                 playPcm(peer, input);
@@ -396,7 +398,7 @@ public final class DirectAudioService extends Service {
             } catch (SocketTimeoutException timeout) {
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
             } catch (Exception error) {
-                result = peer.connected ? "Device disconnected."
+                result = peer.decoderFailed ? "Opus unavailable or interrupted. Try PCM." : peer.connected ? "Device disconnected."
                         : tv != null && intent.getBooleanExtra("adbWireless", false)
                         ? (authorized[0] ? "ADB connected but audio stopped. " : "Wireless ADB failed. Use Test connection and check the connection port. ")
                                 + error.getClass().getSimpleName()
@@ -596,7 +598,8 @@ public final class DirectAudioService extends Service {
     private void readNetwork(Peer peer, DataInputStream input) {
         audioPriority();
         byte[] data = new byte[LivePcm.BLOCK_BYTES];
-        try {
+        try (OpusInput decoder = peer.opus ? new OpusInput(input) : null) {
+            if (decoder != null) input = new DataInputStream(decoder);
             long previousRead = 0;
             while (!stopped && !peer.closed) {
                 input.readFully(data);
@@ -612,7 +615,8 @@ public final class DirectAudioService extends Service {
                 peer.arrivals.read(now);
                 if (!paused) peer.queue.offer(data, data.length);
             }
-        } catch (IOException ended) {
+        } catch (IOException | RuntimeException ended) {
+            peer.decoderFailed = peer.opus && !peer.closed && !stopped;
             // Closing the queue wakes playback, including while paused or priming.
         } finally { peer.queue.close(); }
     }
@@ -719,7 +723,7 @@ public final class DirectAudioService extends Service {
                     });
                 } finally {
                     output.close();
-                    peer.queue.clear();
+                    if (revision == peer.revision) peer.queue.clear();
                 }
             }
         } finally {
@@ -747,7 +751,7 @@ public final class DirectAudioService extends Service {
             int total = output.underruns();
             String signal = peer.lastRead == 0 || now - peer.lastRead > 250 ? "Waiting for data"
                     : now - peer.lastAudible > 250 ? "Silent samples" : "Audio";
-            String metrics = signal + (player.priming() ? " · Buffering" : "")
+            String metrics = (peer.opus ? "Opus · " : "") + signal + (player.priming() ? " · Buffering" : "")
                     + " · In " + (incoming - received) * 1000 / elapsed
                     + " · Played " + ((played - head) & 0xffffffffL) * 1000 / elapsed + " frames/s"
                     + "\nQueue " + Math.round(peer.queue.depth() * 128 / 48f)
