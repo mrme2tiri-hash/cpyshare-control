@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · 0.9.2
+# Audio streaming and remembered pairing · 0.9.3
 
 See the [Fire TV guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -21,7 +21,7 @@ The new direct stream runs independently of scrcpy. Leave existing playback pref
 2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
 3. On the source, select **Audio streaming → Share → Start sharing**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
 4. Scan the QR using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
-5. On another Android device open **Audio streaming → Listen**, scan or paste the invite and tap **Connect**. Select **Quality**, **Low latency** or **Cinema**. On Linux expand **General → Audio → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
+5. On another Android device open **Audio streaming → Listen**, scan or paste the invite and tap **Connect**. Select **Quality**, **Low latency**, **Cinema** or **Stability**. On Linux expand **General → Audio → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
 6. Start a local media track that permits playback capture. Use the Android **Stop sharing** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 
 Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. Each new stream requires fresh Android consent. One-time invites remain the default. No automatic forwarding, background discovery or PC control is enabled.
@@ -32,9 +32,10 @@ The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a s
 
 ### Restart and interruptions
 
-- Tap **Restart** on the listener to flush the selected source and refill from live audio. Hold it on direct ADB or a saved PC bridge to reconnect. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
+- Tap **Restart** on the listener to release and reopen the selected Android audio output and refill from live audio. Hold it on direct ADB or a saved PC bridge to reconnect. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
 - On the sender, **Restart** rebuilds capture for both listeners within the existing session. Linux **Restart bridge audio** restarts only that bridge’s scrcpy process. Neither action resets the system ADB server or revokes pairing.
-- In **Quality**, playback now waits briefly for Android output space. A read gap over 250 ms triggers a fresh prime. Queues over about 150 ms are trimmed to the newest 24 ms to limit delay. **Resyncs** tracks recovery attempts. Lost frames count queue overflow and trimming. Dropped frames count output spill-buffer losses since the last player reset. These are counts, not a latency measurement.
+- All four listening modes use separate per-source queues and paced output. Silent samples keep the stream clock running. Read gaps alone no longer force a flush. If the device runs dry, the receiver refills from incoming audio. A one-second input limit bounds memory. Lost frames count overflow. The playback rate can adjust by up to 0.3% on supported devices to correct sustained drift, with a possible small pitch change.
+- See [phone playback](../companion/tv/README.md#playback-on-the-phone) for buffer targets and [TV speakers](../companion/tv/README.md#tv-speakers) for simultaneous listening.
 - **Extra · App preferences** controls source pause on Stop and audio interruptions. Explicit Pause still silences the listener locally. On a focus interruption or headset removal the app can also ask the active media app to pause. Android senders suppress this request while another listener is active. Play can resume interrupted media. Automatic resume after temporary focus loss is off by default. Support depends on Android and the player. Older endpoints continue to stream without remote media keys.
 
 ### Optional saved Android connection
@@ -62,7 +63,7 @@ Click the pencil beside the selected device on Linux. Enter a unique display nam
 3. Choose **Pause link** to close the connection and retain the lease. Reopen Linux, select the same device, unlock Android and click **Reconnect**. Reconnecting never extends the original expiry. A PC restart also permits this manual reconnect. There is no automatic audio capture or automatic grant of ADB access.
 4. Choose **Forget pairing** on Linux to revoke early, even while offline. After expiry, device removal, a change of signing key, loss of Android app data or a missing Android Keystore credential, pair again. Use **Forget pairing** first if a previous lease is still listed. A given Android installation remembers one PC session at a time.
 
-For a public 0.9.1 → 0.9.2 upgrade, use **Pause link** before updating the Linux app and installing the matching companion over the old one. Keep app data, then select **Reconnect**. Only unexpired leases on the same device with the same verified APK signer are reusable. Custom builds need a signer recorded at pairing and `apksigner` available for verification. The original expiry still applies. Session-only pairings have no lease.
+When upgrading from the public 0.9.1 or 0.9.2 build, use **Pause link** before updating the Linux app and installing the matching companion over the old one. Keep app data, then select **Reconnect**. Only unexpired leases on the same device with the same verified APK signer are reusable. Custom builds need a signer recorded at pairing and `apksigner` available for verification. The original expiry still applies. Session-only pairings have no lease.
 
 The PC verifies the profile, Android identity, saved USB binding, actual APK and client token. Legacy port 5555 and unverified Wi-Fi are excluded from remembered links. Existing session-only links keep their usual fallback. A lease bounds companion access. Separate scrcpy sessions and Android's own debugging authorization have independent lifetimes. To revoke ADB, use Developer options on Android.
 

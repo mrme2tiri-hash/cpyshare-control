@@ -2,81 +2,130 @@ package local.tablet.companion;
 
 import java.io.IOException;
 
-/** Direct audio only. Prime the output before starting, then write without
- * blocking network reads. Keep one bounded spill buffer for bursty sources. */
+/** One Direct Audio receiver. The independent socket reader never waits for the sound device. */
 final class QualityPcm {
-    interface Output extends LivePcm.Output {
-        // The socket has its own reader. Only the playback thread may wait.
-        default boolean waitForSpace() { return false; }
+    enum Mode {
+        LOW("Low latency", 20, 80, 8),
+        QUALITY("Quality", 60, 250, 24),
+        CINEMA("Cinema", 150, 500, 24),
+        STABILITY("Stability", 400, 800, 40);
+
+        final String label;
+        final int minMs, maxMs, outputMs;
+        Mode(String label, int min, int max, int output) {
+            this.label = label;
+            minMs = min;
+            maxMs = max;
+            outputMs = output;
+        }
+    }
+
+    interface Output {
+        int write(byte[] pcm, int offset, int bytes);
+        int underruns();
         void start();
-        void pause();
+        boolean rate(int hz);
     }
 
+    static final int CAPACITY = 375; // One second, including the largest prime and burst margin.
     private static final int FRAMES = LivePcm.BLOCK_BYTES / LivePcm.FRAME_BYTES;
-    static final int MAX_FRAMES = LivePcm.RATE * 120 / 1000;
-    private static final int MIN = 9 * FRAMES; // 24 ms
-    private static final int STEP = 3 * FRAMES; // 8 ms
+    private static final int RATE = LivePcm.RATE;
     private final Output out;
-    private final byte[] pending = new byte[10 * LivePcm.BLOCK_BYTES];
-    private int used, primed, target = MIN, underruns;
-    private long stable, lastGrowth;
-    private boolean playing;
-    private long dropped;
+    private final Mode mode;
+    private final ListeningPcm filter = new ListeningPcm();
+    private final byte[] block = new byte[LivePcm.BLOCK_BYTES];
+    private int offset = block.length;
+    private int target, underruns, low = Integer.MAX_VALUE, high, correction;
+    private long stableSince, windowStart, blockedSince = -1;
+    private boolean started, priming = true, adjustable = true;
+    private int refills, warmup;
 
-    QualityPcm(Output out) {
-        this.out = out;
-        out.setBufferFrames(target);
+    QualityPcm(Output output, Mode mode, long now) {
+        this.mode = mode;
+        out = output;
+        target = mode.minMs;
         underruns = out.underruns();
+        stableSince = windowStart = now;
     }
 
-    long droppedFrames() { return dropped; }
+    int targetMs() { return target; }
+    int refills() { return refills; }
+    int correctionHz() { return correction; }
+    long repaired() { return filter.repaired(); }
+    boolean priming() { return priming; }
 
-    void play(byte[] data, long now) throws IOException {
+    private void adapt(long now, int gapMs) {
         int count = out.underruns();
-        if (playing && count > underruns) {
-            // An empty output needs new samples. Increasing capacity alone
-            // would leave it running on the edge of starvation.
-            stable = now;
-            if (lastGrowth == 0 || now - lastGrowth >= 1000) {
-                out.pause();
-                playing = false;
-                primed = 0;
-                target = Math.min(MAX_FRAMES, target + STEP);
-                out.setBufferFrames(target);
-                lastGrowth = now;
-            }
-        } else if (playing && target > MIN && now - stable >= 20000) {
-            target -= STEP;
-            out.setBufferFrames(target);
-            stable = now;
+        if (started && !priming && warmup == 0 && count > underruns) {
+            // Let the empty track wait for a reserve. Never flush playable samples
+            // merely because a large batch arrived, even after a long read gap.
+            target = Math.min(mode.maxMs, Math.max(target + 16, Math.min(gapMs, 1000) + 12));
+            stableSince = windowStart = now;
+            low = Integer.MAX_VALUE;
+            high = 0;
+            priming = true;
+            // Some mixers increment the counter while the track is still
+            // starting. Give the new reserve time to reach the output.
+            warmup = mode.outputMs * 48;
+            refills++;
+        } else if (now - stableSince >= 20000 && !priming) {
+            target = Math.max(mode.minMs, target - 8);
+            stableSince = now;
         }
         underruns = count;
-        System.arraycopy(data, 0, pending, used, LivePcm.BLOCK_BYTES);
-        int total = used + LivePcm.BLOCK_BYTES;
-        // Bursts can arrive faster than AudioTrack drains. Wait briefly for
-        // space before consuming more of the input queue. A paused track
-        // cannot drain, and a stalled output must never trap the worker.
-        int n = 0, waits = 0;
-        while (true) {
-            int written = out.write(pending, total - n);
-            if (written < 0 || written > total - n || written % LivePcm.FRAME_BYTES != 0)
-                throw new IOException("Stereo output stopped.");
-            n += written;
-            if (n == total) break;
-            if (written > 0) System.arraycopy(pending, written, pending, 0, total - n);
-            if (!playing || waits++ >= 12 || !out.waitForSpace()) break;
+    }
+
+    // Only compensate sustained queue drift. Ordinary packet bursts span
+    // both sides of the target and must not modulate pitch on every packet.
+    private void drift(int depth, long now) {
+        int buffered = depth * FRAMES / 48 + mode.outputMs;
+        low = Math.min(low, buffered);
+        high = Math.max(high, buffered);
+        if (now - windowStart < 2000) return;
+        int error = low > target + 8 ? low - target - 8
+                : high < target - 8 ? high - target + 8 : 0;
+        int desired = Math.max(-144, Math.min(144, error * 4)); // ±0.3%
+        int next = correction + Math.max(-24, Math.min(24, desired - correction));
+        if (adjustable && next != correction) {
+            if (out.rate(RATE + next)) correction = next;
+            else adjustable = false;
         }
-        if (!playing) {
-            primed += n / LivePcm.FRAME_BYTES;
-            // Some devices grant less space than requested.
-            if (primed >= target || n < total) {
-                out.start();
-                playing = true;
-                stable = now;
-            }
+        low = Integer.MAX_VALUE;
+        high = 0;
+        windowStart = now;
+    }
+
+    // A false result means the track is full. Retain the unwritten suffix
+    // and let the caller check pause/restart before trying again.
+    boolean pump(PcmQueue queue, long now, int gapMs, int channels, boolean clicks)
+            throws IOException, InterruptedException {
+        if (offset == block.length) {
+            adapt(now, gapMs);
+            int need = priming ? (target * 48 + FRAMES - 1) / FRAMES : 1;
+            int n = queue.poll(block, need);
+            if (n < 0) throw new java.io.EOFException("Stream ended");
+            if (n == 0) return true;
+            if (n != block.length) throw new IOException("Incomplete audio block");
+            filter.process(block, channels, clicks);
+            offset = 0;
+            priming = false;
         }
-        used = Math.min(total - n, pending.length - LivePcm.BLOCK_BYTES);
-        dropped += (total - n - used) / LivePcm.FRAME_BYTES;
-        if (total - n > used) System.arraycopy(pending, total - n - used, pending, 0, used);
+        int written = out.write(block, offset, block.length - offset);
+        if (written < 0 || written > block.length - offset || written % LivePcm.FRAME_BYTES != 0)
+            throw new IOException("Stereo output stopped");
+        if (written == 0) {
+            if (blockedSince < 0) blockedSince = now;
+            if (now - blockedSince > 1500) throw new IOException("Audio output stalled");
+            return false;
+        }
+        blockedSince = -1;
+        offset += written;
+        warmup = Math.max(0, warmup - written / LivePcm.FRAME_BYTES);
+        if (!started) {
+            out.start();
+            started = true;
+        }
+        if (offset == block.length) drift(queue.depth(), now);
+        return true;
     }
 }

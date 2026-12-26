@@ -72,6 +72,32 @@ class TestRelay(unittest.TestCase):
         self.assertEqual([c.args[0] for c in client.sendall.call_args_list],
                          [b"PCM1", b"1234", b"5678"])
 
+    def test_disconnected_phone_releases_capture_even_during_silence(self):
+        client = Mock()
+        client.selected_alpn_protocol.return_value = relay.MEDIA_PROTOCOL
+        client.recv.return_value = b""
+        controls = relay.MediaControl(client, "tv")
+        with patch.object(relay.select, "select", return_value=([], [], [])), self.assertRaises(ConnectionError):
+            next(relay.frames(10, Mock(), controls.poll))
+
+    def test_tv_duplication_is_explicit_and_version_checked(self):
+        client = Mock()
+        client.recv.side_effect = [bytes([4]), bytes([5]), bytes([3])]
+        self.assertEqual(relay.speakers(client, "ask"), 4)
+        self.assertEqual(relay.speakers(client, "ask"), 5)
+        with self.assertRaises(ValueError):
+            relay.speakers(client, "ask")
+        with patch.object(relay.connect, "run", return_value="30"), self.assertRaises(ValueError):
+            relay.check_speakers(client, "tv")
+        client.sendall.assert_called_once_with(b"TV13")
+        with patch.object(relay.connect, "run", return_value="33"):
+            relay.check_speakers(client, "tv")
+        args = relay.command("scrcpy", "tv", False, True)
+        self.assertIn("--audio-dup", args)
+        self.assertIn("--audio-source=playback", args)
+        self.assertNotIn("--audio-source=output", args)
+        self.assertIn("--no-video", args)
+
     def test_audio_only_routes(self):
         for local in (True, False):
             args = relay.command("scrcpy", "fixture", local)

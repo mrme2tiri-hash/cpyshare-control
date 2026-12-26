@@ -150,10 +150,15 @@ pub fn bridge() -> gtk::Expander {
     let show_tv = gtk::CheckButton::with_label("Show private QR on TV companion");
     let forget = gtk::Button::with_label("Revoke saved bridge");
     forget.set_visible(false);
+    let keep =
+        gtk::CheckButton::with_label("Keep source speakers on (Android 13+, supported apps)");
+    keep.set_visible(false);
+    let duplicate = keep.clone();
     let address = ip.clone();
     let options = (remember.clone(), show_tv.clone());
     route.connect_changed(move |r| {
         let id = r.active_id();
+        duplicate.set_visible(id.as_deref() != Some("ask"));
         let remote = id.as_deref() != Some("pc");
         address.set_sensitive(remote);
         options.0.set_sensitive(id.as_deref() == Some("ask"));
@@ -162,6 +167,7 @@ pub fn bridge() -> gtk::Expander {
     form.append(&refresh);
     form.append(&source);
     form.append(&route);
+    form.append(&keep);
     form.append(&gtk::Label::new(Some("PC address for Android listeners")));
     form.append(&ip);
     form.append(&show_tv);
@@ -302,6 +308,7 @@ pub fn bridge() -> gtk::Expander {
         let Some(serial)=source.active_text() else {status.set_text("Select an authorized source first."); return;};
         let mut cmd=helper();
         if remember.is_visible() && remember.is_sensitive() && remember.is_active(){cmd.arg("--remember");}
+        if keep.is_visible() && keep.is_active(){cmd.arg("--duplicate");}
         if show_tv.is_sensitive() && show_tv.is_active(){cmd.arg("--show-tv");}
         let Ok(mut child)=cmd.arg("--gui").arg(format!("--serial={serial}"))
             .arg(format!("--route={}",route.active_id().unwrap()))

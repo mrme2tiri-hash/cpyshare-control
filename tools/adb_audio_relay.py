@@ -65,7 +65,7 @@ class MediaControl:
         media_key(self.serial, command == b"G")
 
 
-def frames(fd, process):
+def frames(fd, process, idle=None):
     """Streaming WAV. Verify the negotiated format before forwarding anything."""
     header = bytearray()
     fmt = False
@@ -73,7 +73,11 @@ def frames(fd, process):
     tail = b""
     last = time.monotonic()
     while not RESTART.is_set():
-        if not select.select([fd], [], [], 0.5)[0]:
+        if not select.select([fd], [], [], 0.25)[0]:
+            # Stop listening for TV audio immediately on a closed phone connection,
+            # even if a paused video has stopped producing PCM.
+            if idle is not None:
+                idle()
             if process.poll() is not None:
                 raise RuntimeError(f"scrcpy exited ({process.returncode}). Check the TV connection and Android version.")
             if time.monotonic() - last > 12:
@@ -116,9 +120,10 @@ def frames(fd, process):
             yield pcm[:whole]
 
 
-def command(executable, serial, speakers):
+def command(executable, serial, speakers, duplicate=False):
     return [executable, "-s", serial, "--no-video", "--no-control",
-            "--audio-source=output", "--audio-codec=raw", "--require-audio",
+            *(["--audio-source=playback", "--audio-dup"] if duplicate else ["--audio-source=output"]),
+            "--audio-codec=raw", "--require-audio",
             "--window-title=cpyshare PC audio bridge",
             "--audio-buffer=150" if speakers else "--no-playback"]
 
@@ -133,12 +138,12 @@ def stop(proc):
             proc.wait()
 
 
-def relay(client, serial, executable, also_pc=False):
+def relay(client, serial, executable, also_pc=False, duplicate=False):
     controls = MediaControl(client, serial)
     first = True
     while True:
         RESTART.clear()
-        for chunk in capture(executable, serial, also_pc):
+        for chunk in capture(executable, serial, also_pc, duplicate, controls.poll):
             if first:
                 client.settimeout(4)
                 client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -152,7 +157,7 @@ def relay(client, serial, executable, also_pc=False):
         print("Playing after bridge restart.", flush=True)
 
 
-def capture(executable, serial, also_pc):
+def capture(executable, serial, also_pc, duplicate, idle):
     # A FIFO carries only live samples. Keep one writer open during startup
     # so the first read cannot return EOF before scrcpy opens the pipe.
     with tempfile.TemporaryDirectory(prefix="cpyshare-live-") as directory:
@@ -162,12 +167,12 @@ def capture(executable, serial, also_pc):
             fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
             stack.callback(os.close, fd)
             stack.callback(os.close, os.open(fifo, os.O_WRONLY))
-            proc = subprocess.Popen(command(executable, serial, also_pc) +
+            proc = subprocess.Popen(command(executable, serial, also_pc, duplicate) +
                 ["--record-format=wav", "--record=" + str(fifo)], stdin=subprocess.DEVNULL,
                 stdout=sys.stderr, start_new_session=True,
                 env=os.environ if also_pc else {**os.environ, "SDL_VIDEODRIVER": "dummy"})
             try:
-                yield from frames(fd, proc)
+                yield from frames(fd, proc, idle)
             finally:
                 stop(proc)
 
@@ -207,9 +212,16 @@ def speakers(peer, route):
     if route != "ask":
         return route == "both"
     choice = connect.receive(peer, 1)
-    if choice not in (bytes([0]), bytes([1])):
+    if choice[0] not in (0, 1, 4, 5):
         raise ValueError("Invalid speaker selection.")
-    return bool(choice[0])
+    return choice[0]
+
+
+def check_speakers(peer, serial):
+    sdk = connect.run("adb", "-s", serial, "shell", "getprop", "ro.build.version.sdk")
+    if not sdk.isdecimal() or int(sdk) < 33:
+        peer.sendall(b"TV13")
+        raise ValueError("Keeping TV speakers on requires Android 13+ on the TV. Try Android capture.")
 
 
 STATE = Path.home() / ".config/cpyshare-control/bridge.json"
@@ -270,10 +282,13 @@ def saved_server(executable):
                         STATE.unlink(missing_ok=True)
                         peer.sendall(b"OK")
                         return
-                    if action not in (b"\x00", b"\x01"):
+                    if action[0] not in (0, 1, 4, 5):
                         continue
                     verify_source(config)
-                    relay(peer, config["serial"], executable, bool(action[0]))
+                    duplicate = bool(action[0] & 4)
+                    if duplicate:
+                        check_speakers(peer, config["serial"])
+                    relay(peer, config["serial"], executable, bool(action[0] & 1), duplicate)
             except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                 continue
 
@@ -306,6 +321,7 @@ def main():
     parser.add_argument("--serial", help="exact already-authorized TV from adb devices")
     parser.add_argument("--bind", help="Linux PC's private LAN IPv4 address")
     parser.add_argument("--route", choices=["ask", "phone", "both", "pc"], default="phone")
+    parser.add_argument("--duplicate", action="store_true", help="Keep source speakers on (Android 13+, fixed routes)")
     parser.add_argument("--gui", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--remember", action="store_true")
@@ -348,12 +364,14 @@ def main():
     sdk = connect.run(adb, "-s", args.serial, "shell", "getprop", "ro.build.version.sdk")
     if not sdk.isdecimal() or int(sdk) < 30:
         raise ValueError("scrcpy audio requires Android 11 (API 30) or newer.")
+    if args.duplicate and (args.route == "ask" or int(sdk) < 33):
+        raise ValueError("TV speakers require a fixed route and Android 13+ on the source.")
     if args.serial.endswith(":5555"):
         print("Warning: legacy ADB is unencrypted. Only use a private network you control.")
     if args.route == "pc":
         while True:
             RESTART.clear()
-            proc = subprocess.Popen(command(executable, args.serial, True),
+            proc = subprocess.Popen(command(executable, args.serial, True, args.duplicate),
                                     stdin=subprocess.DEVNULL, stdout=sys.stderr)
             try:
                 print("Playing on PC speakers.", flush=True)
@@ -393,12 +411,16 @@ def main():
             show_tv(args.serial, invite)
         peer = accept(listener, tls, secret)
     with peer:
-        local = speakers(peer, args.route)
+        choice = speakers(peer, args.route)
+        local = bool(choice & 1)
+        duplicate = args.duplicate or bool(choice & 4)
+        if duplicate:
+            check_speakers(peer, args.serial)
         if args.remember:
             remember(peer, dict(material, address=addr, port=port, serial=args.serial, identity=identity))
         print("Playing on Android + PC." if local else "Playing on Android.", flush=True)
         try:
-            relay(peer, args.serial, executable, local)
+            relay(peer, args.serial, executable, local, duplicate)
         finally:
             if STOP.is_set():
                 media_key(args.serial)

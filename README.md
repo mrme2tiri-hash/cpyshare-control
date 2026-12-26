@@ -4,14 +4,15 @@ I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop to
 
 ![cpyshare control with a demo device](docs/cpyshare-control.png)
 
-## Finding controls in 0.9.2
+## Finding controls in 0.9.3
 
 On Linux, open **Preferences** in the main window. The back arrow returns to the session.
 
 - **Device settings** shows the selected device above **Profile**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
 - **General** holds app startup options, shared audio routes, extra tools and a searchable **Help** tab. Both audio tabs lead to the same PC bridge.
 - On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
-- Use **Restart** on the listener to clear delayed audio. On the TV, open **Share → ADB audio** for setup and an address QR. [Local ADB audio](companion/tv/README.md#adb-audio-on-the-phone-experimental) is experimental and off by default.
+- Use **Restart** on the listener to clear delayed audio. On the TV, open **Share → ADB audio** for setup and an address QR. [Direct phone listening](companion/tv/README.md#adb-audio-on-the-phone) works without enabling experimental capture. Only capturing and relaying through local ADB on the source requires an opt-in.
+- Try **Quality** for normal playback or **Stability** to test a bursty connection. [Keep TV speakers playing](companion/tv/README.md#tv-speakers) using Android capture or, on compatible Android 13+ sources, ADB duplication.
 - To keep a valid [PC pairing lease](docs/direct-audio.md#remember-a-pc-control-pairing), choose **Pause link**, update both sides in place and use **Reconnect**.
 
 If Android shows **Pairing required**, unlock the phone, click **Device settings → Profile → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant phone controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).

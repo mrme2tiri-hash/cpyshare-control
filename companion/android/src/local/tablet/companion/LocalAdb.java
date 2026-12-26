@@ -108,22 +108,42 @@ final class LocalAdb {
         }
     }
 
+    static final class UnsupportedSpeakers extends IOException {
+        UnsupportedSpeakers() {
+            super("Keeping TV speakers on over ADB requires Android 13+ on the TV. Try Share → Android capture on the TV.");
+        }
+    }
+
+    static String audioOptions(boolean duplicate) {
+        return duplicate ? "audio_source=playback audio_dup=true" : "audio_source=output";
+    }
+
     interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
-    static void listen(Context c, String host, Socket socket, Player player) throws Exception {
+    static void listen(Context c, String host, Socket socket, boolean duplicate, Player player) throws Exception {
         socket.connect(new InetSocketAddress(host == null ? InetAddress.getByName("127.0.0.1") : address(host), 5555), 5000);
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000);
         try (AdbConnection adb = AdbConnection.create(socket, identity(c))) {
             if (!adb.connect(55, TimeUnit.SECONDS, false)) throw new IOException("Authorize this phone");
             socket.setSoTimeout(12000);
+            if (duplicate) {
+                try (AdbStream sdk = adb.open("shell:getprop ro.build.version.sdk")) {
+                    String version = new String(sdk.read(), StandardCharsets.US_ASCII).trim();
+                    if (!version.matches("[0-9]{2,3}") || Integer.parseInt(version) < 33)
+                        throw new UnsupportedSpeakers();
+                }
+            }
             String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
             String path = "/data/local/tmp/cpyshare-" + id + ".jar";
             upload(c, adb, path);
-            String command = "shell:CLASSPATH=" + path
+            // Bind cleanup to this one child, including when ADB hangs up while
+            // the TV is silent. Never stop other scrcpy sessions on the TV.
+            String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
+                    + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                    + " tunnel_forward=true video=false control=false audio_source=output audio_codec=raw"
-                    + " raw_stream=true cleanup=false power_on=false; rm -f " + path;
+                    + " tunnel_forward=true video=false control=false " + audioOptions(duplicate) + " audio_codec=raw"
+                    + " raw_stream=true cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             try (AdbStream shell = adb.open(command)) {
                 for (int attempt = 0; attempt < 60 && !shell.isClosed(); attempt++) {
                     Thread.sleep(100);

@@ -29,7 +29,7 @@ public final class DirectAudioActivity extends Activity {
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
-    private Button diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema;
+    private Button diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema, stability;
     private final Button[] disconnect = new Button[2];
     private LinearLayout tabs, bridgeSection;
     private Button listenTab, shareTab;
@@ -37,7 +37,7 @@ public final class DirectAudioActivity extends Activity {
     private LinearLayout methods, adbPanel;
     private Button androidTab, adbTab, restart, localShare;
     private TextView adbStatus;
-    private CheckBox experimental;
+    private CheckBox experimental, localDuplicate;
     private boolean adding, showStats;
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
@@ -157,6 +157,7 @@ public final class DirectAudioActivity extends Activity {
         fill = dark ? 0xff2a3c53 : 0xffe6eef7;
         onAccent = dark ? 0xff102034 : 0xffffffff;
         super.onCreate(bundle);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         if (bundle != null) {
             shareMinutes = bundle.getInt("shareMinutes");
             pending = bundle.getBoolean("pending");
@@ -197,7 +198,7 @@ public final class DirectAudioActivity extends Activity {
         LinearLayout transport = box(body, true);
         pause = button(transport, "Pause", true, v -> command(DirectAudioService.paused ? "play" : "pause", -1));
         restart = button(transport, "Restart", false, v -> restart(false));
-        restart.setTooltipText("Refresh audio. Hold for connection options when available.");
+        restart.setTooltipText("Reopen audio output. Hold for connection options when available.");
         restart.setOnLongClickListener(v -> { restart(true); return true; });
         stop = button(transport, "Stop sharing", true, v -> {
             warning = "";
@@ -263,18 +264,18 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
         heading(settings, "Experimental", "localadb");
         experimental = new CheckBox(this);
-        experimental.setText("Enable local ADB audio");
+        experimental.setText("Enable ADB capture on this device");
         experimental.setTextColor(ink);
-        experimental.setChecked(prefs.getBoolean("localAdb", false));
+        experimental.setChecked(prefs.getBoolean("captureHere", false));
         experimental.setOnClickListener(v -> {
             boolean enable = experimental.isChecked();
             if (enable) {
                 experimental.setChecked(false);
-                confirmExperimental(null);
+                confirmExperimental();
             } else setExperimental(false);
         });
         settings.addView(experimental, -1, -2);
-        text(settings, "Requires a capable device. Capturing and sending on the TV can use significant CPU and memory.", 14, muted);
+        text(settings, "Only for capturing and sharing this device’s audio. Can overload a TV. Leave off when listening.", 14, muted);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
         awake.setText("Keep CPU awake during a stream");
@@ -306,6 +307,7 @@ public final class DirectAudioActivity extends Activity {
         addAdbSetup();
         share = box(sender, false);
         heading(share, "Device → Device  ·  Device → PC", "capture");
+        text(share, "Keep local speakers playing. Use the remote for TV volume and the phone buttons for listening volume.", 14, muted);
         captureButton = button(share, "", false, v -> {
             CapturePcm.Mode[] modes = CapturePcm.Mode.values();
             String[] options = new String[modes.length];
@@ -389,12 +391,13 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void listen(String value, int minutes) {
-        listen(value, minutes, false);
+        listen(value, minutes, false, false);
     }
 
-    private void listen(String value, int minutes, boolean speakers) {
+    private void listen(String value, int minutes, boolean speakers, boolean duplicate) {
         Intent request = new Intent(this, DirectAudioService.class)
-                .putExtra("invite", value).putExtra("minutes", minutes).putExtra("pcSpeakers", speakers);
+                .putExtra("invite", value).putExtra("minutes", minutes).putExtra("pcSpeakers", speakers)
+                .putExtra("tvSpeakers", duplicate);
         if (adding) {
             startService(request.setAction("add"));
             adding = false;
@@ -448,14 +451,17 @@ public final class DirectAudioActivity extends Activity {
         connect.setPadding(0, 0, 0, dp(6));
         heading(receiver, "Playback mode", "quality");
         LinearLayout options = box(receiver, true);
-        latency = button(options, "Low latency", false, v -> choose(false));
+        latency = button(options, "Low latency", false, v -> choose(QualityPcm.Mode.LOW));
         latency.setPadding(0,0,0,0);
         latency.setSingleLine(true);
         latency.setAutoSizeTextTypeUniformWithConfiguration(10, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-        quality = button(options, "Quality", false, v -> choose(true));
-        cinema = button(options, "Cinema", false, v -> choose(true, true));
+        quality = button(options, "Quality", false, v -> choose(QualityPcm.Mode.QUALITY));
+        LinearLayout more = box(receiver, true);
+        more.setPadding(0, dp(6), 0, 0);
+        cinema = button(more, "Cinema", false, v -> choose(QualityPcm.Mode.CINEMA));
+        stability = button(more, "Stability", false, v -> choose(QualityPcm.Mode.STABILITY));
         info = text(receiver, "", 14, muted);
-        choose(prefs.getBoolean("quality", true), prefs.getBoolean("cinema", false));
+        choose(DirectAudioService.savedMode(prefs));
         channel = button(receiver, "", false, v -> new AlertDialog.Builder(this)
                 .setTitle("Listen through both speakers")
                 .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
@@ -517,10 +523,12 @@ public final class DirectAudioActivity extends Activity {
     private void bridgeChoice(String code, boolean enroll) {
         new AlertDialog.Builder(this)
                 .setTitle(enroll ? "Save this PC bridge until revoked?" : "PC audio bridge")
-                .setItems(new String[]{"This device only", "This device + PC speakers"}, (dialog, index) -> {
-                    if (code != null) listen(code, 0, index == 1);
+                .setItems(new String[]{"This device only", "This device + PC speakers",
+                        "This device + TV (Android 13+)", "This device + TV (Android 13+) + PC"}, (dialog, index) -> {
+                    boolean pc = (index & 1) != 0, tvAudio = index >= 2;
+                    if (code != null) listen(code, 0, pc, tvAudio);
                     else start(new Intent(this, DirectAudioService.class).setAction("receive")
-                            .putExtra("savedBridge", true).putExtra("pcSpeakers", index == 1));
+                            .putExtra("savedBridge", true).putExtra("pcSpeakers", pc).putExtra("tvSpeakers", tvAudio));
                 }).setNegativeButton("Cancel", null).show();
     }
 
@@ -587,17 +595,17 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void setExperimental(boolean enabled) {
-        prefs.edit().putBoolean("localAdb", enabled).apply();
+        prefs.edit().putBoolean("captureHere", enabled).apply();
         experimental.setChecked(enabled);
+        localDuplicate.setVisibility(enabled && Build.VERSION.SDK_INT >= 33 ? View.VISIBLE : View.GONE);
         localShare.setVisibility(enabled ? View.VISIBLE : View.GONE);
     }
 
-    private void confirmExperimental(Runnable after) {
-        new AlertDialog.Builder(this).setTitle("Enable experimental local ADB audio?")
+    private void confirmExperimental() {
+        new AlertDialog.Builder(this).setTitle("Enable experimental capture here?")
                 .setMessage("Use a capable device. Local capture can overload a TV, interrupt playback or mute its speakers. Legacy ADB is unencrypted. Use only a private network you trust. Turn this off in Extra.")
                 .setPositiveButton("Enable", (d, i) -> {
                     setExperimental(true);
-                    if (after != null) after.run();
                 }).setNegativeButton("Cancel", null).show();
     }
 
@@ -614,13 +622,19 @@ public final class DirectAudioActivity extends Activity {
         heading(adbPanel, "Listen on another device", "bridge");
         text(adbPanel, "Scan this address in Audio streaming → Listen on your phone, or start a PC bridge on Linux. Keep this device awake for the authorization prompt.", 14, muted);
         button(adbPanel, "Show address QR", true, v -> addressQr());
+        CheckBox duplicate = new CheckBox(this);
+        duplicate.setText("Keep speakers on during local ADB capture");
+        duplicate.setTextColor(ink);
+        adbPanel.addView(duplicate);
+        localDuplicate = duplicate;
+        duplicate.setVisibility(Build.VERSION.SDK_INT >= 33 && prefs.getBoolean("captureHere", false) ? View.VISIBLE : View.GONE);
         localShare = button(adbPanel, "Start local ADB capture · Experimental", false, v ->
                 new AlertDialog.Builder(this).setTitle("Capture audio on this device?")
                         .setMessage("Android 11+ and local ADB authorization required. This may mute speakers and slow down the TV.")
                         .setPositiveButton("Start sharing", (d, i) -> start(new Intent(this, DirectAudioService.class)
-                                .setAction("send").putExtra("localCapture", true)))
+                                .setAction("send").putExtra("localCapture", true).putExtra("tvSpeakers", duplicate.isChecked())))
                         .setNegativeButton("Cancel", null).show());
-        localShare.setVisibility(prefs.getBoolean("localAdb", false) ? View.VISIBLE : View.GONE);
+        localShare.setVisibility(prefs.getBoolean("captureHere", false) ? View.VISIBLE : View.GONE);
     }
 
     private void settings(String action) {
@@ -694,40 +708,42 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void localAdb(String addressText) {
-        if (!prefs.getBoolean("localAdb", false)) {
-            confirmExperimental(() -> localAdb(addressText));
-            return;
-        }
         EditText host = new EditText(this);
         host.setHint("TV IPv4 address");
         host.setSingleLine(true);
         host.setText(addressText);
-        AlertDialog prompt = new AlertDialog.Builder(this).setTitle("On this device · Experimental")
+        LinearLayout form = box(null, false);
+        form.setPadding(dp(20), 0, dp(20), 0);
+        form.addView(host);
+        CheckBox duplicate = new CheckBox(this);
+        duplicate.setText("Keep TV speakers on (Android 13+ TV)");
+        form.addView(duplicate);
+        AlertDialog prompt = new AlertDialog.Builder(this).setTitle("Listen directly from TV")
                 .setMessage("Wake your Android 11+ TV and enable ADB debugging. Approve this phone on the TV. Port 5555 is unencrypted. Use only a trusted private network. The TV may mute.")
-                .setView(host).setPositiveButton("Listen", null).setNegativeButton("Cancel", null).show();
+                .setView(form).setPositiveButton("Listen", null).setNegativeButton("Cancel", null).show();
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String address = host.getText().toString().trim();
             try { LocalAdb.address(address); }
             catch (IOException invalid) { host.setError(invalid.getMessage()); return; }
             prefs.edit().putString("lastTv", address).apply();
-            start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("tvAddress", address));
+            start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("tvAddress", address)
+                    .putExtra("tvSpeakers", duplicate.isChecked()));
             prompt.dismiss();
         });
     }
 
-    private void choose(boolean preferQuality) { choose(preferQuality, false); }
-
-    private void choose(boolean preferQuality, boolean movie) {
-        prefs.edit().putBoolean("quality", preferQuality).putBoolean("cinema", movie).apply();
-        DirectAudioService.quality = preferQuality;
-        DirectAudioService.cinema = movie;
-        cinema.setSelected(movie);
-        quality.setSelected(!movie && preferQuality);
-        latency.setSelected(!movie && !preferQuality);
-        style(cinema, movie);
-        style(quality, quality.isSelected());
-        style(latency, latency.isSelected());
-        info.setText(movie ? "Cinema · 150 ms queue" : preferQuality ? "Adaptive · 24–120 ms" : "Low latency · starts near 8 ms");
+    private void choose(QualityPcm.Mode selected) {
+        prefs.edit().putBoolean("quality", selected != QualityPcm.Mode.LOW)
+                .putBoolean("cinema", selected == QualityPcm.Mode.CINEMA)
+                .putBoolean("stability", selected == QualityPcm.Mode.STABILITY).apply();
+        DirectAudioService.mode = selected;
+        latency.setSelected(selected == QualityPcm.Mode.LOW);
+        quality.setSelected(selected == QualityPcm.Mode.QUALITY);
+        cinema.setSelected(selected == QualityPcm.Mode.CINEMA);
+        stability.setSelected(selected == QualityPcm.Mode.STABILITY);
+        for (Button b : new Button[]{latency, quality, cinema, stability}) style(b, b.isSelected());
+        info.setText("Adaptive · " + selected.minMs + "–" + selected.maxMs + " ms"
+                + (selected == QualityPcm.Mode.STABILITY ? " · Test mode, adds noticeable delay." : ""));
     }
 
     private void batterySettings() {

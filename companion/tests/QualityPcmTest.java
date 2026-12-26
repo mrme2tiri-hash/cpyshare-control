@@ -5,137 +5,204 @@ import org.junit.Test;
 import java.io.ByteArrayOutputStream;
 
 public class QualityPcmTest {
-    static final class Fake implements ListeningPcm.Output {
-        int flushes, waits, freeAfter;
-        public boolean waitForSpace() {
-            if (freeAfter == 0) return false;
-            if (++waits >= freeAfter) capacity = Integer.MAX_VALUE;
-            return true;
-        }
-        public void flush() { flushes++; }
-        int capacity = Integer.MAX_VALUE, starts, pauses, target, underruns;
+    static final class Fake implements QualityPcm.Output {
+        int capacity = Integer.MAX_VALUE, starts, underruns, hz = 48000;
         final ByteArrayOutputStream output = new ByteArrayOutputStream();
-        public int write(byte[] pcm, int bytes) {
+        public int write(byte[] pcm, int offset, int bytes) {
             int n = Math.min(capacity, bytes);
-            output.write(pcm, 0, n);
+            output.write(pcm, offset, n);
             return n;
         }
         public void start() { starts++; }
-        public void pause() { pauses++; }
         public int underruns() { return underruns; }
-        public void setBufferFrames(int frames) { target = frames; }
+        public boolean rate(int rate) { hz = rate; return true; }
+    }
+
+    private static final byte[] BLOCK = new byte[LivePcm.BLOCK_BYTES];
+    private static PcmQueue incoming() { return new PcmQueue(QualityPcm.CAPACITY, BLOCK.length); }
+    private static void offer(PcmQueue queue, int count) {
+        for (int i = 0; i < count; i++) queue.offer(BLOCK, BLOCK.length);
     }
 
     @Test public void primesThenAdjustsOnStarvation() throws Exception {
-        Fake out = new Fake();
-        QualityPcm player = new QualityPcm(out);
-        byte[] block = new byte[LivePcm.BLOCK_BYTES];
-        for (int i=0; i<8; i++) player.play(block, i*3);
-        assertEquals(0, out.starts);
-        player.play(block,24);
-        assertEquals(1, out.starts);
-        assertEquals(1152,out.target);
-        for (int i=1;i<=5;i++) {
+        for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
+            Fake out = new Fake();
+            QualityPcm player = new QualityPcm(out, mode, 0);
+            PcmQueue queue = incoming();
+            offer(queue, (mode.minMs * 48 + 127) / 128 - 1);
+            player.pump(queue, 0, 0, 0, false);
+            assertEquals(0, out.starts);
+            offer(queue, 1);
+            player.pump(queue, 5, 0, 0, false);
+            assertEquals(1, out.starts);
             out.underruns++;
-            for (int j=0;j<30;j++) player.play(block, i*1100 + j*3);
+            player.pump(queue, 500, 204, 0, false);
+            assertTrue(player.priming());
+            assertEquals(Math.min(mode.maxMs, Math.max(mode.minMs + 16, 216)), player.targetMs());
+            offer(queue, 300);
+            player.pump(queue, 1000, 0, 0, false);
+            assertFalse(player.priming());
+            int previous = player.targetMs();
+            player.pump(queue, 21000, 0, 0, false);
+            assertEquals(previous - 8, player.targetMs());
+            assertEquals(1, player.refills());
+            assertEquals(1, out.starts);
         }
-        assertEquals(5,out.pauses);
-        assertEquals(6,out.starts);
-        assertEquals(3072,out.target);
-        for (int i=1;i<=6;i++) player.play(block, 6000 + i*20100);
-        assertEquals(1152,out.target);
-    }
-
-    @Test public void preservesShortBurstsAndBoundsLongStalls() throws Exception {
-        Fake out = new Fake();
-        QualityPcm player = new QualityPcm(out);
-        byte[] block = new byte[LivePcm.BLOCK_BYTES];
-        out.capacity = 0;
-        for (int i=1;i<=8;i++) { block[0]=(byte)i; player.play(block,1); }
-        out.capacity = Integer.MAX_VALUE;
-        player.play(block,3);
-        for(int i=1;i<=8;i++) assertEquals(i, out.output.toByteArray()[(i-1)*block.length]);
-        assertEquals(0,player.droppedFrames());
-        out.capacity = 0;
-        for (int i=0;i<80;i++) player.play(block,i+4);
-        assertEquals(71*128,player.droppedFrames());
     }
 
     @Test public void pacedWritesSurviveBurstsAndPartialWrites() throws Exception {
         Fake device = new Fake();
-        QualityPcm player = new QualityPcm(device);
+        QualityPcm player = new QualityPcm(device, QualityPcm.Mode.QUALITY, 0);
+        PcmQueue q = incoming();
         byte[] block = new byte[LivePcm.BLOCK_BYTES];
         ByteArrayOutputStream expected = new ByteArrayOutputStream();
-        for (int i = 0; i < 500; i++) {
-            if (i >= 9) {
-                device.capacity = i % 2 == 0 ? 0 : 64;
-                device.freeAfter = device.waits + 3;
-            }
+        for (int i = 0; i < 250; i++) {
             for (int b = 0; b < block.length; b++) block[b] = (byte)(i + b);
             expected.write(block);
-            player.play(block, 3 * i);
+            q.offer(block, block.length);
         }
-        assertEquals(0, player.droppedFrames());
-        assertEquals(491 * 3, device.waits);
+        for (int i = 0; i < 250; i++) {
+            device.capacity = 0;
+            assertFalse(player.pump(q, i*3, 0, 0, false));
+            device.capacity = 64;
+            for (int part = 0; part < 8; part++)
+                assertTrue(player.pump(q, i*3+1, 0, 0, false));
+        }
+        assertEquals(0, q.droppedFrames());
         assertArrayEquals(expected.toByteArray(), device.output.toByteArray());
+        offer(q, 4);
         device.capacity = 0;
-        device.freeAfter = Integer.MAX_VALUE;
-        player.play(block, 1500);
-        assertEquals(491 * 3 + 12, device.waits);
+        assertFalse(player.pump(q, 1000, 0, 0, false));
+        assertEquals(3, q.depth());
+        try { player.pump(q, 2600, 0, 0, false); fail("Stalled output must be released"); }
+        catch (java.io.IOException expectedFailure) { }
     }
 
-    @Test public void lateBurstKeepsFreshPrimeAfterWraparound() throws Exception {
+    @Test public void lateBurstRetainsFullCapacityAfterWraparound() throws Exception {
         byte[] block = new byte[LivePcm.BLOCK_BYTES];
-        PcmQueue q = new PcmQueue(112, block.length);
-        for (int i = 0; i < 56; i++) q.offer(block, block.length);
-        assertFalse(q.trimQualityBacklog());
-        // About 1.3 seconds of PCM arriving all at once.
-        for (int i = 56; i < 488; i++) {
+        PcmQueue q = incoming();
+        for (int i = 0; i < 488; i++) {
             block[0] = (byte)i;
             q.offer(block, block.length);
         }
-        assertTrue(q.trimQualityBacklog());
-        assertEquals(479 * 128, q.droppedFrames());
-        assertEquals(9, q.depth());
-        for (int i = 479; i < 488; i++) {
+        assertEquals(113 * 128, q.droppedFrames());
+        assertEquals(375, q.depth());
+        for (int i = 113; i < 488; i++) {
             assertEquals(block.length, q.take(block));
             assertEquals((byte)i, block[0]);
         }
     }
 
-    @Test public void repeatedSwitchesFlushAndReprime() throws Exception {
-        Fake device = new Fake();
-        ListeningPcm player = new ListeningPcm(device);
-        byte[] block = new byte[LivePcm.BLOCK_BYTES];
-        for (int i = 0; i < 50; i++) {
-            player.play(block, 0, false, 0, false);
-            int before = device.starts;
-            for (int j = 0; j < 8; j++) player.play(block, j * 3, true, 0, false);
-            assertEquals(before, device.starts);
-            player.play(block, 24, true, 0, false);
-            assertEquals(before + 1, device.starts);
+    // One virtual millisecond per tick, with a separately paced output clock.
+    static final class Clock implements QualityPcm.Output {
+        int max, queued, underruns, hz = 48000, started, remainder;
+        long played;
+        boolean empty;
+        Clock(QualityPcm.Mode mode) { max = 48 * mode.outputMs; }
+        public int write(byte[] pcm, int offset, int bytes) {
+            int n = Math.min(bytes / 4, max - queued);
+            queued += n;
+            if (n > 0) empty = false;
+            return n * 4;
         }
-        assertEquals(99, device.flushes);
+        public void start() { started++; }
+        public int underruns() { return underruns; }
+        public boolean rate(int rate) { hz = rate; return true; }
+        void tick() {
+            if (started == 0) return;
+            remainder += hz;
+            int consume = remainder / 1000;
+            remainder %= 1000;
+            if (queued < consume && !empty) { underruns++; empty = true; }
+            played += Math.min(queued, consume);
+            queued = Math.max(0, queued - consume);
+        }
     }
 
-    @Test public void switchModesOnSameOutput() throws Exception {
-        Fake device = new Fake();
-        ListeningPcm player = new ListeningPcm(device);
-        byte[] block = new byte[LivePcm.BLOCK_BYTES];
-        player.play(block, 0, false, 0, false);
-        assertEquals(384, device.target);
-        for (int i=1; i<=9; i++) player.play(block, i*3, true, 0, false);
-        assertEquals(1152, device.target);
-        assertEquals(2, device.starts);
-        player.play(block, 30, false, 0, false);
-        assertEquals(2, device.flushes);
-        assertEquals(3, device.starts);
-        assertEquals(384, device.target);
-        assertEquals(11*block.length,device.output.size());
+    private Clock simulate(QualityPcm.Mode mode, int batch, int drift, int duration) throws Exception {
+        Clock out = new Clock(mode);
+        PcmQueue q = incoming();
+        QualityPcm player = new QualityPcm(out, mode, 0);
+        long due = 0;
+        byte[] pcm = BLOCK.clone();
+        for (int ms = 0; ms < duration; ms++) {
+            out.tick();
+            if ((long)ms * (48000 + drift) >= due) {
+                int blocks = ms < 3000 ? 1 : batch;
+                // Include silent PCM during the transition.
+                pcm[1] = (byte)(ms >= 2500 && ms < 4000 ? 0 : 99);
+                for (int j = 0; j < blocks; j++) q.offer(pcm, pcm.length);
+                due += blocks * 128000L;
+            }
+            int need = player.priming() ? (player.targetMs()*48+127)/128 : 1;
+            while (q.depth() >= need) {
+                if (!player.pump(q, ms, batch*128/48, 0, false)) break;
+                need = player.priming() ? (player.targetMs()*48+127)/128 : 1;
+            }
+        }
+        assertEquals(0, q.droppedFrames());
+        assertEquals(1, out.started);
+        assertTrue("underruns " + out.underruns, out.underruns <= 2);
+        assertTrue("played " + out.played, out.played > (duration - 1100L) * 47);
+        return out;
+    }
+
+    @Test public void continuousAndBurstySourcesDoNotCauseRepeatedFlushes() throws Exception {
+        for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
+            for (int batch : new int[]{1, 30, 56, 57, 60, 75, 96})
+                simulate(mode, batch, 0, 20000);
+        }
+    }
+
+    @Test public void compensatesBothClockDirectionsWithinLimits() throws Exception {
+        Clock faster = simulate(QualityPcm.Mode.QUALITY, 1, 48, 120000);
+        Clock slower = simulate(QualityPcm.Mode.QUALITY, 1, -48, 120000);
+        assertTrue(faster.hz > 48000 && faster.hz <= 48144);
+        assertTrue(slower.hz < 48000 && slower.hz >= 47856);
+    }
+
+    @Test public void missingDataRefillsOnceWhileSilentPcmKeepsPlaying() throws Exception {
+        PcmQueue q = incoming();
+        Fake out = new Fake();
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.QUALITY, 0);
+        offer(q, 200);
+        for (int i=0; i<200; i++) player.pump(q, i*3, 0, 0, false);
+        assertEquals(0, player.refills());
+        assertEquals(200 * BLOCK.length, out.output.size());
+        out.underruns++;
+        player.pump(q, 700, 0, 0, false);
+        assertTrue(player.priming());
+        offer(q, 100);
+        for (int i=0; i<30; i++) {
+            if (i < 6) out.underruns++;
+            player.pump(q, 1000+i*3, 400, 0, false);
+        }
+        assertEquals(1, player.refills());
+        assertEquals(230 * BLOCK.length, out.output.size());
+        q.close();
+        try { player.pump(q, 1400, 0, 0, false); fail("Disconnect must close the player"); }
+        catch (java.io.EOFException ended) { }
+    }
+
+    @Test public void repeatedSwitchesReprimeWithoutStaleSamples() throws Exception {
+        PcmQueue queue = incoming();
+        for (int i = 0; i < 50; i++) {
+            QualityPcm.Mode mode = QualityPcm.Mode.values()[i % 4];
+            Fake device = new Fake();
+            QualityPcm player = new QualityPcm(device, mode, 0);
+            queue.clear();
+            byte[] data = BLOCK.clone();
+            data[0] = (byte)i;
+            queue.offer(data, data.length);
+            offer(queue, 210);
+            player.pump(queue, 0, 0, 0, false);
+            assertEquals(1, device.starts);
+            assertArrayEquals(data, device.output.toByteArray());
+        }
     }
 
     @Test public void stereoDefaultAndNoOverflowOnMono() {
-        ListeningPcm player = new ListeningPcm(new Fake());
+        ListeningPcm player = new ListeningPcm();
         byte[] samples = {0,-128,-1,127, -1,127,-1,127, 0,-128,0,-128};
         byte[] b = samples.clone();
         player.process(b, ListeningPcm.STEREO, false);
@@ -151,7 +218,7 @@ public class QualityPcmTest {
     }
 
     @Test public void repairsIsolatedImpulseAcrossPacketsAndPreservesStep() {
-        ListeningPcm player = new ListeningPcm(new Fake());
+        ListeningPcm player = new ListeningPcm();
         byte[] first = new byte[LivePcm.BLOCK_BYTES];
         first[first.length-3] = 100;
         first[first.length-1] = -100;
@@ -207,14 +274,18 @@ public class QualityPcmTest {
     }
 
     @Test public void sustainedUnderrunsGrowDirectQualityWithinLimit() throws Exception {
-        Fake device = new Fake();
-        QualityPcm player = new QualityPcm(device);
-        byte[] block = new byte[LivePcm.BLOCK_BYTES];
-        for (int i=0;i<20;i++) {
-            device.underruns++;
-            for(int j=0;j<50;j++) player.play(block, 1200*i+j*3);
+        for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
+            Fake out = new Fake();
+            QualityPcm player = new QualityPcm(out, mode, 0);
+            PcmQueue q = incoming();
+            offer(q, 320);
+            for (int i = 0; i < 32; i++) {
+                for (int j = 0; j < 20; j++) player.pump(q, 1000*i+j, 220, 0, false);
+                offer(q, 20);
+                out.underruns++;
+            }
+            assertEquals(mode.maxMs, player.targetMs());
         }
-        assertEquals(5760,device.target);
         assertEquals(2304,LivePcm.MAX_FRAMES);
     }
 
@@ -282,9 +353,9 @@ public class QualityPcmTest {
         PcmQueue queue = new PcmQueue(112,512);
         byte[] block = new byte[512];
         for (int i=0;i<55;i++) queue.offer(block,512);
-        assertEquals(0,queue.poll(block,PcmQueue.CINEMA_PRIME));
+        assertEquals(0,queue.poll(block,56));
         queue.offer(block,512);
-        assertEquals(512,queue.poll(block,PcmQueue.CINEMA_PRIME));
+        assertEquals(512,queue.poll(block,56));
         for (int i=0;i<60;i++) queue.offer(block,512);
         assertEquals(3*128,queue.droppedFrames());
         queue.clear();

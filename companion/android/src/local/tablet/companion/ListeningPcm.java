@@ -1,46 +1,12 @@
 package local.tablet.companion;
 
-import java.io.IOException;
-
-/** Receiver-only processing. Keep the same TLS stream and AudioTrack across changes. */
+/** Receiver-only channel mapping and optional click repair. */
 final class ListeningPcm {
     static final int STEREO = 0, MONO = 1, LEFT = 2, RIGHT = 3;
-    interface Output extends QualityPcm.Output { void flush(); }
-    private final Output output;
-    private QualityPcm buffered;
-    private LivePcm live;
-    private long dropped;
     private final Filter left = new Filter(), right = new Filter();
     private boolean filtering;
 
-    ListeningPcm(Output output) { this.output = output; }
-
     long repaired() { return left.repaired + right.repaired; }
-    long droppedFrames() { return dropped + (buffered == null ? 0 : buffered.droppedFrames()); }
-
-    void play(byte[] data, long now, boolean quality, int channels, boolean reduce) throws IOException {
-        if (quality && buffered == null) {
-            if (live != null) {
-                output.pause();
-                output.flush();
-            }
-            live = null;
-            buffered = new QualityPcm(output);
-        } else if (!quality && live == null) {
-            if (buffered != null) {
-                dropped += buffered.droppedFrames();
-                output.pause();
-                // Catch up immediately instead of carrying the old delay into low latency.
-                output.flush();
-            }
-            buffered = null;
-            live = new LivePcm(output, 192);
-            output.start();
-        }
-        process(data, channels, reduce);
-        if (quality) buffered.play(data, now);
-        else live.play(data, now);
-    }
 
     private static int sample(byte[] pcm, int i) { return (pcm[i] & 255) | (pcm[i+1] << 8); }
     private static void put(byte[] pcm, int i, int value) {

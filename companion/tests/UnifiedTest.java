@@ -28,6 +28,8 @@ public class UnifiedTest {
     }
 
     @Test public void adbRouteRequiresExplicitChoice() throws Exception {
+        assertEquals("audio_source=output", LocalAdb.audioOptions(false));
+        assertEquals("audio_source=playback audio_dup=true", LocalAdb.audioOptions(true));
         assertTrue(new AudioInvite(DEMO.replace("cpy1/", "cpyr/")).enroll);
         assertFalse(new AudioInvite(DEMO.replace("cpy1/", "cpyb/")).enroll);
         assertEquals("192.168.1.12", LocalAdb.address("192.168.1.12").getHostAddress());
@@ -41,6 +43,20 @@ public class UnifiedTest {
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             assertEquals("On this device", dialog.getListView().getItemAtPosition(0));
             assertEquals("Via PC bridge", dialog.getListView().getItemAtPosition(1));
+            assertNull(Shadows.shadowOf(view).getNextStartedService());
+            dialog.dismiss();
+        }
+    }
+
+    @Test public void listeningToTvNeedsNoCaptureExperiment() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            SharedPreferences prefs = view.getSharedPreferences("direct", 0);
+            prefs.edit().putBoolean("localAdb", true).apply();
+            view.onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", "cpyadb/192.168.10.5"));
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("Listen", dialog.getButton(DialogInterface.BUTTON_POSITIVE).getText().toString());
+            assertFalse(prefs.getBoolean("captureHere", false));
             assertNull(Shadows.shadowOf(view).getNextStartedService());
             dialog.dismiss();
         }
@@ -158,7 +174,7 @@ public class UnifiedTest {
             String local = "Start local ADB capture · Experimental";
             assertNull(find(root, local));
             find(root, "Extra · App preferences").performClick();
-            CheckBox box = (CheckBox)find(root, "Enable local ADB audio");
+            CheckBox box = (CheckBox)find(root, "Enable ADB capture on this device");
             assertFalse(box.isChecked());
             box.performClick();
             assertFalse(box.isChecked());
@@ -221,9 +237,11 @@ public class UnifiedTest {
             assertNull(find(root, "Connect"));
             assertNull(find(root, "Start sharing"));
             find(root, "Low latency").performClick();
-            assertFalse(DirectAudioService.quality);
+            assertEquals(QualityPcm.Mode.LOW, DirectAudioService.mode);
+            find(root, "Stability").performClick();
+            assertEquals(QualityPcm.Mode.STABILITY, DirectAudioService.mode);
             find(root, "Quality").performClick();
-            assertTrue(DirectAudioService.quality);
+            assertEquals(QualityPcm.Mode.QUALITY, DirectAudioService.mode);
             assertNotNull(find(root, "Channels · Stereo"));
             find(root, "Reduce crackling").performClick();
             assertTrue(DirectAudioService.reduceClicks);
@@ -366,13 +384,13 @@ public class UnifiedTest {
             list.performItemClick(null,2,2);
             ShadowLooper.idleMainLooper();
             assertNotNull(find(root,"Capture · Native mono"));
-            assertFalse(DirectAudioService.cinema);
+            assertNotEquals(QualityPcm.Mode.CINEMA, DirectAudioService.mode);
             find(root,"Listen").performClick();
             find(root,"Cinema").performClick();
-            assertTrue(DirectAudioService.cinema);
+            assertEquals(QualityPcm.Mode.CINEMA, DirectAudioService.mode);
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
             find(root,"Quality").performClick();
-            assertFalse(DirectAudioService.cinema);
+            assertNotEquals(QualityPcm.Mode.CINEMA, DirectAudioService.mode);
             find(root,"Share").performClick();
             assertNotNull(find(root,"Capture · Native mono"));
         }
@@ -399,7 +417,7 @@ public class UnifiedTest {
         assertArrayEquals(new AudioInvite(DEMO).request(), new AudioInvite(code).request());
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
-            for (int i=0; i<2; i++) {
+            for (int i=0; i<4; i++) {
                 screen.get().onActivityResult(25,Activity.RESULT_OK,new Intent().putExtra("invite",code));
                 find(root, "Connect").performClick();
                 android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
@@ -407,7 +425,8 @@ public class UnifiedTest {
                 dialog.getListView().performItemClick(null,i,i);
                 ShadowLooper.idleMainLooper();
                 Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
-                assertEquals(i==1,request.getBooleanExtra("pcSpeakers",false));
+                assertEquals(i%2==1,request.getBooleanExtra("pcSpeakers",false));
+                assertEquals(i>=2,request.getBooleanExtra("tvSpeakers",false));
                 assertEquals(code,request.getStringExtra("invite"));
             }
         }

@@ -1,4 +1,4 @@
-# cpyshare control 0.9.2 · Fire TV and Android
+# cpyshare control 0.9.3 · Fire TV and Android
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.2 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.3 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.9.2.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.9.3.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -36,7 +36,7 @@ Turn ADB Debugging off again on the TV for direct streaming. If the launcher hid
 1. On the TV press **Start sharing**. Approve recording and screen capture. Android requires both for playback capture. The app transmits eligible media audio only. It sends no video or microphone data.
 2. On the phone tap **Audio streaming → Listen**. Tap the camera beside the invite, grant camera permission and point it at the TV. On cameras with zoom, pinch the preview or move the zoom slider until the entire code is visible. The scanner validates the code and fills in the field locally. Tap **Connect**. On devices without a camera, paste a private invite instead. Each invite works once and expires in two minutes if unused. Keep the QR and text private.
 3. On the TV press Home to play a video. Reopen cpyshare control to see when it last detected audio. Use **Stop sharing** on the TV, **Stop** on the phone or the notification to end the connection. Leaving the app can keep audio running.
-4. Tap **Low latency**, **Quality** or **Cinema** while listening. The phone switches without reconnecting. There can be a brief change in sound while the buffer fills or catches up.
+4. Tap **Low latency**, **Quality**, **Cinema** or **Stability** while listening. The phone switches without reconnecting. There can be a brief change in sound while the buffer fills or catches up.
 
 ## Android media controls
 
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the phone for later
 
-1. Install 0.9.2 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.3 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the phone scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the phone and one receiver on the TV. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the TV and approve Android’s capture request. On the phone tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -76,10 +76,14 @@ All modes send uncompressed 16-bit stereo PCM at 48 kHz, about 1.54 Mbit/s per l
 
 The phone remembers its own preset independently of the TV. Each connection has separate network and playback workers. The displayed output buffer is only part of the end-to-end delay.
 
-- **Cinema** waits for about 150 ms of incoming audio before playing and lets the sound device pace playback. After severe starvation it can refill again. It adds delay and may worsen lip sync. Switch back to Quality live if needed.
+| Playback preset | Adaptive target | Use |
+| --- | --- | --- |
+| Low latency | 20–80 ms | Stable connections where delay matters most |
+| Quality | 60–250 ms | Start here for everyday listening |
+| Cinema | 150–500 ms | Larger interruptions during video playback |
+| Stability | 400–800 ms | Troubleshooting bursts, with noticeable delay |
 
-- **Quality** starts with a 24 ms target and primes the track. If playback repeatedly runs dry the target can grow in 8 ms steps to 120 ms and then step down after stable playback. More buffering adds delay. Short bursts can spill into a separate bounded queue of up to 24 ms.
-- **Low latency** starts near 8 ms and tolerates less network variation. Try this once sound is clean. AudioTrack and the hardware may enforce a different buffer size.
+These are refill targets. Hardware and transport delays vary. The receiver waits for Android to accept each block, including partial writes. It keeps silent audio in time and refills after underruns. The target steps down after stable playback. Persistent queue drift can adjust playback rate slightly. The one-second input queue drops the oldest audio only when full. Switching presets, pausing and tapping **Restart** release the old Android output and refill on a new one without pairing again.
 
 Phone-only controls work during playback. These settings persist on this receiver and leave the transmitted audio intact.
 
@@ -98,8 +102,10 @@ Phone-only controls work during playback. These settings persist on this receive
 | Capture gaps / max | Intervals over 25 ms between completed capture reads and the longest interval. Scheduling can also cause pauses. |
 | Large jumps | Adjacent input samples differ by at least 32,768 counts in one channel before conversion or filtering. Loud transients also count. This is a clue, not a crackle detector. |
 | Send, per listener | Writes taking over 25 ms and frames discarded when that listener’s outgoing queue filled. |
-| Network, per source | Intervals over 25 ms between received blocks, maximum gap, current queue depth and frames lost to local queue overflow. These numbers include sender stalls and scheduling delays. They do not measure Wi-Fi packet loss. |
-| Output | Android buffer size, underruns, Quality spill-buffer drops and optional filter edits. Local processing counters can restart after pause or Cinema changes. |
+| Reads, per source | Intervals over 25 ms between received blocks, maximum gap, current queue depth and frames lost to local queue overflow. These numbers include sender stalls and scheduling delays. They do not measure Wi-Fi packet loss. |
+| In / Played | Input and playback-head rates over about two seconds. Expect roughly 48,000 frames/s during steady playback. Waiting for data means no recent reads. Silent samples means very quiet audio is still arriving. |
+| Queue / Target / Output | Current input reserve, adaptive refill target and configured Android output size. These do not measure total latency. |
+| Underruns / Refills | Recent Android underruns and refills since opening this output. Rate adjustment shows the requested correction in Hz. |
 
 During playback choose **Show diagnostics** to view the counters. The app keeps counters in memory. It does not record clips. Clean TV speakers can coexist with distorted playback capture. If only Prime Video crackles and timing counters stay steady, try an available stereo audio track. Neither a channel difference nor a high jump count proves the cause.
 
@@ -109,7 +115,7 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 ## Restart and interruptions
 
-Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** for a full reconnection on direct ADB or a saved bridge. In Quality mode, check **Show diagnostics → Resyncs** after a long stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
+Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** for a full reconnection on direct ADB or a saved bridge. Compare **Show diagnostics → Underruns** before and after a stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
 
 ## ADB setup on the TV
 
@@ -117,11 +123,19 @@ In **Audio streaming → Share**, choose **Android capture** for the usual permi
 
 **Check port 5555** tests loopback reachability only. Some TVs allow a phone or PC but block local apps. **Manage legacy ADB** needs an existing authorized classic ADB port on this TV. It cannot grant itself access or turn on debugging from scratch. Use the system settings or an authorized USB PC if needed. **Show address QR** lets a phone scan the address without typing it. Confirm on the phone before connecting.
 
-Leave **Extra · App preferences → Enable local ADB audio** off on limited TVs. Direct phone listening runs the ADB client on the phone. For experimental capture and relay on the TV itself, enable the option on the TV, then choose **Share → ADB audio → Start local ADB capture**. This mode requires Android 11+, a reachable local port 5555 and TV authorization. It can mute the TV and increase CPU and memory use. Prefer a PC bridge when resources are limited.
+Leave **Extra · App preferences → Enable ADB capture on this device** off on limited TVs. Direct phone listening runs the ADB client on the phone. For experimental capture and relay on the TV itself, enable the option on the TV, then choose **Share → ADB audio → Start local ADB capture**. This mode requires Android 11+, a reachable local port 5555 and TV authorization. It can mute the TV and increase CPU and memory use. Prefer a PC bridge when resources are limited.
 
-## ADB audio on the phone (experimental)
+## TV speakers
 
-Wake an Android 11+ TV, enable ADB debugging and connect both devices to your own trusted network. On your phone choose **Audio streaming → Listen → ADB audio → On this device**. Approve the experimental option and enter the TV’s private IPv4 address, tap **Listen** and approve the phone on the TV. The phone remembers the last address and stores its ADB identity in its private app directory. Revoke debugging authorizations on the TV to remove that trust. ADB grants broad device access and port 5555 is unencrypted.
+Use **Share → Android capture** on the TV to keep playing locally when the media app allows capture. This is the simultaneous playback option for Android 11 and 12. Standard scrcpy output capture redirects audio away from the TV.
+
+For Android 13+ sources and supported apps, choose **Keep TV speakers on** when connecting directly from a phone. For a saved bridge or **Let Android choose speakers**, select **This device + TV** on the phone, optionally with PC playback. For fixed Linux routes, select **Keep source speakers on** before starting. Update the PC helper and restart the saved bridge service first. Unsupported requests fail without falling back to muted capture.
+
+Use the TV remote for speaker volume and phone media buttons for listening volume. Some TVs also scale captured samples with system volume. Simultaneous playback can produce echo. If the TV stays silent, stop all captures, check the TV output and ARC settings, then restart the TV if necessary. After updating Linux with no active stream, run `systemctl --user try-restart cpyshare-bridge.service` to reload a running saved bridge without revoking its pairing.
+
+## ADB audio on the phone
+
+Wake an Android 11+ TV, enable ADB debugging and connect both devices to your own trusted network. On your phone choose **Audio streaming → Listen → ADB audio → On this device**. Enter the TV’s private IPv4 address, tap **Listen** and approve the phone on the TV. The phone remembers the last address and stores its ADB identity in its private app directory. Revoke debugging authorizations on the TV to remove that trust. ADB grants broad device access and port 5555 is unencrypted.
 
 The phone uploads the bundled scrcpy 5.0.1 server and requests raw audio only. It needs no PC or TV APK. The TV can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods. If this fails, try the PC route below.
 

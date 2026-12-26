@@ -3,7 +3,6 @@ package local.tablet.companion;
 /** Bounded, single-reader FIFO. Socket and AudioTrack I/O never hold this lock. */
 final class PcmQueue {
     static final int BYTES = 2 * LivePcm.BLOCK_BYTES;
-    static final int CINEMA_PRIME = 56; // ~149 ms at 128 frames per block
     private final byte[][] blocks;
     private final int[] sizes;
     private int head, count;
@@ -18,22 +17,11 @@ final class PcmQueue {
     }
 
     synchronized long droppedFrames() { return dropped; }
+    synchronized boolean isClosed() { return closed; }
     synchronized int depth() { return count; }
     synchronized void clear() { head = count = 0; }
 
     synchronized void reset() { clear(); dropped = 0; }
-
-    // Quality playback only. After a delayed burst, keep 24 ms of recent
-    // audio instead of replaying >150 ms on top of the output buffer.
-    synchronized boolean trimQualityBacklog() {
-        if (count <= 56) return false;
-        while (count > 9) {
-            dropped += sizes[head] / LivePcm.FRAME_BYTES;
-            head = (head + 1) % blocks.length;
-            count--;
-        }
-        return true;
-    }
 
     synchronized void offer(byte[] data, int bytes) {
         if (closed) return;
@@ -56,8 +44,12 @@ final class PcmQueue {
 
     // Recheck controls even if the network stalls while priming.
     synchronized int poll(byte[] dst, int minimum) throws InterruptedException {
-        if (!closed && count < minimum) wait(20);
-        if (!closed && count < minimum) return 0;
+        if (!closed && count < minimum) {
+            wait(20);
+            // Recheck the device underrun count and any pending controls
+            // before writing the first packet after an empty interval.
+            return closed ? -1 : 0;
+        }
         return remove(dst);
     }
 
