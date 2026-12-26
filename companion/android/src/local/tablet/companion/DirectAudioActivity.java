@@ -35,9 +35,8 @@ public final class DirectAudioActivity extends Activity {
     private Button listenTab, shareTab;
     private boolean sharing, adbMode;
     private LinearLayout methods, adbPanel;
-    private Button androidTab, adbTab, restart, localShare;
+    private Button androidTab, adbTab, restart;
     private TextView adbStatus;
-    private CheckBox experimental, localDuplicate;
     private boolean adding, showStats;
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
@@ -262,20 +261,6 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
-        heading(settings, "Experimental", "localadb");
-        experimental = new CheckBox(this);
-        experimental.setText("Enable ADB capture on this device");
-        experimental.setTextColor(ink);
-        experimental.setChecked(prefs.getBoolean("captureHere", false));
-        experimental.setOnClickListener(v -> {
-            boolean enable = experimental.isChecked();
-            if (enable) {
-                experimental.setChecked(false);
-                confirmExperimental();
-            } else setExperimental(false);
-        });
-        settings.addView(experimental, -1, -2);
-        text(settings, "Only for capturing and sharing this device’s audio. Can slow down this device. Leave off when listening.", 14, muted);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
         awake.setText("Keep CPU awake during a stream");
@@ -594,21 +579,6 @@ public final class DirectAudioActivity extends Activity {
         share.setVisibility(adb ? View.GONE : View.VISIBLE);
     }
 
-    private void setExperimental(boolean enabled) {
-        prefs.edit().putBoolean("captureHere", enabled).apply();
-        experimental.setChecked(enabled);
-        localDuplicate.setVisibility(enabled && Build.VERSION.SDK_INT >= 33 ? View.VISIBLE : View.GONE);
-        localShare.setVisibility(enabled ? View.VISIBLE : View.GONE);
-    }
-
-    private void confirmExperimental() {
-        new AlertDialog.Builder(this).setTitle("Enable experimental capture here?")
-                .setMessage("Use a capable device. Local capture can overload this device, interrupt playback or mute its speakers. Legacy ADB is unencrypted. Use only a private network you trust. Turn this off in Extra.")
-                .setPositiveButton("Enable", (d, i) -> {
-                    setExperimental(true);
-                }).setNegativeButton("Cancel", null).show();
-    }
-
     private void addAdbSetup() {
         heading(adbPanel, "Set up this sharing device", "adbsetup");
         text(adbPanel, "1. Open Settings → About. If Developer options are hidden, select Build number or the device name seven times.", 15, ink);
@@ -622,22 +592,6 @@ public final class DirectAudioActivity extends Activity {
         heading(adbPanel, "Listen on another device", "bridge");
         text(adbPanel, "Scan this address in Audio streaming → Listen on the listening device, or start a PC bridge on Linux. Keep this device awake for the authorization prompt.", 14, muted);
         button(adbPanel, "Show address QR", true, v -> addressQr());
-        CheckBox duplicate = new CheckBox(this);
-        duplicate.setText("Keep speakers on during local ADB capture");
-        duplicate.setTextColor(ink);
-        adbPanel.addView(duplicate);
-        localDuplicate = duplicate;
-        duplicate.setVisibility(Build.VERSION.SDK_INT >= 33 && prefs.getBoolean("captureHere", false) ? View.VISIBLE : View.GONE);
-        localShare = button(adbPanel, "Start local ADB capture · Experimental", false, v ->
-                new AlertDialog.Builder(this).setTitle("Capture audio on this device?")
-                        .setMessage("Android 11+ and local ADB authorization required. This may mute speakers and slow down this device.")
-                        .setPositiveButton("Start sharing", (d, i) -> start(new Intent(this, DirectAudioService.class)
-                                .setAction("send").putExtra("localCapture", true).putExtra("tvSpeakers", duplicate.isChecked())
-                                .putExtra("adbWireless", prefs.getBoolean("localWireless", false))
-                                .putExtra("adbPort", prefs.getBoolean("localWireless", false)
-                                        ? prefs.getInt("localTlsPort", 0) : prefs.getInt("localLegacyPort", 5555))))
-                        .setNegativeButton("Cancel", null).show());
-        localShare.setVisibility(prefs.getBoolean("captureHere", false) ? View.VISIBLE : View.GONE);
     }
 
     private void settings(String action) {
@@ -696,7 +650,7 @@ public final class DirectAudioActivity extends Activity {
         cinema.setSelected(selected == QualityPcm.Mode.CINEMA);
         stability.setSelected(selected == QualityPcm.Mode.STABILITY);
         for (Button b : new Button[]{latency, quality, cinema, stability}) style(b, b.isSelected());
-        info.setText("Adaptive · " + selected.minMs + "–" + selected.maxMs + " ms"
+        info.setText(selected == QualityPcm.Mode.CINEMA ? "Cinema · 150 ms reserve" : "Adaptive · " + selected.minMs + "–" + selected.maxMs + " ms"
                 + (selected == QualityPcm.Mode.STABILITY ? " · Test mode, adds noticeable delay." : ""));
     }
 

@@ -5,9 +5,9 @@ import java.io.IOException;
 /** One Direct Audio receiver. The independent socket reader never waits for the sound device. */
 final class QualityPcm {
     enum Mode {
-        LOW("Low latency", 20, 80, 8),
+        LOW("Low latency", 20, 80, 16),
         QUALITY("Quality", 60, 250, 24),
-        CINEMA("Cinema", 150, 500, 24),
+        CINEMA("Cinema", 150, 150, 24),
         STABILITY("Stability", 400, 800, 40);
 
         final String label;
@@ -39,6 +39,31 @@ final class QualityPcm {
     private long stableSince, windowStart, blockedSince = -1;
     private boolean started, priming = true, adjustable = true;
     private int refills, warmup;
+    private long excessSince = -1;
+    private int excessFloor, initialExcess;
+
+    // Measure the trough of a burst cycle. Skip only audio that stayed
+    // above the reserve for a full half second, never a single late packet.
+    private void catchUp(PcmQueue queue, long now) {
+        int keep = ((target + 16) * 48 + FRAMES - 1) / FRAMES;
+        int excess = queue.depth() - keep;
+        if (priming || excess < 12) {
+            excessSince = -1;
+        } else if (excessSince < 0) {
+            excessSince = now;
+            initialExcess = excessFloor = excess;
+        } else {
+            excessFloor = Math.min(excessFloor, excess);
+            if (now - excessSince >= 500) {
+                // Leave a burst that is already draining quickly alone.
+                if (excessFloor * 2 >= initialExcess) queue.discardOldest(excessFloor);
+                excessSince = -1;
+                windowStart = now;
+                low = Integer.MAX_VALUE;
+                high = 0;
+            }
+        }
+    }
 
     QualityPcm(Output output, Mode mode, long now) {
         this.mode = mode;
@@ -100,7 +125,11 @@ final class QualityPcm {
     boolean pump(PcmQueue queue, long now, int gapMs, int channels, boolean clicks)
             throws IOException, InterruptedException {
         if (offset == block.length) {
+            // The original Cinema path kept feeding a nonempty output queue.
+            // A delayed underrun report alone should not start another refill.
+            if (mode == Mode.CINEMA && queue.depth() >= 4) underruns = out.underruns();
             adapt(now, gapMs);
+            catchUp(queue, now);
             int need = priming ? (target * 48 + FRAMES - 1) / FRAMES : 1;
             int n = queue.poll(block, need);
             if (n < 0) throw new java.io.EOFException("Stream ended");

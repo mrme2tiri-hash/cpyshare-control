@@ -11,7 +11,7 @@ On Linux, open **Preferences** in the main window. The back arrow returns to the
 - **Device settings** shows the selected device above **Profile**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
 - **General** holds app startup options, shared audio routes, extra tools and a searchable **Help** tab. Both audio tabs lead to the same PC bridge.
 - On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
-- Use **Restart** on the listener to clear delayed audio. On the sharing device, open **Share → ADB audio** for setup and an address QR. [Direct listening](companion/tv/README.md#adb-audio-on-the-listening-device) works without enabling experimental capture. Only capturing and relaying through local ADB on the source requires an opt-in.
+- Use **Restart** on the listener to clear delayed audio. On the sharing device, open **Share → ADB audio** for setup and an address QR. [Direct listening](companion/tv/README.md#adb-audio-on-the-listening-device) connects to the sharing device without a PC.
 - Try **Quality** for normal playback or **Stability** to test a bursty connection. [Keep both devices playing](companion/tv/README.md#sharing-device-speakers) using Android capture or, on compatible Android 13+ sources, ADB duplication.
 - To keep a valid [PC pairing lease](docs/direct-audio.md#remember-a-pc-control-pairing), choose **Pause link**, update both sides in place and use **Reconnect**.
 

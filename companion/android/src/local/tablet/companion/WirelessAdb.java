@@ -128,7 +128,9 @@ final class WirelessAdb {
 
     static void negotiate(Socket socket) throws IOException {
         OutputStream out = socket.getOutputStream();
-        out.write(AdbProtocol.generateConnect());
+        // Let adbd deliver accumulated PCM in one write after a slow acknowledgment.
+        out.write(AdbProtocol.generateMessage(AdbProtocol.CMD_CNXN, AdbProtocol.CONNECT_VERSION,
+                65536, AdbProtocol.CONNECT_PAYLOAD));
         out.flush();
         byte[] response = new byte[STLS.length];
         new DataInputStream(socket.getInputStream()).readFully(response);

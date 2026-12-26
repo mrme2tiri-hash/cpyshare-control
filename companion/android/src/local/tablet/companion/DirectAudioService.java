@@ -35,11 +35,8 @@ public final class DirectAudioService extends Service {
     private DirectPlayer player;
     private final Peer[] slots = new Peer[2]; // Owned by the main thread.
     private volatile Peer[] outputs = new Peer[0];
-    private int localPort;
-    private boolean localWireless;
-    private boolean capturing, localCapture, localDuplicate, sourcePaused, pausedForInterruption;
+    private boolean capturing, sourcePaused, pausedForInterruption;
     private AudioControl focus;
-    private volatile Socket localSocket;
     private volatile int captureRevision;
     private final java.util.concurrent.ExecutorService controls =
             java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -99,20 +96,12 @@ public final class DirectAudioService extends Service {
         main.postDelayed(() -> { if (!stopped && message.equals(notice)) notice = ""; }, 2500);
     }
 
-    private void closeLocal(Socket socket) {
-        if (socket != null) new Thread(() -> {
-            try { socket.close(); } catch (IOException ignored) { }
-        }, "adb-close").start();
-    }
-
     private void restart(int index, boolean reconnect) {
         if (!receiving) {
             for (Peer peer : outputs) { peer.queue.reset(); peer.slowWrites = 0; }
             lastSignal = 0;
             captureStats = "";
-            Socket previous = localSocket;
             captureRevision++;
-            closeLocal(previous);
             temporaryNotice("Restarting capture…");
             return;
         }
@@ -322,26 +311,17 @@ public final class DirectAudioService extends Service {
         channels = prefs.getInt("channels", ListeningPcm.STEREO);
         active = true;
         boolean send = "send".equals(intent.getAction());
-        localCapture = send && intent.getBooleanExtra("localCapture", false);
-        localPort = intent.getIntExtra("adbPort", 5555);
-        localWireless = intent.getBooleanExtra("adbWireless", false);
-        localDuplicate = localCapture && intent.getBooleanExtra("tvSpeakers", false);
-        if (localCapture && !option("captureHere", false)) {
-            status = "Enable experimental local ADB audio in Extra first.";
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         receiving = !send;
         status = send ? "Preparing a private invite…" : "Connecting…";
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Direct audio", NotificationManager.IMPORTANCE_LOW));
             if (!send) startPlayer();
-            startForeground(2, notification(status), localCapture
-                    ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : send ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            startForeground(2, notification(status),
+                    send ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
                     : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
             if (!send) focus = new AudioControl(this);
-            if (send && !localCapture) {
+            if (send) {
                 Intent grant = intent.getParcelableExtra("grant");
                 projection = getSystemService(MediaProjectionManager.class)
                         .getMediaProjection(Activity.RESULT_OK, grant);
@@ -551,14 +531,12 @@ public final class DirectAudioService extends Service {
         while (!stopped) {
             int revision = captureRevision;
             try {
-                if (localCapture) captureAdb(revision);
-                else captureAndroid(revision);
+                captureAndroid(revision);
             } catch (Exception failure) {
                 if (stopped || revision != captureRevision) continue;
                 main.post(() -> {
                     if (stopped) return;
-                    status = localCapture ? "Local ADB unavailable. Check the connection port and pairing."
-                            : captureMode == CapturePcm.Mode.STANDARD
+                    status = captureMode == CapturePcm.Mode.STANDARD
                             ? "Capture ended. Check permission and start sharing again."
                             : captureMode.label + " capture failed. Try Standard and approve capture again.";
                     stopSelf();
@@ -566,22 +544,6 @@ public final class DirectAudioService extends Service {
                 return;
             }
         }
-    }
-
-    private void captureAdb(int revision) throws Exception {
-        try (Socket socket = new Socket()) {
-            localSocket = socket;
-            if (stopped || revision != captureRevision) return;
-            LocalAdb.listen(this, null, socket, localPort, localWireless, localDuplicate, (input, adb) -> {
-                byte[] block = new byte[PcmQueue.BYTES];
-                captureStats = "Local ADB · 48 kHz stereo";
-                while (!stopped && revision == captureRevision) {
-                    input.readFully(block);
-                    if (hasSignal(block, block.length)) lastSignal = SystemClock.elapsedRealtime();
-                    for (Peer peer : outputs) peer.queue.offer(block, block.length);
-                }
-            });
-        } finally { localSocket = null; }
     }
 
     private void captureAndroid(int revision) throws Exception {
@@ -827,7 +789,6 @@ public final class DirectAudioService extends Service {
             else peer.close();
         }
         controls.shutdown();
-        closeLocal(localSocket);
         reconnectable = 0;
         if (player != null) {
             player.release();

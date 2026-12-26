@@ -24,6 +24,23 @@ public class QualityPcmTest {
         for (int i = 0; i < count; i++) queue.offer(BLOCK, BLOCK.length);
     }
 
+    @Test public void sustainedBacklogReturnsToReserveWithoutDroppingTransientBursts() throws Exception {
+        for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
+            Fake out = new Fake();
+            QualityPcm player = new QualityPcm(out, mode, 0);
+            PcmQueue q = incoming();
+            offer(q, 350);
+            for (int i = 0; i < 250; i++) {
+                player.pump(q, i*3, 0, 0, false);
+                if (i < 160) assertEquals(0, q.droppedFrames());
+                offer(q, 1);
+            }
+            assertTrue(q.depth()*128 <= (mode.minMs + 20)*48);
+            assertTrue(q.depth()*128 >= mode.minMs*48);
+            assertEquals(1, out.starts);
+        }
+    }
+
     @Test public void primesThenAdjustsOnStarvation() throws Exception {
         for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
             Fake out = new Fake();
@@ -35,6 +52,7 @@ public class QualityPcmTest {
             offer(queue, 1);
             player.pump(queue, 5, 0, 0, false);
             assertEquals(1, out.starts);
+            queue.clear();
             out.underruns++;
             player.pump(queue, 500, 204, 0, false);
             assertTrue(player.priming());
@@ -44,7 +62,7 @@ public class QualityPcmTest {
             assertFalse(player.priming());
             int previous = player.targetMs();
             player.pump(queue, 21000, 0, 0, false);
-            assertEquals(previous - 8, player.targetMs());
+            assertEquals(Math.max(mode.minMs, previous - 8), player.targetMs());
             assertEquals(1, player.refills());
             assertEquals(1, out.starts);
         }

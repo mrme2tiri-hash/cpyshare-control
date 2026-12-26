@@ -41,7 +41,9 @@ public class WirelessTest {
             public void checkServerTrusted(X509Certificate[] chain, String type) { fail(); }
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
         }}, null);
-        for (String request : new String[]{"pair", "tcpip:5555", "usb:"}) {
+        byte[] burst = new byte[65536];
+        new java.util.Random(1).nextBytes(burst);
+        for (String request : new String[]{"pair", "localabstract:test", "tcpip:5555", "usb:"}) {
             try (ServerSocket listener = new ServerSocket(0, 1, LocalAdb.target(null))) {
                 int port = listener.getLocalPort();
                 listener.setSoTimeout(10000);
@@ -50,7 +52,7 @@ public class WirelessTest {
                     try (Socket s = listener.accept()) {
                         s.setSoTimeout(8000);
                         if (!pair) {
-                            expect(s.getInputStream(), AdbProtocol.generateConnect());
+                            expect(s.getInputStream(), AdbProtocol.generateMessage(AdbProtocol.CMD_CNXN, 0x01000000, 65536, AdbProtocol.CONNECT_PAYLOAD));
                             byte[] stls = AdbProtocol.generateMessage(0x534c5453, 0x01000000, 0, null);
                             s.getOutputStream().write(stls);
                             expect(s.getInputStream(), stls);
@@ -65,8 +67,9 @@ public class WirelessTest {
                                 out.write(AdbProtocol.generateMessage(AdbProtocol.CMD_CNXN, 0x01000000, 4096, "device::\0".getBytes()));
                                 expect(tls.getInputStream(), AdbProtocol.generateOpen(1, request));
                                 out.write(AdbProtocol.generateReady(7, 1));
-                                out.write(AdbProtocol.generateWrite(7, 1, "restarting".getBytes()));
+                                out.write(AdbProtocol.generateWrite(7, 1, request.startsWith("localabstract") ? burst : "restarting".getBytes()));
                                 expect(tls.getInputStream(), AdbProtocol.generateReady(1, 7));
+                                if (request.startsWith("localabstract")) expect(tls.getInputStream(), AdbProtocol.generateClose(1, 7));
                             }
                         }
                     }
@@ -79,6 +82,11 @@ public class WirelessTest {
                         WirelessAdb.pair(c, LocalAdb.target(null), port, code);
                         assertArrayEquals(new byte[6], code);
                         assertTrue(WirelessAdb.paired(c, "127.0.0.1"));
+                    } else if (request.startsWith("localabstract")) {
+                        try (Socket socket = new Socket();
+                             com.tananaev.adblib.AdbConnection adb = LocalAdb.connect(c, null, socket, port, true)) {
+                            try (com.tananaev.adblib.AdbStream audio = adb.open(request)) { assertArrayEquals(burst, audio.read()); }
+                        }
                     } else LocalAdb.configure(c, null, port, true, request.startsWith("tcpip"));
                 } finally { peer.get(12, TimeUnit.SECONDS); }
             }

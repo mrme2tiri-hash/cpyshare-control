@@ -21,6 +21,15 @@ final class PcmQueue {
     synchronized int depth() { return count; }
     synchronized void clear() { head = count = 0; }
 
+    synchronized void discardOldest(int blocks) {
+        int n = Math.min(blocks, count);
+        for (int i = 0; i < n; i++) {
+            dropped += sizes[head] / LivePcm.FRAME_BYTES;
+            head = (head + 1) % this.blocks.length;
+        }
+        count -= n;
+    }
+
     synchronized void reset() { clear(); dropped = 0; }
 
     synchronized void offer(byte[] data, int bytes) {

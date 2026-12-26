@@ -108,7 +108,7 @@ public class UnifiedTest {
             public java.io.OutputStream getOutputStream() { return sent; }
         };
         try { WirelessAdb.negotiate(plain); fail(); } catch (java.io.IOException expected) { }
-        assertArrayEquals(com.tananaev.adblib.AdbProtocol.generateConnect(), sent.toByteArray());
+        assertEquals(65536, java.nio.ByteBuffer.wrap(sent.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(8));
     }
 
     @Test public void adbRouteRequiresExplicitChoice() throws Exception {
@@ -258,16 +258,7 @@ public class UnifiedTest {
             String local = "Start local ADB capture · Experimental";
             assertNull(find(root, local));
             find(root, "Extra · App preferences").performClick();
-            CheckBox box = (CheckBox)find(root, "Enable ADB capture on this device");
-            assertFalse(box.isChecked());
-            box.performClick();
-            assertFalse(box.isChecked());
-            org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()
-                    .getButton(DialogInterface.BUTTON_POSITIVE).performClick();
-            ShadowLooper.idleMainLooper();
-            assertTrue(box.isChecked());
-            assertNotNull(find(root, local));
-            box.performClick();
+            assertNull(find(root, "Enable ADB capture on this device"));
             assertNull(find(root, local));
             find(root, "Android capture").performClick();
             assertNotNull(find(root, "Start sharing"));
