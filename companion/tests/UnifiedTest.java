@@ -94,12 +94,12 @@ public class UnifiedTest {
         assertFalse(DirectAudioActivity.audioFirst(c));
         try (ActivityController<MainActivity> main = Robolectric.buildActivity(MainActivity.class).setup()) {
             assertFalse(main.get().isFinishing());
-            find(main.get().findViewById(android.R.id.content), "Direct audio · Send or receive").performClick();
+            find(main.get().findViewById(android.R.id.content), "Audio streaming").performClick();
             assertFalse(DirectAudioActivity.audioFirst(c));
         }
         try (ActivityController<DirectAudioActivity> audio = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             find(audio.get().findViewById(android.R.id.content), "Extra · App preferences").performClick();
-            find(audio.get().findViewById(android.R.id.content), "Open Direct audio at launch").performClick();
+            find(audio.get().findViewById(android.R.id.content), "Open Audio streaming at launch").performClick();
             assertTrue(DirectAudioActivity.audioFirst(c));
         }
     }
@@ -108,21 +108,40 @@ public class UnifiedTest {
     public void tvStatusAndControls() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
-            assertTrue(find(root, "Start sharing audio").isFocusable());
-            assertNotNull(find(root, "PC controls"));
+            assertTrue(find(root, "Start sharing").isFocusable());
+            assertNotNull(find(root, "Mirroring"));
             DirectAudioService.active = true;
             DirectAudioService.invitation = DEMO;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertNotNull(find(root, "Copy one-time invite"));
-            assertNotNull(find(root, "Stop direct audio"));
+            assertNotNull(find(root, "Stop sharing"));
             DirectAudioService.invitation = "";
             DirectAudioService.status = "Sending media audio";
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertNull(find(root, "Copy one-time invite"));
-            assertNull(find(root, "Listen"));
+            assertNull(find(root, "Connect"));
         } finally {
             DirectAudioService.status = DirectAudioService.invitation = "";
             DirectAudioService.active = false;
+        }
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    public void bridgeShortcutShowsListenerWithoutStartingAStream() {
+        Intent shortcut = new Intent(RuntimeEnvironment.getApplication(), DirectAudioActivity.class)
+                .putExtra("showListen", true);
+        try (ActivityController<DirectAudioActivity> screen =
+                     Robolectric.buildActivity(DirectAudioActivity.class, shortcut).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            assertTrue(find(root, "Listen").isSelected());
+            assertNotNull(find(root, "Connect"));
+            assertNull(find(root, "Start sharing"));
+            find(root, "FAQ & about").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(dialog.isShowing());
+            dialog.dismiss();
+            assertFalse(DirectAudioService.active);
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
         }
     }
 
@@ -138,14 +157,14 @@ public class UnifiedTest {
             View root = screen.get().findViewById(android.R.id.content);
             DirectAudioService.active = DirectAudioService.receiving = true;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
-            assertNull(find(root, "Listen"));
-            assertNull(find(root, "Start sharing audio"));
+            assertNull(find(root, "Connect"));
+            assertNull(find(root, "Start sharing"));
             find(root, "Low latency").performClick();
             assertFalse(DirectAudioService.quality);
             find(root, "Quality").performClick();
             assertTrue(DirectAudioService.quality);
             assertNotNull(find(root, "Channels · Stereo"));
-            find(root, "Reduce isolated clicks").performClick();
+            find(root, "Reduce crackling").performClick();
             assertTrue(DirectAudioService.reduceClicks);
             assertTrue(DirectAudioService.active);
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
@@ -159,7 +178,7 @@ public class UnifiedTest {
             View root = screen.get().findViewById(android.R.id.content);
             String pair = DEMO.replace("cpy1/", "cpy2/1440/");
             screen.get().onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", pair));
-            find(root, "Listen").performClick();
+            find(root, "Connect").performClick();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(dialog.isShowing());
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
@@ -277,6 +296,8 @@ public class UnifiedTest {
     @Test public void captureSelectionAndCinemaAreIndependent() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
+            find(root, "Share").performClick();
+            assertNull(find(root,"Connect"));
             find(root, "Capture · Standard").performClick();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             android.widget.ListView list = dialog.getListView();
@@ -285,11 +306,13 @@ public class UnifiedTest {
             ShadowLooper.idleMainLooper();
             assertNotNull(find(root,"Capture · Native mono"));
             assertFalse(DirectAudioService.cinema);
+            find(root,"Listen").performClick();
             find(root,"Cinema").performClick();
             assertTrue(DirectAudioService.cinema);
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
             find(root,"Quality").performClick();
             assertFalse(DirectAudioService.cinema);
+            find(root,"Share").performClick();
             assertNotNull(find(root,"Capture · Native mono"));
         }
     }
@@ -317,7 +340,7 @@ public class UnifiedTest {
             View root = screen.get().findViewById(android.R.id.content);
             for (int i=0; i<2; i++) {
                 screen.get().onActivityResult(25,Activity.RESULT_OK,new Intent().putExtra("invite",code));
-                find(root, "Listen").performClick();
+                find(root, "Connect").performClick();
                 android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
                 assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
                 dialog.getListView().performItemClick(null,i,i);

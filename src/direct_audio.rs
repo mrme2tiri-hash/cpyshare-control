@@ -31,7 +31,7 @@ pub fn receiver() -> gtk::Expander {
     let panel = gtk::Expander::new(Some("Receive Android audio over Wi-Fi"));
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let status = gtk::Label::builder().wrap(true).xalign(0.)
-        .label("On Android choose Direct audio → Start sharing audio. Paste its private invite here. Use your own trusted network.").build();
+        .label("On Android choose Audio streaming → Share → Start sharing. Paste its private invite here. Use your own trusted network.").build();
     let entry = gtk::Entry::builder()
         .visibility(false)
         .max_length(160)
@@ -257,7 +257,7 @@ pub fn bridge() -> gtk::Expander {
                     ip.set_text(addr);
                 }
                 status.set_text(if list.saved.is_some() {
-                    "Saved. On your phone, open Direct audio → Listen via saved PC bridge."
+                    "Saved. On your phone, open Audio streaming → Listen via saved PC bridge."
                 } else if list.devices.is_empty() {
                     "No authorized source. Connect with adb, then refresh."
                 } else {
@@ -322,7 +322,7 @@ pub fn bridge() -> gtk::Expander {
                     Ok(line) if line.starts_with("cpy1/") || line.starts_with("cpyb/") || line.starts_with("cpyr/")=>{
                         *secret.borrow_mut()=line;
                         copy.set_visible(true);
-                        status.set_text("In Direct audio, scan or paste this private invite within two minutes and tap Listen.");
+                        status.set_text("In Audio streaming → Listen, scan or paste this private invite within two minutes and tap Connect.");
                     }
                     Ok(line) if line.starts_with("QR ")=>{
                         let loader=gtk::gdk_pixbuf::PixbufLoader::new();

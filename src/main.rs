@@ -199,6 +199,9 @@ fn control_row(title: &str, control: &impl IsA<gtk::Widget>) -> gtk::Box {
     name.set_hexpand(true);
     name.set_xalign(0.0);
     row.append(&name);
+    if title == "Keep volume above 0" {
+        row.append(&dashboard::help("floor"));
+    }
     row.append(control);
     row
 }
@@ -399,6 +402,13 @@ fn settings_box(
         name.set_xalign(0.0);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         row.append(&name);
+        if key.starts_with("AUDIO_") {
+            row.append(&dashboard::help(if key == "AUDIO_BR" {
+                "bitrate"
+            } else {
+                "buffer"
+            }));
+        }
         row.append(&e);
         if key.starts_with("AUDIO_") {
             sound.append(&row);
@@ -517,7 +527,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     result.set_selectable(true);
     let pair = gtk::Button::with_label("Pair");
     let discover = gtk::Button::with_label("Check ports");
-    let connect = gtk::Button::with_label("Connect");
+    let connect = gtk::Button::with_label("Connect & save");
     {
         let (ip, port, code, result) = (
             pair_ip.clone(),
@@ -554,8 +564,8 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             });
         });
     }
-    let legacy = gtk::Button::with_label("Use :5555");
-    let wireless = gtk::Button::with_label("Use wireless port");
+    let legacy = gtk::Button::with_label("Legacy Wi-Fi · 5555");
+    let wireless = gtk::Button::with_label("Wireless debugging");
     wireless.set_sensitive(false);
     let modern_port = std::rc::Rc::new(std::cell::Cell::new(None::<u16>));
     {
@@ -721,7 +731,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
         buttons.append(button);
     }
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
-    root.append(&gtk::Label::new(Some("Wireless pairing / connection")));
+
     for port in [&pair_port, &connect_port] {
         port.set_width_chars(6);
         port.set_max_width_chars(6);
@@ -757,7 +767,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     root
 }
 
-fn login_row() -> gtk::Box {
+fn login_row() -> (gtk::Box, gtk::ComboBoxText) {
     let b = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let picker = gtk::ComboBoxText::new();
     picker.append(Some("none"), "None — do not start a device at login");
@@ -828,7 +838,7 @@ fn login_row() -> gtk::Box {
     b.append(&picker);
     b.append(&save);
     b.append(&result);
-    b
+    (b, picker)
 }
 
 fn recover(label: &gtk::Label) {

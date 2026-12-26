@@ -45,7 +45,7 @@ fn check(id: &str, serial: &str, check_android: bool) -> Option<Cause> {
 fn notify(cause: Cause, locked: bool) -> Result<(), glib::Error> {
     let message = match cause {
         Cause::Stream => {
-            "Device → PC is muted or at zero. Raise its volume in Preferences → Audio or in the companion’s Audio section."
+            "Device → PC is muted or at zero. Raise its volume in Device settings → Audio or in the companion’s Audio section."
         }
         Cause::Output => {
             "The PC output is muted or at zero. Raise the output volume in Linux sound settings."
@@ -54,7 +54,7 @@ fn notify(cause: Cause, locked: bool) -> Result<(), glib::Error> {
             "No sound at zero? Raise Android media volume one step. The PC’s shared AUDIO_FLOOR setting is off."
         }
         Cause::Android => {
-            "No sound at zero? Raise Android media volume one step or enable Keep volume above 0 in Preferences → Audio or the companion’s Audio section. The device may be audible."
+            "No sound at zero? Raise Android media volume one step or enable Keep volume above 0 in Device settings → Audio or the companion’s Audio section. The device may be audible."
         }
     };
     let bus = gio::bus_get_sync(gio::BusType::Session, None::<&gio::Cancellable>)?;

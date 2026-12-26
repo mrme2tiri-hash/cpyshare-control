@@ -257,6 +257,10 @@ public final class MainActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             TextView title = label(row, name, 16, ink, true);
             title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            if (key.equals("duplicate") || key.equals("floor") || key.equals("fullscreen")
+                    || key.equals("webcam") || key.equals("share"))
+                Help.question(MainActivity.this, row, key.equals("fullscreen") ? "video"
+                        : key.equals("webcam") ? "camera" : key, accent);
             off = button(row, "OFF", v -> choose(key, false));
             on = button(row, "ON", v -> choose(key, true));
             for (Button b : new Button[]{off, on}) {
@@ -284,7 +288,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle bundle) {
         applyTheme();
         super.onCreate(bundle);
-        // Keep explicit PC pairing launches reachable even when Direct audio is the launch screen.
+        // Keep explicit PC pairing launches reachable even when Audio streaming is the launch screen.
         if (!getIntent().hasExtra("port") && !getIntent().getBooleanExtra("pcControls", false)
                 && DirectAudioActivity.audioFirst(this)) {
             startActivity(new Intent(this, DirectAudioActivity.class));
@@ -313,12 +317,13 @@ public final class MainActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         transport = label(header, "PAIRING", 14, accent, true);
         transport.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(this, header, "pair", accent);
         appearance = button(header, "Theme · " + THEMES[themeChoice], v -> chooseTheme());
         appearance.setTextColor(accent);
         appearance.setBackground(shape(soft, 12));
         appearance.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(48)));
-        title = label(body, "PC controls", 28, ink, true);
-        button(body, "Direct audio · Send or receive", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
+        title = label(body, "Mirroring", 28, ink, true);
+        button(body, "Audio streaming", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
         summary = label(body, "", 16, muted, false);
         networkWarning = label(body, "", 14, errorColor, true);
         networkWarning.setVisibility(View.GONE);
@@ -333,7 +338,7 @@ public final class MainActivity extends Activity {
         });
         pairing = box(body, true);
         label(pairing, "Pair with your PC", 20, ink, true);
-        label(pairing, "Connect over USB or Wireless debugging. On the PC, select Preferences → Pairing → Pair device. Copy the eight digits and paste them here.", 15, muted, false);
+        label(pairing, "On Linux choose Device settings → Profile → Pair device.", 15, muted, false);
         code = new EditText(this);
         code.setHint("Pairing code");
         code.setTextColor(ink);
@@ -358,7 +363,7 @@ public final class MainActivity extends Activity {
 
         controls = box(body, false);
         LinearLayout session = box(controls, true);
-        label(session, "PC mirror", 19, ink, true);
+        label(session, "Mirroring controls", 19, ink, true);
         new Toggle(session, "Session", "mirror");
         recover = button(session, "Restart scrcpy for this device", v -> command("recover"));
 
@@ -368,36 +373,35 @@ public final class MainActivity extends Activity {
         new Toggle(capture, "Video and input", "video");
         videoSettings = label(capture, "", 14, muted, false);
         editVideo = button(capture, "Edit video settings", v -> editStream(false));
-        label(capture, "Changing these options can reopen the video window. You’ll be asked first.", 14, muted, false);
         new Toggle(capture, "Cursor", "cursor");
         new Toggle(capture, "Device screen", "screen");
         new Toggle(capture, "Fullscreen", "fullscreen");
         new Toggle(capture, "Borderless", "borderless");
-        label(capture, "Cursor ON shows the Android pointer. Fullscreen takes priority over Borderless.", 14, muted, false);
 
         LinearLayout sound = box(controls, true);
         label(sound, "Audio", 19, ink, true);
         label(sound, "Device → PC", 16, ink, true);
         new Toggle(sound, "Play device audio on PC", "playback");
         new Toggle(sound, "Duplicate audio", "duplicate");
-        label(sound, "ON plays on both Android 13+ and the PC. OFF sends sound to the PC only.", 14, muted, false);
         new Toggle(sound, "Keep volume above 0", "floor");
         floorHint = label(sound, "", 14, muted, false);
         deviceVolume = new Channel(sound, "device", "Device → PC");
-        soundSettings = label(sound, "", 14, muted, false);
-        editAudio = button(sound, "Edit audio settings", v -> editStream(true));
         label(sound, "Audio Share", 19, ink, true);
         serverStatus = label(sound, "", 14, muted, false);
         installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
         new Toggle(sound, "Share on PC", "share");
-        new Toggle(sound, "PC → device", "audio");
+        new Toggle(sound, "PC → Device", "audio");
         audioStatus = label(sound, "", 14, muted, false);
-        shareVolume = new Channel(sound, "share", "PC → device");
+        shareVolume = new Channel(sound, "share", "Playback volume");
+
+        button(sound, "Device A → PC → Device B  ›", v ->
+                startActivity(new Intent(this, DirectAudioActivity.class).putExtra("showListen",true)));
+        soundSettings = label(sound, "", 14, muted, false);
+        editAudio = button(sound, "Edit audio settings", v -> editStream(true));
 
         LinearLayout peripherals = box(controls, true);
         label(peripherals, "Mic & camera", 19, ink, true);
         new Toggle(peripherals, "Microphone", "mic");
-        label(peripherals, "Camera settings restart an active webcam. The mirror stays open.", 14, muted, false);
         new Toggle(peripherals, "Webcam", "webcam");
         webcamHint = label(peripherals, "Set up Webcam on the PC and turn it on there once for this device. Use USB or secure Wireless debugging.", 14, muted, false);
         installWebcam = button(peripherals, "Install Webcam on PC", v -> command("webcam.install"));
@@ -410,6 +414,7 @@ public final class MainActivity extends Activity {
         new Toggle(camera, "Flip top/bottom", "flip");
 
 
+        button(body, "FAQ & about", v -> Help.faq(this));
         setContentView(scroll);
         if (DirectAudioActivity.isTV(this)) {
             scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((old, current) -> {
@@ -542,7 +547,7 @@ public final class MainActivity extends Activity {
         state = null;
         port = 0;
         launchTransport = "";
-        title.setText("PC controls");
+        title.setText("Mirroring");
         code.setText("");
         message.setText("");
         summary.setText("Checking the PC link…");
@@ -609,7 +614,7 @@ public final class MainActivity extends Activity {
         online = polling = busy = false;
         SessionStore.clear(getApplicationContext());
         stopService(new Intent(this, SpeakerService.class));
-        title.setText("PC controls");
+        title.setText("Mirroring");
         summary.setText("Session ended. Choose Pair device on the PC.");
         message.setText("");
         render();
@@ -661,6 +666,7 @@ public final class MainActivity extends Activity {
             installWebcam.setEnabled(enabled && !installedCamera);
             boolean hasFloor = state.has("floor");
             boolean floorLocked = state.optBoolean("floorOverride");
+            floorHint.setVisibility(hasFloor && !floorLocked ? View.GONE : View.VISIBLE);
             floorHint.setText(!hasFloor ? "Update cpyshare control on the PC to use this option."
                     : floorLocked ? "The PC’s shared AUDIO_FLOOR setting controls all devices."
                     : "If the PC goes silent at zero, turn this on for this device. During duplication, one Volume Up press at zero may make the speaker audible.");

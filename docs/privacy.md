@@ -12,9 +12,9 @@ Prefer USB or Android Wireless debugging. Starting a mirror over USB can enable 
 
 Disconnecting the companion leaves Android debugging settings in place. Before joining an untrusted network, stop the mirror, disconnect the companion and turn off debugging on Android. See [connection and pairing security](audio-share.md#reconnecting-over-usb-and-wi-fi).
 
-## Direct audio
+## Audio streaming
 
-[Direct audio](direct-audio.md) opens a temporary TLS listener on the Android sender’s private network address. Protect the invite and clear it from clipboard history after use. This mode does not save PCM, scan the network or grant remote controls. Each direct capture needs fresh Android permission. The optional camera scanner processes QR frames on the receiving device and fills in the invite without using the clipboard. Tap Listen to connect. CPU wake protection is opt-in. The app can show a recent process exit reason when Android exposes one.
+[Audio streaming](direct-audio.md) opens a temporary TLS listener on the Android sender’s private network address. Protect the invite and clear it from clipboard history after use. This mode does not save PCM, scan the network or grant remote controls. Each direct capture needs fresh Android permission. The optional camera scanner processes QR frames on the receiving device and fills in the invite without using the clipboard. Tap **Connect** to start listening. CPU wake protection is opt-in. The app can show a recent process exit reason when Android exposes one.
 
 The optional [Linux relay](../companion/tv/README.md) requires separately authorized ADB and prints a private single-use invite in the terminal. It opens a temporary TLS listener on the selected Linux address. Keep terminal scrollback and QR codes private. The TLS connection protects the receiver leg. It cannot encrypt legacy ADB traffic.
 

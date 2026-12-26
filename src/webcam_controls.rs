@@ -155,7 +155,7 @@ fn preview_label(value: &Value) -> String {
 #[derive(Clone)]
 struct Ui {
     id: String,
-    name: String,
+    name: crate::dashboard::DisplayName,
     root: glib::WeakRef<gtk::Box>,
     status: glib::WeakRef<gtk::Label>,
     busy: Rc<Cell<bool>>,
@@ -174,7 +174,10 @@ impl Ui {
             root.set_sensitive(false);
         }
         if let Some(status) = self.status.upgrade() {
-            status.set_text(&format!("Applying webcam settings for {}...", self.name));
+            status.set_text(&format!(
+                "Applying webcam settings for {}...",
+                self.name.borrow()
+            ));
         }
         let ui = self.clone();
         let id = ui.id.clone();
@@ -183,9 +186,9 @@ impl Ui {
             let message = match result {
                 Ok(Ok(())) => {
                     on_success();
-                    format!("Webcam settings applied to {}.", ui.name)
+                    format!("Webcam settings applied to {}.", ui.name.borrow())
                 }
-                Ok(Err(error)) => format!("Webcam settings for {}: {error}", ui.name),
+                Ok(Err(error)) => format!("Webcam settings for {}: {error}", ui.name.borrow()),
                 Err(_) => "Webcam settings task failed unexpectedly.".into(),
             };
             if let Some(status) = ui.status.upgrade() {
@@ -199,7 +202,7 @@ impl Ui {
     }
 }
 
-pub fn controls(status: &gtk::Label) -> gtk::Box {
+pub fn controls(status: &gtk::Label, name: crate::dashboard::DisplayName) -> gtk::Box {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let device = match crate::profiles::active_profile() {
         Ok(device) => device,
@@ -217,12 +220,12 @@ pub fn controls(status: &gtk::Label) -> gtk::Box {
             return root;
         }
     };
-    let heading = gtk::Label::new(Some(&format!("{} — webcam controls", device.name)));
+    let heading = gtk::Label::new(Some("Webcam controls"));
     heading.set_xalign(0.0);
     root.append(&heading);
     let ui = Ui {
         id: device.id,
-        name: device.name,
+        name,
         root: root.downgrade(),
         status: status.downgrade(),
         busy: Rc::new(Cell::new(false)),

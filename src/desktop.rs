@@ -223,7 +223,7 @@ pub fn controls() -> gtk::Box {
     });
     let (buttons, action) = on_off::new("Open app at login", enabled);
     area.append(&crate::control_row("Open app at login", &buttons));
-    let login = note("Opens the control panel. Choose a mirror separately under Device.");
+    let login = note("Opens the control panel. Choose a mirror below.");
     area.append(&login);
     on_off::connect(&action, move |action, on| {
         let launcher = glib::home_dir()

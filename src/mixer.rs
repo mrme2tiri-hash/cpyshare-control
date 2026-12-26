@@ -134,11 +134,12 @@ impl Silence {
     }
 }
 
-pub fn panel(id: String, silence: Silence) -> gtk::Box {
+pub fn panel(id: String, silence: Silence) -> (gtk::Box, gtk::Box) {
     let area = gtk::Box::new(gtk::Orientation::Vertical, 5);
+    let share = gtk::Box::new(gtk::Orientation::Vertical, 5);
     let channels = [
-        Channel::new(&area, "device", "Device → PC · Playback volume"),
-        Channel::new(&area, "share", "PC → device · Audio Share volume"),
+        Channel::new(&area, "device", "Playback volume"),
+        Channel::new(&share, "share", "Audio Share volume"),
     ];
     let weak = area.downgrade();
     glib::spawn_future_local(async move {
@@ -187,7 +188,7 @@ pub fn panel(id: String, silence: Silence) -> gtk::Box {
         }
         let _ = gio::spawn_blocking(move || drop(helper)).await;
     });
-    area
+    (area, share)
 }
 
 #[cfg(test)]

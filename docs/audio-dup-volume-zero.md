@@ -7,12 +7,12 @@ The cause of the difference is unknown.
 ## Choose a setting for each device
 
 1. Connect the device and select it in cpyshare control. Start playback with
-   **Play audio** and **Preferences → Audio → Duplicate audio** on.
+   **Play audio** and **Device settings → Audio → Duplicate audio** on.
 2. Play a local song continuously. Lower Android media volume to zero.
    If the PC keeps playing, leave **Keep volume above 0** off. This is the default.
 3. If both go silent, check that **Device → PC** is active and its Linux
    playback volume is above zero. Enable **Keep volume above 0** in
-   **Preferences → Audio** on Linux or **Audio → Device → PC** in the
+   **Device settings → Audio** on Linux or **Audio → Device → PC** in the
    paired companion only if some sound from the device is acceptable.
    Both switches control the same saved preference for this device.
 4. To stop the workaround, turn it off while the device is connected.

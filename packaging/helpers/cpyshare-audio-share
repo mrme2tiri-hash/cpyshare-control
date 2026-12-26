@@ -174,7 +174,7 @@ def capture_environment():
 def serve():
     host = HOST
     if not os.access(SERVER, os.X_OK):
-        raise RuntimeError("Choose Preferences → Audio → Install Audio Share on the PC first.")
+        raise RuntimeError("Choose Preferences → Device settings → Audio → Install Audio Share on the PC first.")
     # Fail before touching audio when the address is absent or the port is taken.
     for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
         with socket.socket(socket.AF_INET, kind) as sock:

@@ -17,7 +17,7 @@ import android.widget.*;
 import java.io.IOException;
 import java.util.List;
 
-/** Direct audio, also the default launch screen on TVs. */
+/** Audio streaming, also the default launch screen on TVs. */
 public final class DirectAudioActivity extends Activity {
     private static final int CAPTURE = 21, RECORD = 22, CAMERA = 24, SCAN = 25;
     private int accent, ink, muted, cardColor, fill, onAccent;
@@ -29,8 +29,11 @@ public final class DirectAudioActivity extends Activity {
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
-    private Button adbOptions, diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema;
+    private Button diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema;
     private final Button[] disconnect = new Button[2];
+    private LinearLayout tabs, bridgeSection;
+    private Button listenTab, shareTab;
+    private boolean sharing;
     private boolean adding, showStats;
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
@@ -92,6 +95,24 @@ public final class DirectAudioActivity extends Activity {
         return view;
     }
 
+    private void heading(LinearLayout parent, String name, String key) {
+        LinearLayout row = box(parent, true);
+        text(row, name, 18, ink).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        Help.question(this, row, key, accent);
+    }
+
+    private void section(boolean shareSelected) {
+        sharing = shareSelected;
+        listenTab.setSelected(!sharing);
+        shareTab.setSelected(sharing);
+        style(listenTab, !sharing);
+        style(shareTab, sharing);
+        if (!DirectAudioService.active) {
+            sender.setVisibility(sharing ? View.VISIBLE : View.GONE);
+            receiver.setVisibility(sharing ? View.GONE : View.VISIBLE);
+        }
+    }
+
     private void style(Button b, boolean primary) {
         boolean focus = b.hasFocus() && !b.isInTouchMode();
         GradientDrawable d = shape(primary ? accent : fill, 12);
@@ -111,7 +132,8 @@ public final class DirectAudioActivity extends Activity {
         b.setOnClickListener(action);
         style(b, primary);
         boolean row = parent.getOrientation() == LinearLayout.HORIZONTAL;
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(row ? 0 : -1, dp(50), row ? 1 : 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(row ? 0 : -1, -2, row ? 1 : 0);
+        b.setMinHeight(dp(50));
         if (row && parent.getChildCount() > 0) lp.setMarginStart(dp(6));
         if (!row) lp.topMargin = dp(6);
         parent.addView(b, lp);
@@ -159,9 +181,9 @@ public final class DirectAudioActivity extends Activity {
             }
         });
         LinearLayout head = box(body, true);
-        text(head, "Direct audio", 22, ink)
+        text(head, "Audio streaming", 22, ink)
                 .setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.35f));
-        button(head, "PC controls", false, v -> {
+        button(head, "Mirroring", false, v -> {
             startActivity(new Intent(this, MainActivity.class).putExtra("pcControls", true)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
             finish();
@@ -170,7 +192,7 @@ public final class DirectAudioActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout transport = box(body, true);
         pause = button(transport, "Pause", true, v -> command(DirectAudioService.paused ? "play" : "pause", -1));
-        stop = button(transport, "Stop direct audio", true, v -> {
+        stop = button(transport, "Stop sharing", true, v -> {
             warning = "";
             stopService(new Intent(this, DirectAudioService.class));
         });
@@ -192,6 +214,9 @@ public final class DirectAudioActivity extends Activity {
             final int index = i;
             disconnect[i] = button(peers, "", false, v -> command("remove", index));
         }
+        tabs = box(body, true);
+        listenTab = button(tabs, "Listen", false, v -> section(false));
+        shareTab = button(tabs, "Share", false, v -> section(true));
         image = new ImageView(this);
         image.setContentDescription("Private audio invitation");
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -208,6 +233,7 @@ public final class DirectAudioActivity extends Activity {
             addSender(body);
             sender.addView(image, -1, dp(255));
         }
+        section(bundle != null ? bundle.getBoolean("sharing", tv) : tv && !getIntent().getBooleanExtra("showListen",false));
         LinearLayout extras = card(body);
         LinearLayout settings = box(null, false);
         button(extras, "Extra · App preferences", false, v ->
@@ -215,24 +241,24 @@ public final class DirectAudioActivity extends Activity {
         extras.addView(settings, -1, -2);
         settings.setVisibility(View.GONE);
         CheckBox first = new CheckBox(this);
-        first.setText("Open Direct audio at launch");
+        first.setText("Open Audio streaming at launch");
         first.setTextColor(ink);
         first.setChecked(audioFirst(this));
         first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
         settings.addView(first, -1, dp(52));
-        text(settings, "When off, the app opens PC controls.", 14, muted);
-        text(settings, "Background playback", 19, ink);
+        text(settings, "When off, the app opens Mirroring.", 14, muted);
+        heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
         awake.setText("Keep CPU awake during a stream");
         awake.setTextColor(ink);
         awake.setChecked(prefs.getBoolean("awake", false));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
         settings.addView(awake, -1, dp(52));
-        text(settings, "Up to four hours per connection. Uses extra power. Android can still stop apps if memory runs low.", 14, muted);
+        button(extras, "FAQ & about", false, v -> Help.faq(this));
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
         setContentView(root);
-        if (tv) send.requestFocus();
+        if (tv && sharing) send.requestFocus();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 23);
@@ -245,8 +271,8 @@ public final class DirectAudioActivity extends Activity {
 
     private void addSender(LinearLayout body) {
         sender = card(body);
-        text(sender, "Android capture", 19, ink);
-        text(sender, "Send this device’s audio to Android or Linux. Approve capture when prompted. No video or microphone.", 14, muted);
+        heading(sender, "Android capture", "capture");
+        text(sender, "Device → Device  ·  Device → PC", 14, muted);
         share = box(sender, false);
         captureButton = button(share, "", false, v -> {
             CapturePcm.Mode[] modes = CapturePcm.Mode.values();
@@ -261,12 +287,12 @@ public final class DirectAudioActivity extends Activity {
         });
         captureCaption();
         savedReceiver = box(share, false);
-        send = button(share, "Start sharing audio", tv, v -> beginSharing(0));
+        send = button(share, "Start sharing", tv, v -> beginSharing(0));
         button(share, "Pair and remember receiver", false, v ->
             new AlertDialog.Builder(this).setTitle("Remember one receiver")
                 .setItems(AudioPair.LABELS, (dialog, index) -> beginSharing(AudioPair.MINUTES[index]))
                 .setNegativeButton("Cancel", null).show());
-        text(share, "Start sharing uses a one-time invite. Pairing replaces the saved receiver. Only scan on your own device.", 14, muted);
+        text(share, "Keep invitations private. Pair only your own devices.", 14, muted);
         copy = button(sender, "Copy one-time invite", false, v -> {
             String secret = DirectAudioService.invitation;
             if (secret.isEmpty()) return;
@@ -280,6 +306,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     @Override protected void onSaveInstanceState(Bundle bundle) {
+        bundle.putBoolean("sharing", sharing);
         bundle.putInt("shareMinutes", shareMinutes);
         bundle.putBoolean("pending", pending);
         bundle.putBoolean("adding", adding);
@@ -344,21 +371,23 @@ public final class DirectAudioActivity extends Activity {
 
     private void addReceiver(LinearLayout body) {
         receiver = card(body);
-        text(receiver, "Playback", 19, ink);
         connect = box(receiver, false);
+        heading(connect, "Device → Device", "direct");
         savedSender = box(connect, false);
-        savedBridge = button(connect, "Listen via saved PC bridge", true, v -> bridgeChoice(null, false));
-        forgetBridge = button(connect, "Forget bridge", false, v -> forgetBridge());
-        adbOptions = button(connect, "ADB audio", false, v -> new AlertDialog.Builder(this)
+        LinearLayout via = box(null, false);
+        heading(via, "Device A → PC → Device B", "bridge");
+        savedBridge = button(via, "Listen via saved PC bridge", true, v -> bridgeChoice(null, false));
+        forgetBridge = button(via, "Forget bridge", false, v -> forgetBridge());
+        button(via, "ADB audio", false, v -> new AlertDialog.Builder(this)
                 .setTitle("ADB audio")
                 .setItems(new String[]{"On this device", "Via PC bridge"}, (dialog, index) -> {
                     if (index == 0) localAdb();
                     else if (SavedBridge.exists(this) && !adding) bridgeChoice(null, false);
                     else new AlertDialog.Builder(this).setTitle("Via PC bridge")
-                            .setMessage("On Linux open Audio → PC audio bridge. Start the bridge and scan the code on the TV or PC. You can also paste its invite here.")
+                            .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the TV or PC. You can also paste its invite here.")
                             .setPositiveButton("OK", null).show();
                 }).setNegativeButton("Cancel", null).show());
-        text(connect, "Scan or paste an invite from Android capture or a PC bridge.", 14, muted);
+        text(connect, "Scan or paste an invite from a device or PC bridge.", 14, muted);
         LinearLayout input = box(connect, true);
         invitation = new EditText(this);
         invitation.setHint("Paste the sender’s invite");
@@ -381,6 +410,7 @@ public final class DirectAudioActivity extends Activity {
         input.addView(camera, dp(50), dp(50));
         scanFeedback = text(connect, "", 14, accent);
         scanFeedback.setVisibility(View.GONE);
+        heading(receiver, "Playback mode", "quality");
         LinearLayout options = box(receiver, true);
         latency = button(options, "Low latency", false, v -> choose(false));
         latency.setPadding(0,0,0,0);
@@ -396,20 +426,22 @@ public final class DirectAudioActivity extends Activity {
                 .setNegativeButton("Cancel", null).show());
         selectChannel(prefs.getInt("channels", ListeningPcm.STEREO));
         CheckBox clicks = new CheckBox(this);
-        clicks.setText("Reduce isolated clicks");
+        clicks.setText("Reduce crackling");
         clicks.setTextColor(ink);
         clicks.setChecked(prefs.getBoolean("clicks", false));
         clicks.setOnCheckedChangeListener((v, on) -> {
             prefs.edit().putBoolean("clicks", on).apply();
             DirectAudioService.reduceClicks = on;
         });
-        receiver.addView(clicks, -1, dp(48));
-        receive = button(receiver, "Listen", true, v -> {
+        LinearLayout clicksRow = box(receiver, true);
+        clicksRow.addView(clicks, new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(this, clicksRow, "clicks", accent);
+        receive = button(receiver, "Connect", true, v -> {
             String value = invitation.getText().toString().trim();
             try {
                 AudioInvite code = new AudioInvite(value);
                 if (adding && code.minutes != 0) {
-                    invitation.setError("Use Start sharing audio on the second sender for a one-time invite.");
+                    invitation.setError("Use Start sharing on the second sender for a one-time invite.");
                     return;
                 }
                 if (code.bridge) {
@@ -423,13 +455,15 @@ public final class DirectAudioActivity extends Activity {
                 if (code.minutes == 0) listen(value, 0);
                 else new AlertDialog.Builder(this).setTitle("Remember this sender?")
                         .setMessage("Save for " + AudioPair.label(code.minutes)
-                                + " and replace any previously saved sender. Reconnect only when you choose Listen.")
+                                + " and replace any previously saved sender. Reconnect only when you choose Listen to saved sender.")
                         .setPositiveButton("Save and listen", (dialog, which) -> listen(value, code.minutes))
                         .setNegativeButton("Cancel", null).show();
             } catch (IOException e) { invitation.setError(e.getMessage()); }
         });
         receiver.removeView(receive);
         connect.addView(receive);
+        connect.addView(via, SavedBridge.exists(this) ? 0 : -1, new LinearLayout.LayoutParams(-1,-2));
+        bridgeSection = via;
 
     }
 
@@ -497,9 +531,7 @@ public final class DirectAudioActivity extends Activity {
         style(cinema, movie);
         style(quality, quality.isSelected());
         style(latency, latency.isSelected());
-        info.setText(movie ? "Cinema · queues about 150 ms before playback. Adds delay."
-                : preferQuality ? "Uncompressed · adaptive 24–120 ms buffer for steadier sound."
-                : "Uncompressed · starts near 8 ms. Best on stable Wi-Fi.");
+        info.setText(movie ? "Cinema · 150 ms queue" : preferQuality ? "Adaptive · 24–120 ms" : "Low latency · starts near 8 ms");
     }
 
     private void batterySettings() {
@@ -578,8 +610,8 @@ public final class DirectAudioActivity extends Activity {
             catch (IOException e) { invitation.setError(e.getMessage()); return; }
             invitation.setText(value);
             invitation.setError(null);
-            scanFeedback.setText((value.startsWith("cpyb/") || value.startsWith("cpyr/")) ? "PC bridge · Tap Listen to choose speakers"
-                    : "Invite scanned · Tap Listen to connect");
+            scanFeedback.setText((value.startsWith("cpyb/") || value.startsWith("cpyr/")) ? "PC bridge · Tap Connect to choose speakers"
+                    : "Invite scanned · Tap Connect to listen");
             scanFeedback.setVisibility(View.VISIBLE);
             receive.requestFocus();
         }
@@ -615,7 +647,7 @@ public final class DirectAudioActivity extends Activity {
             if (value.isEmpty()) value = "Connect on the same trusted Wi-Fi.";
             if (active && !invite.isEmpty())
                 value = (invite.startsWith("cpy2/") ? "Pair only with your own receiver. " : "")
-                        + "Scan with the camera beside the invite field, then tap Listen. Private code · 2 minutes.";
+                        + "Scan with the camera beside the invite field, then tap Connect. Private code · 2 minutes.";
             else if (active && value.startsWith("Sending")) {
                 long last = DirectAudioService.lastSignal;
                 long age = (SystemClock.elapsedRealtime() - last) / 1000;
@@ -629,7 +661,7 @@ public final class DirectAudioActivity extends Activity {
             if (!value.contentEquals(status.getText())) status.setText(value);
             boolean changed = (stop.getVisibility() == View.VISIBLE) != active;
             stop.setVisibility(active ? View.VISIBLE : View.GONE);
-            caption(stop, listening ? (live == 3 ? "Stop both" : "Stop") : "Stop direct audio");
+            caption(stop, listening ? (live == 3 ? "Stop both" : "Stop") : "Stop sharing");
             pause.setVisibility(listening ? View.VISIBLE : View.GONE);
             caption(pause, DirectAudioService.paused ? "Play" : "Pause");
             add.setVisibility(canAdd ? View.VISIBLE : View.GONE);
@@ -649,17 +681,18 @@ public final class DirectAudioActivity extends Activity {
             share.setVisibility(active ? View.GONE : View.VISIBLE);
             connect.setVisibility(!active || adding ? View.VISIBLE : View.GONE);
             savedSender.setVisibility(active ? View.GONE : View.VISIBLE);
-            caption(receive, adding ? "Listen to both" : "Listen");
+            caption(receive, adding ? "Listen to both" : "Connect");
             String hint = adding ? "Second one-time invite" : "Paste the sender’s invite";
             if (!hint.contentEquals(invitation.getHint())) invitation.setHint(hint);
             diagnostics.setVisibility(active && live != 0 ? View.VISIBLE : View.GONE);
             boolean remembered = !active && SavedBridge.exists(DirectAudioActivity.this);
             savedBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
             forgetBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
-            adbOptions.setVisibility(active ? View.GONE : View.VISIBLE);
-            receiver.setVisibility(active && !DirectAudioService.receiving ? View.GONE : View.VISIBLE);
-            sender.setVisibility(active && invite.isEmpty() ? View.GONE : View.VISIBLE);
-            if (changed && tv) (active ? stop : send).requestFocus();
+            bridgeSection.setVisibility(active ? View.GONE : View.VISIBLE);
+            tabs.setVisibility(active ? View.GONE : View.VISIBLE);
+            receiver.setVisibility((active ? listening : !sharing) ? View.VISIBLE : View.GONE);
+            sender.setVisibility((active ? !invite.isEmpty() : sharing) ? View.VISIBLE : View.GONE);
+            if (changed && tv) (active ? stop : sharing ? send : listenTab).requestFocus();
             ui.postDelayed(this, 400);
         }
     };

@@ -32,8 +32,13 @@ public class LaunchTest {
     @Test public void directAudioOpensWithoutPairingAndChecksInvites() throws Exception {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
-            assertTrue(find(root, "Start sharing audio").isEnabled());
-            assertTrue(find(root, "Listen").isEnabled());
+            assertTrue(find(root, "Connect").isEnabled());
+            assertNull(find(root,"Start sharing"));
+            find(root, "Share").performClick();
+            assertTrue(find(root, "Start sharing").isEnabled());
+            assertNull(find(root, "Connect"));
+            find(root, "Listen").performClick();
+            assertTrue(find(root, "Connect").isEnabled());
             assertFalse(DirectAudioService.active);
             assertNull(find(root, "Copy one-time invite"));
             String suffix = "/35000/" + "a".repeat(64) + "/" + "f".repeat(32);
@@ -59,7 +64,7 @@ public class LaunchTest {
         assertFalse(activity.isFinishing());
         assertNotNull(status, find(root, status));
         assertNotNull(find(root, "Theme · " + theme));
-        assertNotNull(find(root, "Direct audio · Send or receive"));
+        assertNotNull(find(root, "Audio streaming"));
         assertEquals(route != null, find(root, "Pair").isEnabled());
         ArrayList<View> warnings = new ArrayList<>();
         root.findViewsWithText(warnings, "someone else’s Wi-Fi", View.FIND_VIEWS_WITH_TEXT);
@@ -132,7 +137,7 @@ public class LaunchTest {
             render.invoke(activity);
             assertTrue(on.isSelected());
             assertFalse(on.isEnabled() || off.isEnabled());
-            View mirror = (View) find(root, "PC mirror").getParent();
+            View mirror = (View) find(root, "Mirroring controls").getParent();
             View streaming = (View) find(root, "Video").getParent();
             android.view.ViewGroup cards = (android.view.ViewGroup) mirror.getParent();
             assertEquals(cards.indexOfChild(mirror) + 1, cards.indexOfChild(streaming));

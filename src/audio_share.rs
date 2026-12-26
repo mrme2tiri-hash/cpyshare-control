@@ -155,7 +155,7 @@ fn label(text: &str) -> gtk::Label {
 
 struct Panel {
     id: String,
-    name: String,
+    name: crate::dashboard::DisplayName,
     install: gtk::Button,
     link: gtk::Button,
     forget: gtk::Button,
@@ -311,7 +311,8 @@ impl Panel {
         dialog.set_default_response(gtk::ResponseType::Cancel);
         let mut message = format!(
             "{} · {}\n\nCheck that this address belongs to the selected device.",
-            self.name, state.endpoint
+            self.name.borrow(),
+            state.endpoint
         );
         if state.first {
             message.push_str(" This profile has no saved USB serial. Continuing will remember a hash of this device’s identity for future connections.");
@@ -408,15 +409,13 @@ impl Panel {
     }
 }
 
-pub fn panels() -> (gtk::Box, gtk::Box) {
+pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     let pairing = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let page = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let Ok(device) = profiles::active_profile() else {
         return (pairing, page);
     };
-    let heading = label(&device.name);
-    heading.add_css_class("title-3");
-    pairing.append(&heading);
+
     let connection = label("Checking the device…");
     pairing.append(&connection);
     let warning = label("");
@@ -481,7 +480,7 @@ pub fn panels() -> (gtk::Box, gtk::Box) {
     page.append(&audio_error);
     let (buttons, audio) = on_off::new("PC to device", false);
     audio.set_enabled(false);
-    let row = crate::control_row("PC → device", &buttons);
+    let row = crate::control_row("Share PC audio", &buttons);
     row.add_css_class("card");
     row.add_css_class("cpyshare-capture");
     page.append(&row);
@@ -492,11 +491,10 @@ pub fn panels() -> (gtk::Box, gtk::Box) {
     error.set_visible(false);
     error.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
     page.append(&error);
-    page.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    page.append(&label("In pavucontrol → Playback, move the app to cpyshare Speakers. Keep your normal output as default and leave scrcpy on it to prevent echo."));
+
     let panel = Rc::new(Panel {
         id: device.id,
-        name: device.name,
+        name,
         install,
         link,
         forget,

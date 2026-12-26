@@ -1,0 +1,98 @@
+package local.tablet.companion;
+
+import android.app.*;
+import android.view.*;
+import android.widget.*;
+import android.text.*;
+import java.io.*;
+import java.util.*;
+
+final class Help {
+    private static final Map<String,String[]> topics = new LinkedHashMap<>();
+    private static void load(Activity a) {
+        if (!topics.isEmpty()) return;
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(a.getAssets().open("help.tsv"), "UTF-8"))) {
+            String line;
+            while ((line = in.readLine()) != null) {
+                String[] row = line.split("\t", 3);
+                if (row.length == 3) topics.put(row[0], row);
+            }
+        } catch (IOException ignored) { }
+    }
+
+    static void question(Activity a, LinearLayout row, String key, int color) {
+        Button b = new Button(a);
+        b.setText("?");
+        b.setTextSize(18);
+        b.setTextColor(color);
+        android.graphics.drawable.GradientDrawable badge = new android.graphics.drawable.GradientDrawable();
+        badge.setColor((color & 0x00ffffff) | 0x17000000);
+        badge.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        b.setBackground(badge);
+        b.setOnFocusChangeListener((v,focus) -> badge.setStroke(focus ? 4 : 0, color));
+        b.setContentDescription("Help · " + key);
+        b.setOnClickListener(v -> {
+            load(a);
+            String[] t = topics.get(key);
+            if (t == null) return;
+            new AlertDialog.Builder(a).setTitle(t[1]).setMessage(t[2])
+                    .setPositiveButton("OK", null).setNeutralButton("FAQ", (d,i) -> faq(a)).show();
+        });
+        int size = Math.round(48 * a.getResources().getDisplayMetrics().density);
+        b.setPadding(0,0,0,0);
+        row.addView(b, size, size);
+    }
+
+    static void faq(Activity a) {
+        load(a);
+        LinearLayout body = new LinearLayout(a);
+        body.setOrientation(LinearLayout.VERTICAL);
+        int pad = (int)(16 * a.getResources().getDisplayMetrics().density);
+        body.setPadding(pad,0,pad,0);
+        EditText search = new EditText(a);
+        search.setHint("Search questions and answers");
+        search.setSingleLine(true);
+        body.addView(search);
+        ScrollView scroll = new ScrollView(a);
+        LinearLayout items = new LinearLayout(a);
+        items.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(items);
+        body.addView(scroll, new LinearLayout.LayoutParams(-1,0,1));
+        for (String[] t : topics.values()) {
+            Button q = new Button(a);
+            q.setAllCaps(false);
+            q.setText(t[1]);
+            q.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            q.setTag((t[1]+" "+t[2]).toLowerCase(Locale.ROOT));
+            q.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(t[1])
+                    .setMessage(t[2]).setPositiveButton("OK", null).show());
+            items.addView(q);
+        }
+        TextView empty = new TextView(a);
+        empty.setText("No matching questions.");
+        empty.setVisibility(View.GONE);
+        body.addView(empty);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int i,int n,int k) {}
+            public void onTextChanged(CharSequence s,int i,int n,int k) {}
+            public void afterTextChanged(Editable s) {
+                String term = s.toString().trim().toLowerCase(Locale.ROOT);
+                boolean found = false;
+                for (int i=0;i<items.getChildCount();i++) {
+                    View v = items.getChildAt(i);
+                    boolean match = v.getTag().toString().contains(term);
+                    found |= match;
+                    v.setVisibility(match ? View.VISIBLE : View.GONE);
+                }
+                empty.setVisibility(found ? View.GONE : View.VISIBLE);
+                scroll.scrollTo(0,0);
+            }
+        });
+        AlertDialog dialog = new AlertDialog.Builder(a).setTitle("Frequently asked questions")
+                .setView(body).setPositiveButton("Close",null).setNeutralButton("About",(d,i) ->
+                    new AlertDialog.Builder(a).setTitle("cpyshare control · 0.9.0")
+                    .setMessage("Built with scrcpy, Android Debug Bridge, adblib, ZXing and Audio Share.\n\ngithub.com/mrme2tiri-hash/cpyshare-control")
+                    .setPositiveButton("OK",null).show()).show();
+        dialog.getWindow().setLayout(-1, (int)(a.getResources().getDisplayMetrics().heightPixels * .86));
+    }
+}

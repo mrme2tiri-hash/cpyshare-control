@@ -4,7 +4,7 @@ Close the control panel and move any apps playing through **cpyshare Speakers** 
 
 ## Copy the command from Linux
 
-In **Preferences → Extra**, use **Copy uninstall command**. The app copies plain text and runs nothing. Paste it into a terminal and close the app before pressing Enter. **Preview only** adds `--dry-run`. The package review checkbox starts enabled. Turn it off to keep system packages.
+In **General → Extra**, use **Copy uninstall command**. The app copies plain text and runs nothing. Paste it into a terminal and close the app before pressing Enter. **Preview only** adds `--dry-run`. The package review checkbox starts enabled. Turn it off to keep system packages.
 
 The app-only command keeps pavucontrol. The package review includes it when the installer recorded it as newly installed. For an older install without a record, select **Include pavucontrol even without a record** or use `--remove-pavucontrol`. That option explicitly requests removal even if another app installed it. To request only this optional package alongside cpyshare, clear the general package review checkbox and leave the pavucontrol option checked.
 

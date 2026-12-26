@@ -291,17 +291,11 @@ fn session(
     action
 }
 
-fn diagnostics(status: &gtk::Label) -> gtk::Box {
-    let body = column(12);
-    body.append(&crate::desktop::controls());
-    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+fn connection_tools(status: &gtk::Label) -> gtk::Box {
+    let body = column(8);
     let recover = gtk::Button::with_label("Recover selected device");
-    let stop = gtk::Button::with_label("Stop all sessions");
-    stop.add_css_class("destructive-action");
     let st = status.clone();
     recover.connect_clicked(move |_| crate::recover(&st));
-    let st = status.clone();
-    stop.connect_clicked(move |_| crate::stop_all_sessions(&st));
     let details = label("");
     details.set_selectable(true);
     let update = gtk::Button::with_label("Refresh connection details");
@@ -320,6 +314,17 @@ fn diagnostics(status: &gtk::Label) -> gtk::Box {
     body.append(&recover);
     body.append(&update);
     body.append(&details);
+    body
+}
+
+fn diagnostics(status: &gtk::Label) -> gtk::Box {
+    let body = column(12);
+
+    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let stop = gtk::Button::with_label("Stop all sessions");
+    stop.add_css_class("destructive-action");
+    let st = status.clone();
+    stop.connect_clicked(move |_| crate::stop_all_sessions(&st));
     body.append(&crate::log_box());
     body.append(&stop);
     body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -372,39 +377,248 @@ fn diagnostics(status: &gtk::Label) -> gtk::Box {
     body
 }
 
+const FAQ: &str = include_str!("../companion/android/assets/help.tsv");
+
+fn topics() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    FAQ.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, '\t');
+        Some((fields.next()?, fields.next()?, fields.next()?))
+    })
+}
+
+pub(crate) fn help(key: &str) -> gtk::MenuButton {
+    let (_, question, answer) = topics().find(|t| t.0 == key).expect("known help topic");
+    let pop = gtk::Popover::new();
+    let content = column(6);
+    let title = label(question);
+    title.add_css_class("heading");
+    title.set_max_width_chars(32);
+    let text = label(answer);
+    text.set_max_width_chars(34);
+    content.append(&title);
+    content.append(&text);
+    pop.set_child(Some(&content));
+    let button = gtk::MenuButton::builder()
+        .label("?")
+        .tooltip_text(question)
+        .valign(gtk::Align::Center)
+        .popover(&pop)
+        .build();
+    button.add_css_class("flat");
+    button.add_css_class("circular");
+    button
+}
+
+fn heading(title: &str, topic: &str) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
+    let title = label(title);
+    title.add_css_class("heading");
+    row.append(&title);
+    row.append(&help(topic));
+    row
+}
+
+fn faq() -> gtk::Box {
+    let body = column(10);
+    let title = label("Frequently asked questions");
+    title.add_css_class("title-3");
+    body.append(&title);
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text("Search questions and answers")
+        .build();
+    body.append(&search);
+    let mut rows = vec![];
+    for (_, question, answer) in topics() {
+        let item = gtk::Expander::new(None);
+        item.set_label_widget(Some(&label(question)));
+        let text = label(answer);
+        text.set_margin_top(6);
+        text.set_margin_start(18);
+        text.set_selectable(true);
+        item.set_child(Some(&text));
+        body.append(&item);
+        rows.push((item, format!("{question} {answer}").to_lowercase()));
+    }
+    let empty = label("No matching questions.");
+    empty.set_visible(false);
+    body.append(&empty);
+    search.connect_search_changed(move |field| {
+        let query = field.text().trim().to_lowercase();
+        let mut found = false;
+        for (row, words) in &rows {
+            let visible = words.contains(&query);
+            row.set_visible(visible);
+            found |= visible;
+        }
+        empty.set_visible(!found);
+    });
+    body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    body.append(&label(concat!(
+        "cpyshare control ",
+        env!("CARGO_PKG_VERSION"),
+        " · Apache 2.0\nWith scrcpy, Android Debug Bridge, Audio Share, adblib and ZXing."
+    )));
+    body.append(&gtk::LinkButton::with_label(
+        env!("CARGO_PKG_REPOSITORY"),
+        "Project on GitHub",
+    ));
+    body
+}
+
+fn tabs(body: &gtk::Box) -> gtk::Stack {
+    let stack = gtk::Stack::new();
+    stack.set_vhomogeneous(false);
+    stack.set_hhomogeneous(false);
+    let switch = gtk::StackSwitcher::new();
+    switch.set_stack(Some(&stack));
+    switch.set_halign(gtk::Align::Center);
+    switch.add_css_class("cpyshare-tabs");
+    body.append(&switch);
+    body.append(&stack);
+    stack
+}
+
+pub(crate) type DisplayName = Rc<std::cell::RefCell<String>>;
+
+fn profile_editor(
+    profile: &profiles::DeviceProfile,
+    devices: &DeviceControls,
+    startup: &gtk::ComboBoxText,
+    display_name: DisplayName,
+) -> gtk::Box {
+    let area = column(8);
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let name = gtk::Entry::builder()
+        .text(&profile.name)
+        .max_length(48)
+        .hexpand(true)
+        .build();
+    let save = gtk::Button::with_label("Save name");
+    let submit = save.downgrade();
+    name.connect_activate(move |_| {
+        if let Some(button) = submit.upgrade() {
+            button.emit_clicked();
+        }
+    });
+    let feedback = devices.result.clone();
+    let id = profile.id.clone();
+    let pickers = [devices.picker.downgrade(), startup.downgrade()];
+    line.append(&name);
+    line.append(&save);
+    area.append(&label("Device name"));
+    area.append(&line);
+    save.connect_clicked(move |_| {
+        let value = name.text().trim().to_string();
+        if let Err(e) = profiles::with_store(|store| store.rename(&id, &value)) {
+            feedback.set_text(&e.to_string());
+            return;
+        }
+        display_name.replace(value.clone());
+        // Relabel by ID without changing either selection or rebuilding the window.
+        for picker in pickers.iter().filter_map(|p| p.upgrade()) {
+            if let Some(model) = picker.model().and_downcast::<gtk::ListStore>() {
+                model.foreach(|_, _, iter| {
+                    if model.get::<String>(iter, picker.id_column()) != id {
+                        return false;
+                    }
+                    model.set(iter, &[(0, &value)]);
+                    true
+                });
+            }
+        }
+        name.set_text(&value);
+        feedback.set_text("Name saved. Existing streams keep their labels until restarted.");
+    });
+    area.append(&heading("Connection · Automatic", "transport"));
+    let usb = profile
+        .settings
+        .get("USB")
+        .map(String::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("No saved serial");
+    let serial = label(&format!("USB first · {usb}"));
+    serial.set_selectable(true);
+    area.append(&serial);
+    area
+}
+
+struct Preferences {
+    body: gtk::Box,
+    scope: gtk::Stack,
+    device: gtk::Stack,
+    picker: gtk::Box,
+}
+
 fn preferences(
-    id: &str,
+    profile: &profiles::DeviceProfile,
     status: &gtk::Label,
     devices: &DeviceControls,
     advanced: &gtk::Box,
     audio_settings: &gtk::Box,
-) -> gtk::Box {
-    let body = column(6);
-    let tabs = gtk::Stack::new();
-    tabs.set_vhomogeneous(false);
-    let navigation = gtk::StackSwitcher::new();
-    navigation.set_stack(Some(&tabs));
-    navigation.add_css_class("cpyshare-tabs");
-    navigation.set_halign(gtk::Align::Center);
-    navigation.set_margin_top(10);
-    body.append(&navigation);
-    body.append(&tabs);
+) -> Preferences {
+    let id = &profile.id;
+    let body = column(8);
+    body.set_margin_top(10);
+    let scope = tabs(&body);
+    let device_body = column(8);
+    let general_body = column(8);
+    scope.add_titled(&device_body, Some("device"), "Device settings");
+    scope.add_titled(&general_body, Some("general"), "General");
+    let picker = column(0);
+    picker.set_halign(gtk::Align::Center);
+    device_body.append(&picker);
+    let tabs = tabs(&device_body);
+    let general = self::tabs(&general_body);
 
-    let device = column(15);
-    let (companion, pc_audio) = crate::audio_share::panels();
-    device.append(&companion);
-    device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    device.append(&devices.add);
-    device.append(&crate::usb_start::controls(id));
-    device.append(&label("USB takes priority and prepares port 5555. Without USB, the last working Wi-Fi address is tried first."));
+    let app = column(12);
+    app.append(&crate::desktop::controls());
+    let (login, startup) = crate::login_row();
+    app.append(&login);
+    general.add_titled(&page(&app), Some("app"), "App");
+    let shared = column(12);
+    shared.append(&heading("Device A → PC → Device B", "bridge"));
+    let bridge = crate::direct_audio::bridge();
+    shared.append(&bridge);
+    shared.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    shared.append(&heading("Device → PC", "direct"));
+    shared.append(&crate::direct_audio::receiver());
+    general.add_titled(&page(&shared), Some("audio"), "Audio");
+    let tools = diagnostics(status);
+    let faq_link = gtk::Button::with_label("Frequently asked questions");
+    let target = general.downgrade();
+    faq_link.connect_clicked(move |_| {
+        if let Some(stack) = target.upgrade() {
+            stack.set_visible_child_name("help");
+        }
+    });
+    tools.prepend(&faq_link);
+    general.add_titled(&page(&tools), Some("extra"), "Extra");
+    general.add_titled(&page(&faq()), Some("help"), "Help");
+
+    let device = column(12);
+    let display_name = Rc::new(std::cell::RefCell::new(profile.name.clone()));
+    let (companion, pc_audio) = crate::audio_share::panels(display_name.clone());
+    device.append(&profile_editor(
+        profile,
+        devices,
+        &startup,
+        display_name.clone(),
+    ));
     device.append(&crate::pairing_box(status));
     let warning = label(crate::audio_share::LEGACY_WARNING);
     warning.add_css_class("warning");
     device.append(&warning);
     device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
+    device.append(&heading("Companion pairing", "pair"));
+    device.append(&companion);
+    device.append(&heading("Automation", "startup"));
+    device.append(&crate::usb_start::controls(id));
+    device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    device.append(&connection_tools(status));
+    device.append(&devices.add);
     device.append(&devices.remove);
-    tabs.add_titled(&page(&device), Some("device"), "Pairing");
+    tabs.add_titled(&page(&device), Some("profile"), "Profile");
 
     let stream = column(14);
     let window = group();
@@ -422,16 +636,11 @@ fn preferences(
         borderless_row.set_sensitive(!crate::on_off::active(action));
     });
     stream.append(&window);
-    stream.append(&label("Fullscreen takes priority over Borderless. For an external mirror, choose Restart video on the main panel to apply these settings."));
-    let audio = column(14);
-    audio.append(&crate::direct_audio::bridge());
-    audio.append(&crate::direct_audio::receiver());
-    audio.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let volumes = label("Audio volume and levels");
-    volumes.add_css_class("heading");
-    audio.append(&volumes);
+    stream.prepend(&heading("Window", "video"));
+    let audio = column(10);
+    audio.append(&heading("Device → PC", "duplicate"));
     let silence = crate::mixer::Silence::default();
-    audio.append(&crate::mixer::panel(id.to_owned(), silence.clone()));
+    let (playback, share_volume) = crate::mixer::panel(id.to_owned(), silence.clone());
     let sound = group();
     item(
         &sound,
@@ -442,25 +651,46 @@ fn preferences(
     item(&sound, "", &floor);
     audio.append(&sound);
     audio.append(&info);
-    audio.append(&label("Duplicate audio ON keeps sound on Android 13+ too. Choose OFF for PC-only sound or if an app blocks duplication. Video stays on."));
-    audio.append(audio_settings);
+    audio.append(&playback);
     audio.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    audio.append(&heading("PC → Device", "share"));
     audio.append(&pc_audio);
+    audio.append(&share_volume);
+    audio.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    audio.append(&heading("Device A → PC → Device B", "bridge"));
+    let shortcut = gtk::Button::with_label("PC audio bridge  ·  General settings  ›");
+    let (root, target) = (scope.downgrade(), general.downgrade());
+    shortcut.connect_clicked(move |_| {
+        if let (Some(root), Some(target)) = (root.upgrade(), target.upgrade()) {
+            root.set_visible_child_name("general");
+            target.set_visible_child_name("audio");
+            bridge.set_expanded(true);
+        }
+    });
+    audio.append(&shortcut);
+    audio.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    let quality = label("Mirroring audio quality");
+    quality.add_css_class("heading");
+    audio.append(&quality);
+    audio.append(audio_settings);
     tabs.add_titled(&page(&audio), Some("audio"), "Audio");
-    let heading = label("Video settings");
-    heading.add_css_class("heading");
-    stream.append(&heading);
+    let video_title = label("Video settings");
+    video_title.add_css_class("heading");
+    stream.append(&video_title);
     stream.append(advanced);
     tabs.add_titled(&page(&stream), Some("stream"), "Video");
 
     let capture = column(14);
+    capture.append(&heading("Microphone & webcam", "camera"));
     capture.append(&crate::mic_meter::row());
-    capture.append(&crate::webcam_controls::controls(status));
+    capture.append(&crate::webcam_controls::controls(status, display_name));
     tabs.add_titled(&page(&capture), Some("capture"), "Mic & camera");
-    let extra = diagnostics(status);
-    extra.prepend(&crate::login_row());
-    tabs.add_titled(&page(&extra), Some("tools"), "Extra");
-    body
+    Preferences {
+        body,
+        scope,
+        device: tabs,
+        picker,
+    }
 }
 
 fn feedback(label: &gtk::Label) -> gtk::Box {
@@ -522,9 +752,12 @@ pub fn show(app: &adw::Application) {
         body.append(&welcome);
         body.append(&crate::direct_audio::receiver());
         body.append(&crate::direct_audio::bridge());
-        let tools = gtk::Expander::new(Some("Tools"));
+        let tools = gtk::Expander::new(Some("Extra"));
         tools.set_child(Some(&crate::desktop::controls()));
         body.append(&tools);
+        let help = gtk::Expander::new(Some("FAQ & about"));
+        help.set_child(Some(&faq()));
+        body.append(&help);
         win.present();
         return;
     };
@@ -549,58 +782,8 @@ pub fn show(app: &adw::Application) {
     remove.connect_clicked(move |button| crate::confirm_device_removal(button, &feedback));
     picker_row.append(&devices.picker);
     let rename = gtk::Button::from_icon_name("document-edit-symbolic");
-    rename.set_tooltip_text(Some("Rename selected device…"));
+    rename.set_tooltip_text(Some("Edit device profile…"));
     rename.add_css_class("flat");
-    rename.connect_clicked(move |button| {
-        let Some(window) = button.root().and_then(|r| r.downcast::<gtk::Window>().ok()) else {
-            return;
-        };
-        let Ok(current) = profiles::active_profile() else {
-            return;
-        };
-        let dialog = gtk::Dialog::builder()
-            .title("Rename device")
-            .modal(true)
-            .transient_for(&window)
-            .default_width(360)
-            .build();
-        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
-        dialog
-            .add_button("Rename", gtk::ResponseType::Accept)
-            .add_css_class("suggested-action");
-        dialog.set_default_response(gtk::ResponseType::Accept);
-        let body = column(10);
-        body.set_margin_start(16);
-        body.set_margin_end(16);
-        body.set_margin_top(16);
-        body.set_margin_bottom(16);
-        let entry = gtk::Entry::builder()
-            .text(&current.name)
-            .max_length(48)
-            .activates_default(true)
-            .build();
-        let feedback =
-            label("This changes the profile name. Open streams keep their labels until restarted.");
-        body.append(&entry);
-        body.append(&feedback);
-        dialog.content_area().append(&body);
-        dialog.connect_response(move |dialog, response| {
-            if response == gtk::ResponseType::Accept {
-                if let Err(e) =
-                    profiles::with_store(|store| store.rename(&current.id, &entry.text()))
-                {
-                    feedback.set_text(&e.to_string());
-                    return;
-                }
-                if let Some(app) = window.application().and_downcast::<adw::Application>() {
-                    show(&app);
-                    window.close();
-                }
-            }
-            dialog.close();
-        });
-        dialog.present();
-    });
     let add = gtk::Button::from_icon_name("list-add-symbolic");
     add.set_tooltip_text(Some("Add device…"));
     add.add_css_class("flat");
@@ -680,10 +863,8 @@ pub fn show(app: &adw::Application) {
         capture.append(&control);
     }
     body.append(&capture);
-    pages.add_named(
-        &preferences(&device.id, &status, &devices, &advanced, &audio_settings),
-        Some("preferences"),
-    );
+    let prefs = preferences(&device, &status, &devices, &advanced, &audio_settings);
+    pages.add_named(&prefs.body, Some("preferences"));
 
     let compact = gtk::ToggleButton::new();
     compact.set_icon_name("view-restore-symbolic");
@@ -693,6 +874,19 @@ pub fn show(app: &adw::Application) {
     settings.set_icon_name("preferences-system-symbolic");
     settings.set_tooltip_text(Some("Preferences"));
     header.pack_end(&settings);
+    let open = settings.downgrade();
+    let (scope, tab) = (prefs.scope.downgrade(), prefs.device.downgrade());
+    rename.connect_clicked(move |_| {
+        if let (Some(open), Some(scope), Some(tab)) =
+            (open.upgrade(), scope.upgrade(), tab.upgrade())
+        {
+            scope.set_visible_child_name("device");
+            tab.set_visible_child_name("profile");
+            open.set_active(true);
+        }
+    });
+    let picker = devices.picker;
+    let slot = prefs.picker;
     let weak = win.downgrade();
     compact.connect_toggled(move |button| {
         let small = button.is_active();
@@ -713,6 +907,13 @@ pub fn show(app: &adw::Application) {
     settings.connect_toggled(move |button| {
         let open = button.is_active();
         compact.set_sensitive(!open);
+        if open {
+            picker_row.remove(&picker);
+            slot.append(&picker);
+        } else {
+            slot.remove(&picker);
+            picker_row.prepend(&picker);
+        }
         button.set_icon_name(if open {
             "go-previous-symbolic"
         } else {

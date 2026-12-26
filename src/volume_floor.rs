@@ -95,7 +95,6 @@ pub fn controls(id: &str, status: &gtk::Label, silence: mixer::Silence) -> (gtk:
     let info = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let notice = note("If the PC goes silent at zero, try Keep volume above 0.");
     info.append(&notice);
-    info.append(&note(NOTE));
     let global = note(
         "AUDIO_FLOOR in the shared env file controls all devices. Remove that line to choose per device.",
     );

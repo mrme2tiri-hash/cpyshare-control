@@ -4,6 +4,16 @@ I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop to
 
 ![cpyshare control with a demo device](docs/cpyshare-control.png)
 
+## Finding controls in 0.9.0
+
+On Linux, open **Preferences** in the main window. The back arrow returns to the session.
+
+- **Device settings** shows the selected device above **Profile**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
+- **General** holds app startup options, shared audio routes, extra tools and a searchable **Help** tab. Both audio tabs lead to the same PC bridge.
+- On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
+
+Select **?** beside a setting for an explanation. The FAQ works offline on both platforms.
+
 ## Install from GitHub
 
 Use a Linux desktop terminal as your regular user. If you use VSCodium through Flatpak, open a terminal on the host.
@@ -70,7 +80,7 @@ After updating and checking your cpyshare profiles, run `python3 tools/retire-ta
 
 ## Uninstall
 
-Open **Preferences → Extra → Copy uninstall command** on Linux. Paste into a terminal and close the app before pressing Enter. The copied command includes review of recorded packages by default. To remove an older unrecorded pavucontrol install, explicitly select **Include pavucontrol even without a record**. This option can remove a pre-existing copy.
+Open **General → Extra → Copy uninstall command** on Linux. Paste into a terminal and close the app before pressing Enter. The copied command includes review of recorded packages by default. To remove an older unrecorded pavucontrol install, explicitly select **Include pavucontrol even without a record**. This option can remove a pre-existing copy.
 
 For a manual app-only uninstall, close the control panel. In a desktop terminal, preview removal and then run the uninstaller as your regular user.
 
@@ -96,18 +106,18 @@ Run `python3 -I uninstall.py` to remove the app. Add `--purge` to **permanently 
 
 1. Authorize USB debugging with a data cable or enable **Wireless debugging** on Android 11 or later.
 2. Launch **cpyshare control**, select **Add device** and save the USB serial or the device’s wireless connection address.
-3. For wireless setup, use **Preferences → Pairing** to pair Android debugging and connect its current IP and port. See the [wireless setup guide](docs/audio-share.md#3-connect-the-device).
+3. For wireless setup, use **Device settings → Profile** to pair Android debugging and connect its current IP and port. See the [wireless setup guide](docs/audio-share.md#3-connect-the-device).
 4. Choose **Device screen ON** to keep using the physical display. Select **Start** to mirror.
 
 **Network safety.** USB has priority. Starting a mirror over USB also prepares legacy ADB port 5555 for automatic fallback. Legacy ADB is unencrypted. Only use it on a secure network you control. We strongly advise against using it on someone else’s Wi-Fi or on public or shared networks. Prefer Android Wireless debugging or USB.
 
-To forget a device, click the trash icon beside the device picker or choose **Preferences → Pairing → Remove selected device** and confirm. Removing the last profile returns you to the first-device screen. This stops its mirror and leaves Android’s ADB authorization intact. The app keeps a local recovery copy in `~/.config/cpyshare-control/devices.before-remove.json` until the next removal.
+To forget a device, click the trash icon beside the device picker or choose **Device settings → Profile → Remove selected device** and confirm. Removing the last profile returns you to the first-device screen. This stops its mirror and leaves Android’s ADB authorization intact. The app keeps a local recovery copy in `~/.config/cpyshare-control/devices.before-remove.json` until the next removal.
 
 ## Desktop startup and GNOME
 
-Under **Preferences → Extra**, choose either option independently. Both are off by default. If you have no saved devices, expand **Tools** below the welcome screen.
+Under **General → App**, choose either option independently. Both are off by default. If you have no saved devices, expand **Extra** below the welcome screen.
 
-- **Open app at login** opens the control panel when you sign in on an XDG autostart desktop. It leaves the separate **Preferences → Extra → Device to start at login** choice unchanged. Turn it off to remove the app’s login entry.
+- **Open app at login** opens the control panel when you sign in on an XDG autostart desktop. It leaves the separate **General → App → Device to start at login** choice unchanged. Turn it off to remove the app’s login entry.
 - **Install GNOME extension** adds a top-bar menu for your account. Choose **Open cpyshare control** to launch the app or focus its window. The installer uses the [bundled extension](packaging/gnome) and needs no root access. It selects the legacy loader for GNOME Shell 42–44 or the JavaScript module for 45–51.
 - If the menu does not appear, log out and back in. Choose **Enable GNOME extension** in Tools or turn on **cpyshare control** in the GNOME Extensions app. Make sure user extensions are enabled. Choose **Remove** in Tools to uninstall the shortcut. When upgrading from GNOME 44 to 45 or newer, remove and reinstall the extension to switch loaders.
 
@@ -115,9 +125,9 @@ The Linux uninstaller removes both managed desktop options. Other startup entrie
 
 ## Start mirroring when USB connects
 
-1. Select the device and open **Preferences → Pairing → Start on USB**. Turn it **ON** for that device. A saved USB serial or a paired companion identifies the device even without Wi-Fi. Unlock Android and authorize USB debugging first.
+1. Select the device and open **Device settings → Profile → Start on USB**. Turn it **ON** for that device. A saved USB serial or a paired companion identifies the device even without Wi-Fi. Unlock Android and authorize USB debugging first.
 2. To start only on a cable connection, set **Device to start at login** to **None** and save. **Open app at login** only opens the panel and can stay off.
-3. In **Preferences → Video**, choose **Fullscreen** if desired. It takes priority over Borderless. Keep **Video and input** on to see a window.
+3. In **Device settings → Video**, choose **Fullscreen** if desired. It takes priority over Borderless. Keep **Video and input** on to see a window.
 
 The per-device systemd user service checks for authorized USB connections during your graphical session, even with the panel closed. It also checks for an attached cable at sign-in and when you turn the option on. Startup uses the usual video and audio settings, including the saved Wi-Fi fallback. **Stop** keeps the session stopped until you reconnect the cable. Allow about two seconds between unplugging and reconnecting. Turning USB startup off leaves the current session alone. Removing the device or uninstalling the app removes its USB startup entry.
 
@@ -141,32 +151,32 @@ To apply your video settings, choose **Restart video** on Linux or **Restart scr
 
 New cpyshare-managed scrcpy streams use the saved device name and a Playback or Microphone label in compatible desktop mixers. Restart existing streams to refresh their names.
 
-Linux **Preferences → Audio → Audio volume and levels** and the paired Android **Audio** card show two live sliders and signal meters. **Device → PC** controls the selected scrcpy stream. **PC → device** controls the dedicated Audio Share output. Start the corresponding stream to activate its slider. Adjustments take effect without restarting the mirror or changing the PC master volume.
+Linux **Device settings → Audio** and the paired Android **Audio** card show two live sliders and signal meters. **Device → PC** controls the selected scrcpy stream. **PC → device** controls the dedicated Audio Share output. Start the corresponding stream to activate its slider. Adjustments take effect without restarting the mirror or changing the PC master volume.
 
 If Spotify is silent on the PC with duplication enabled, try **Duplicate audio OFF**. Android apps can exclude playback capture. [Audio setup and troubleshooting](docs/audio-share.md#hear-android-audio-on-the-pc)
 
 - **Cursor ON** captures the mouse and shows the Android pointer. Tap **Alt** or **Super** to release it. **OFF** keeps the pointer on Linux and allows clicks and drags in the mirror.
 - **Fullscreen** takes precedence over Borderless. On mixed desktops the video window prefers XWayland for fullscreen unless an SDL driver is explicitly selected. A single startup correction targets only that video's process. Native Wayland uses SDL fullscreen. Later manual fullscreen changes are left alone.
 - Video enablement, resolution, FPS and video bitrate are saved per device. Choose **Quality** on one device and **Latency** on another. Changing a video preset reopens only the selected managed video window. **Play audio**, **Duplicate audio**, audio bitrate and audio buffer are saved per device, as are window, cursor and screen preferences. Video presets leave playback settings alone. Existing shared values remain defaults until you change them for a device.
-- **Play audio** sends Android audio to the PC. **Preferences → Audio → Duplicate audio** defaults to ON for the original simultaneous playback mode on Android 13+. Saved choices are preserved. Choose OFF for PC-only output or Android 11–12. Microphone and webcam use separate services. Playback recovery keeps the video window open.
-- **Keep volume above 0** is an optional [workaround for devices that send silence at zero](docs/audio-dup-volume-zero.md). Set it per device in **Preferences → Audio** on Linux or **Audio** in the companion. It defaults to OFF. During duplication it sends one Volume Up press at zero, which can make the device audible. Leave it OFF if capture works at zero.
+- **Play audio** sends Android audio to the PC. **Device settings → Audio → Duplicate audio** defaults to ON for the original simultaneous playback mode on Android 13+. Saved choices are preserved. Choose OFF for PC-only output or Android 11–12. Microphone and webcam use separate services. Playback recovery keeps the video window open.
+- **Keep volume above 0** is an optional [workaround for devices that send silence at zero](docs/audio-dup-volume-zero.md). Set it per device in **Device settings → Audio** on Linux or **Audio** in the companion. It defaults to OFF. During duplication it sends one Volume Up press at zero, which can make the device audible. Leave it OFF if capture works at zero.
 - Linux can show **one volume reminder per device session**. It directs you to the muted PC control or suggests raising Android media volume if duplicated audio goes silent at zero. The reminder never changes your volume.
 
-## Direct audio, device names and pairing duration
+## Audio streaming, device names and pairing duration
 
-Install [one Android APK on Fire TV, phones and tablets](companion/tv/README.md). TV opens **Direct audio**, and phones and tablets open **PC controls**. Change the launch screen from Direct audio. Scan a one-use QR code with camera zoom, or [remember one Android receiver](companion/tv/README.md#remember-the-phone-for-later) for up to seven days. Android can [mix two sources or share with two listeners](companion/tv/README.md#use-two-devices). Play and pause in the Android media panel. Choose [Standard, Native mono, Compatibility or Cinema capture](companion/tv/README.md#test-capture-on-the-tv) before sharing. Switch playback presets, mix to mono or reduce isolated clicks while listening. [PC audio bridge](companion/tv/README.md#pc-audio-bridge) routes authorized TV audio to Android, PC speakers or both. Choose **Remember one phone until revoked** for repeat listening. With an Android 11+ TV you can also try **ADB audio → On this device** on the phone without a PC.
+Install [one Android APK on Fire TV, phones and tablets](companion/tv/README.md). TV opens **Audio streaming**, and phones and tablets open **Mirroring**. Change the launch screen from Audio streaming. Scan a one-use QR code with camera zoom, or [remember one Android receiver](companion/tv/README.md#remember-the-phone-for-later) for up to seven days. Android can [mix two sources or share with two listeners](companion/tv/README.md#use-two-devices). Play and pause in the Android media panel. Choose [Standard, Native mono, Compatibility or Cinema capture](companion/tv/README.md#test-capture-on-the-tv) before sharing. Switch playback presets, mix to mono or reduce isolated clicks while listening. [PC audio bridge](companion/tv/README.md#pc-audio-bridge) routes authorized TV audio to Android, PC speakers or both. Choose **Remember one phone until revoked** for repeat listening. With an Android 11+ TV you can also try **ADB audio → On this device** on the phone without a PC.
 
-Use **Direct audio** on Android to send permitted media to another Android device or to Linux over a trusted private network. On Linux, open **Preferences → Audio → Receive Android audio over Wi-Fi**. The first-run screen also has a receiver. The sender grants capture access and creates a single-use invitation. No PC is needed between Android devices.
+Use **Audio streaming** on Android to send permitted media to another Android device or to Linux over a trusted private network. On Linux, open **General → Audio → Receive Android audio over Wi-Fi**. The first-run screen also has a receiver. The sender grants capture access and creates a single-use invitation. No PC is needed between Android devices.
 
-Click **+** beside the device picker to add a device or the pencil to rename it. To reconnect the PC companion across sessions, set **Remember pairing (minutes)** before pairing. The default is session only. [Setup, security and test checklist](docs/direct-audio.md).
+Click **+** beside the device picker to add a device or the pencil to edit its name and connection in **Profile**. To reconnect the PC companion across sessions, set **Remember pairing (minutes)** before pairing. The default is session only. [Setup, security and test checklist](docs/direct-audio.md).
 
 ## Android companion
 
-**PC mirror** starts and stops the session. **Video** groups presets, window, input and video quality. **Audio** groups playback, duplication, Audio Share, live levels and both volume sliders. **Mic & camera** groups microphone and webcam controls. The separate audio and video editors save only the fields they display.
+**Mirroring controls** starts and stops the session. **Video** groups presets, window, input and video quality. **Audio** groups playback, duplication, Audio Share, live levels and both volume sliders. **Mic & camera** groups microphone and webcam controls. The separate audio and video editors save only the fields they display.
 
-In **Preferences → Pairing**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
+In **Device settings → Profile**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
-For PC audio, choose **Preferences → Audio → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear. **Audio Share** appears in Android’s media controls. **Pause** keeps the link open, **Play** resumes live audio, and **Stop audio** closes the receiver.
+For PC audio, choose **Device settings → Audio → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, turn on **PC → device** and select **cpyshare Speakers** for the app you want to hear. **Audio Share** appears in Android’s media controls. **Pause** keeps the link open, **Play** resumes live audio, and **Stop audio** closes the receiver.
 
 [Companion, Audio Share and troubleshooting guide](docs/audio-share.md)
 
