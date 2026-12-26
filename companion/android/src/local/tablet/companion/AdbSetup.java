@@ -43,6 +43,7 @@ final class AdbSetup {
         form.addView(hint);
         pair = action("Pair with code", v -> pairing());
         port = input(form, "Connection port", InputType.TYPE_CLASS_NUMBER);
+        action("Test connection", v -> testConnection());
         enable = action("Enable legacy port 5555", v -> confirm(true));
         disable = action("Disable legacy ADB", v -> confirm(false));
         duplicate = new CheckBox(a);
@@ -192,6 +193,28 @@ final class AdbSetup {
             return "Pairing failed. Check the pairing port and get a fresh code."
                     + (target == null ? " If local access is blocked, pair from the listening device." : "");
         } finally { java.util.Arrays.fill(secret, (byte)0); }
+    }
+
+    private void testConnection() {
+        if (busy) return;
+        String target = address();
+        int number = connectionPort(target);
+        if (number < 0) return;
+        boolean secure = wireless.isChecked();
+        update(true, "Checking ADB authorization…");
+        new Thread(() -> {
+            String result;
+            try (java.net.Socket socket = new java.net.Socket();
+                 com.tananaev.adblib.AdbConnection adb = LocalAdb.connect(activity, target, socket, number, secure)) {
+                result = "ADB connected on port " + number + ". No audio started.";
+            } catch (Exception | LinkageError failure) {
+                result = "Port " + number + " · " + failure.getClass().getSimpleName()
+                        + (secure ? ". Check IP address & port on the main Wireless debugging screen. Pair again if the key changed."
+                        : ". Check debugging and approve this device.");
+            }
+            String message = result;
+            activity.runOnUiThread(() -> update(false, message));
+        }, "adb-check").start();
     }
 
     private void confirm(boolean on) {

@@ -729,7 +729,10 @@ public final class DirectAudioActivity extends Activity {
         } catch (RuntimeException unavailable) { /* Fire OS may omit this API. */ }
     }
 
+    private String pendingWireless;
+
     private void start(Intent intent) {
+        pendingWireless = intent.getBooleanExtra("adbWireless", false) ? intent.getStringExtra("tvAddress") : null;
         warning = "";
         try { startForegroundService(intent); }
         catch (RuntimeException e) { warning = "Android declined to start direct audio."; }
@@ -831,6 +834,15 @@ public final class DirectAudioActivity extends Activity {
             if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";
             if (active && !DirectAudioService.notice.isEmpty()) value += "\n" + DirectAudioService.notice;
             if (!value.contentEquals(status.getText())) status.setText(value);
+            if (pendingWireless != null && live != 0) pendingWireless = null;
+            if (pendingWireless != null && !active && (value.startsWith("Wireless ADB failed")
+                    || value.startsWith("ADB connected") || value.equals("Connection timed out."))) {
+                String address = pendingWireless;
+                pendingWireless = null;
+                new AlertDialog.Builder(DirectAudioActivity.this).setTitle("Could not start listening")
+                        .setMessage(value).setPositiveButton("Review connection", (d,i) -> localAdb(address))
+                        .setNegativeButton("Close", null).show();
+            }
             boolean changed = (stop.getVisibility() == View.VISIBLE) != active;
             stop.setVisibility(active ? View.VISIBLE : View.GONE);
             caption(stop, listening ? (live == 3 ? "Stop both" : "Stop") : "Stop sharing");

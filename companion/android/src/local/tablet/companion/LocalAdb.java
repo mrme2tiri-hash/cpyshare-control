@@ -97,7 +97,7 @@ final class LocalAdb {
         } catch (IOException unavailable) { return false; }
     }
 
-    private static AdbConnection connect(Context c, String host, Socket socket, int port, boolean wireless)
+    static AdbConnection connect(Context c, String host, Socket socket, int port, boolean wireless)
             throws Exception {
         if (port < 1024 || port > 65535) throw new IOException("Invalid ADB port");
         socket.connect(new InetSocketAddress(target(host), port), 5000);
@@ -120,9 +120,13 @@ final class LocalAdb {
     // restart adbd before the reply arrives. Check the port independently.
     static void configure(Context c, String host, int port, boolean wireless, boolean enable) throws Exception {
         try (Socket socket = new Socket();
-             AdbConnection adb = connect(c, host, socket, port, wireless);
-             AdbStream request = adb.open(enable ? "tcpip:5555" : "usb:")) {
-            try { request.read(); } catch (IOException disconnected) { }
+             AdbConnection adb = connect(c, host, socket, port, wireless)) {
+            AdbStream request = adb.open(enable ? "tcpip:5555" : "usb:");
+            try { request.read(); }
+            finally {
+                // A restart may close the transport before the final CLSE.
+                try { request.close(); } catch (IOException disconnected) { }
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-# cpyshare control 0.9.4 · Android audio streaming
+# cpyshare control 0.9.4.1 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.4 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.4.1 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.9.4.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.9.4.1.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.9.4 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.4.1 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -124,8 +124,8 @@ For normal sharing, use **Share → Android capture**. For ADB audio the sharing
 1. Open **Audio streaming → Share → ADB audio**. If Developer options are hidden, open **Settings → About** and select Build number or the device name seven times. Menu names vary by manufacturer.
 2. In Developer options enable **Wireless debugging** if available. Use a private network you trust. Debugging gives the paired client broad access. Only pair your own devices.
 3. Choose where to run the client. On a separate listening device open **Listen → ADB audio → On this device** and enter the sharing device’s private IPv4 address. You can also scan **Show address QR**, which supplies only the address. To manage the sharing device locally, choose **Share → ADB audio → Manage ADB ports** on it.
-4. Choose **Wireless debugging · encrypted → Pair with code**. On the sharing device, select **Pair device with pairing code** in system settings. Leave this screen open. Enter the temporary pairing port and all six digits, including any leading zero. For setup on one screen use split screen or **Use notification** and reply with the port, a space and the code within two minutes. If local access is blocked, pair from the listening device.
-5. After pairing, enter the **connection port** beside **IP address & port** on the main Wireless debugging screen. Choose **Listen** on the listening device or **Save port** for local capture. Check this port again if the network or device restarts.
+4. Choose **Wireless debugging · encrypted → Pair with code**. On the sharing device, select **Pair device with pairing code** in system settings. Leave this screen open. Enter the temporary pairing port and all six digits, including any leading zero. For setup on one screen use split screen or **Use notification**, expand **Pair this device** in the notification shade and reply with the port, a space and the code within two minutes. If local access is blocked, pair from the listening device.
+5. After pairing, enter the **connection port** beside **IP address & port** on the main Wireless debugging screen. Choose **Test connection** to check ADB authorization without starting audio. If it succeeds, choose **Listen** on the listening device or **Save port** for local capture. Check this port again if the network or device restarts.
 
 Each installation has its own ADB identity. Pairing one client does not grant another installation access. The companion retains its key through in-place updates. The pairing code is never saved by the app. Android uses separate self-signed certificates for pairing and connections. The first encrypted connection trusts the address you entered and saves the daemon’s public key. If that key changes, pair again. Use Developer options to revoke authorization. Forgetting the last address only removes the connection shortcut.
 

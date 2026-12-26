@@ -28,7 +28,15 @@ public class WirelessTest {
         Context c = RuntimeEnvironment.getApplication();
         LocalAdb.identity(c);
         SSLContext server = SSLContext.getInstance("TLSv1.3", Conscrypt.newProvider());
-        server.init(WirelessAdb.keys(c), new TrustManager[]{new X509TrustManager() {
+        X509KeyManager client = (X509KeyManager) WirelessAdb.keys(c)[0];
+        assertEquals("adb", client.chooseClientAlias(new String[]{"RSA"},
+                new java.security.Principal[]{new javax.security.auth.x500.X500Principal("CN=other")}, null));
+        java.security.KeyStore store = java.security.KeyStore.getInstance("PKCS12");
+        store.load(null);
+        store.setKeyEntry("peer", client.getPrivateKey("adb"), new char[0], client.getCertificateChain("adb"));
+        KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        managers.init(store, new char[0]);
+        server.init(managers.getKeyManagers(), new TrustManager[]{new X509TrustManager() {
             public void checkClientTrusted(X509Certificate[] chain, String type) { assertTrue(chain.length > 0); }
             public void checkServerTrusted(X509Certificate[] chain, String type) { fail(); }
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }

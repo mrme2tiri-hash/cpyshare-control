@@ -15,9 +15,15 @@ public final class PairReply extends BroadcastReceiver {
     static void prepare(Activity activity, TextView status) {
         NotificationManager manager = activity.getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Wireless debugging setup",
-                NotificationManager.IMPORTANCE_DEFAULT));
+                NotificationManager.IMPORTANCE_HIGH));
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHANNEL).getImportance() == 0) {
-            status.setText("Notifications are disabled. Use split screen or pair from the listening device.");
+            new AlertDialog.Builder(activity).setTitle("Allow pairing notifications")
+                    .setMessage("Enable notifications for cpyshare and Wireless debugging setup, then tap Use notification again.")
+                    .setPositiveButton("Notification settings", (d, i) -> {
+                        try { activity.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName())); }
+                        catch (RuntimeException missing) { status.setText("Open app notification settings manually."); }
+                    }).setNegativeButton("Cancel", null).show();
             return;
         }
         Intent intent = new Intent(activity, PairReply.class)
@@ -30,10 +36,19 @@ public final class PairReply extends BroadcastReceiver {
                 android.R.drawable.ic_lock_lock, "Enter port and code", reply).addRemoteInput(input);
         if (Build.VERSION.SDK_INT >= 31) action.setAuthenticationRequired(true);
         manager.notify(ID, notification(activity, "Choose Pair device with pairing code, then reply with the pairing port and six digits separated by a space.")
-                .setTimeoutAfter(120000).addAction(action.build()).build());
+                .setOngoing(true).setTimeoutAfter(120000).addAction(action.build()).build());
         status.setText("Reply to the pairing notification within two minutes. Then enter the connection port.");
-        try { activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
-        catch (RuntimeException missing) { status.setText("Open Wireless debugging and reply to the notification."); }
+        new AlertDialog.Builder(activity).setTitle("Check the notification shade")
+                .setMessage("Pull down and expand Pair this device. In Developer options open Wireless debugging → Pair device with pairing code. Keep that screen open and reply with the pairing port and code within two minutes.")
+                .setPositiveButton("Developer options", (d,i) -> {
+                    try { activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }
+                    catch (RuntimeException missing) { status.setText("Open Wireless debugging and reply to the notification."); }
+                }).setNeutralButton("Notification settings", (d,i) -> {
+                    try { activity.startActivity(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.getPackageName())
+                            .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)); }
+                    catch (RuntimeException missing) { status.setText("Check app notification settings."); }
+                }).setNegativeButton("Cancel", (d,i) -> manager.cancel(ID)).show();
     }
 
     private static Notification.Builder notification(Context c, String text) {

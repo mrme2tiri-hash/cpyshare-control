@@ -71,13 +71,26 @@ final class WirelessAdb {
         cert.setNotAfter(new Date(4102444800000L));
         cert.setPublicKey(pub);
         cert.setSignatureAlgorithm("SHA256withRSA");
-        KeyStore store = KeyStore.getInstance("PKCS12");
-        store.load(null);
-        char[] pass = new char[0];
-        store.setKeyEntry("adb", key, pass, new X509Certificate[]{cert.generate(key)});
-        KeyManagerFactory managers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        managers.init(store, pass);
-        return managers.getKeyManagers();
+        X509Certificate certificate = cert.generate(key);
+        // adbd identifies clients by their RSA public key. Its issuer hints
+        // need not match the subject of our self-signed client certificate.
+        return new KeyManager[]{new X509ExtendedKeyManager() {
+            public String[] getClientAliases(String type, Principal[] issuers) {
+                return "RSA".equals(type) ? new String[]{"adb"} : null;
+            }
+            public String chooseClientAlias(String[] types, Principal[] issuers, Socket socket) {
+                return Arrays.asList(types).contains("RSA") ? "adb" : null;
+            }
+            public String chooseEngineClientAlias(String[] types, Principal[] issuers, SSLEngine engine) {
+                return chooseClientAlias(types, issuers, null);
+            }
+            public String[] getServerAliases(String type, Principal[] issuers) { return null; }
+            public String chooseServerAlias(String type, Principal[] issuers, Socket socket) { return null; }
+            public PrivateKey getPrivateKey(String alias) { return "adb".equals(alias) ? key : null; }
+            public X509Certificate[] getCertificateChain(String alias) {
+                return "adb".equals(alias) ? new X509Certificate[]{certificate} : null;
+            }
+        }};
     }
 
     private static String pin(X509Certificate cert) throws CertificateException {

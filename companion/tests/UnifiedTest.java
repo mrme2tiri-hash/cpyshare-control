@@ -27,6 +27,25 @@ public class UnifiedTest {
         return null;
     }
 
+    @Test public void pairingReplyIsPostedBeforeOpeningSettings() {
+        try (ActivityController<Activity> screen = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity view = screen.get();
+            android.app.NotificationManager manager = view.getSystemService(android.app.NotificationManager.class);
+            Shadows.shadowOf(manager).setNotificationsEnabled(true);
+            PairReply.prepare(view, new TextView(view));
+            android.app.Notification notification = Shadows.shadowOf(manager).getNotification(49);
+            assertNotNull(notification);
+            assertTrue((notification.flags & android.app.Notification.FLAG_ONGOING_EVENT) != 0);
+            assertEquals(1, notification.actions[0].getRemoteInputs().length);
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertNull(Shadows.shadowOf(view).getNextStartedActivity());
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+                    Shadows.shadowOf(view).getNextStartedActivity().getAction());
+        }
+    }
+
     @Test public void wirelessAndLegacyInputsAreDistinct() throws Exception {
         assertTrue(WirelessAdb.validCode("012345"));
         for (String invalid : new String[]{"12345", "1234567", "12 345", "12345x"})

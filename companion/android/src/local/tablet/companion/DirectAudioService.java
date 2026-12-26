@@ -391,6 +391,7 @@ public final class DirectAudioService extends Service {
         new Thread(() -> {
             audioPriority();
             String result = "Stream ended.";
+            boolean[] authorized = {false};
             try {
                 AudioInvite saved = reconnect ? AudioPair.load(this, send) : null;
                 if (send) sendAudio(peer, minutes, saved);
@@ -400,6 +401,7 @@ public final class DirectAudioService extends Service {
                         if (!stopped && !peer.closed)
                             LocalAdb.listen(this, tv, socket, intent.getIntExtra("adbPort", 5555),
                                     intent.getBooleanExtra("adbWireless", false), duplicate, (input, adb) -> {
+                                authorized[0] = true;
                                 peer.adb = adb;
                                 playPcm(peer, input);
                             });
@@ -416,7 +418,8 @@ public final class DirectAudioService extends Service {
             } catch (Exception error) {
                 result = peer.connected ? "Device disconnected."
                         : tv != null && intent.getBooleanExtra("adbWireless", false)
-                        ? "Wireless debugging failed. Check the connection port. If the device restarted or its key changed, pair again."
+                        ? (authorized[0] ? "ADB connected but audio stopped. " : "Wireless ADB failed. Use Test connection and check the connection port. ")
+                                + error.getClass().getSimpleName()
                         : duplicate ? "Sharing device speakers require Android 13+, an updated bridge and an app that allows capture."
                         : tv != null ? "Wake the sharing device, check the ADB port and approve this device. Android 11+ required."
                         : bridge ? "Check that the PC is signed in, the sharing device is awake and both addresses are unchanged."
