@@ -26,3 +26,30 @@ class TestRelay(unittest.TestCase):
         for bad in (self.header(44100), b"X"*256, b"RIFFxxxxWAVEdataxxxx"):
             with self.assertRaises(ValueError):
                 self.chunks([bad, b""])
+
+    def test_only_delegated_route_reads_speaker_choice(self):
+        peer = Mock()
+        self.assertFalse(relay.speakers(peer, "phone"))
+        self.assertTrue(relay.speakers(peer, "both"))
+        peer.recv.assert_not_called()
+        peer.recv.side_effect = [b"\x00", b"\x01", b"\x02", b""]
+        self.assertFalse(relay.speakers(peer, "ask"))
+        self.assertTrue(relay.speakers(peer, "ask"))
+        with self.assertRaises(ValueError):
+            relay.speakers(peer, "ask")
+        with self.assertRaises(ConnectionError):
+            relay.speakers(peer, "ask")
+
+    def test_audio_only_routes(self):
+        for local in (True, False):
+            args = relay.command("scrcpy", "fixture", local)
+            for flag in ("--no-control", "--no-video", "--audio-source=output",
+                         "--audio-codec=raw", "--require-audio"):
+                self.assertIn(flag, args)
+            self.assertEqual(local, "--audio-buffer=150" in args)
+            self.assertNotEqual(local, "--no-playback" in args)
+
+    def test_lan_only(self):
+        self.assertTrue(relay.private("172.16.0.1"))
+        for addr in ("127.0.0.1", "0.0.0.0", "172.32.0.1", "8.8.8.8"):
+            self.assertFalse(relay.private(addr))

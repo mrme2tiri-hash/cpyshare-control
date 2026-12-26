@@ -1,6 +1,6 @@
-# Direct audio and remembered pairing · 0.6.4 test build
+# Direct audio and remembered pairing · 0.7.0 test build
 
-See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes, listening presets, crackling checks and an optional Linux-assisted ADB relay.
+See the [Fire TV guide](../companion/tv/README.md) for Direct audio and PC controls, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
 ## Choose the connection
 

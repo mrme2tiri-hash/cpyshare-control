@@ -11,7 +11,7 @@ Use **only your own secure, private network**. Legacy ADB on port 5555 is unencr
 ## Setup on the phone
 
 1. Stop other captures, including **Direct audio**, before starting. Install [Termux from F-Droid](https://f-droid.org/packages/com.termux/) on the phone or tablet. Leave USB and wireless debugging off on the phone.
-2. In cpyshare control 0.6.4 open **Direct audio → Receive from Android → Fire TV audio via Termux**. In Simple mode use **Receive from Android** directly. Tap **Copy setup command**, paste into Termux and press Enter. Alternatively, run the following in Termux without upgrading cpyshare.
+2. In cpyshare control 0.7.0 open **Direct audio → Receive from Android → Fire TV audio via Termux**. Tap **Copy setup command**, paste into Termux and press Enter. Alternatively, run the following in Termux without upgrading cpyshare.
 
 ```bash
 pkg update && pkg upgrade && pkg install x11-repo && pkg update && pkg upgrade && pkg install android-tools pulseaudio scrcpy

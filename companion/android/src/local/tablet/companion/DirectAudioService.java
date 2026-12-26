@@ -237,7 +237,7 @@ public final class DirectAudioService extends Service {
                 else {
                     AudioInvite code = reconnect ? saved : new AudioInvite(intent.getStringExtra("invite"));
                     if (code.minutes != minutes) throw new IOException("Unexpected pairing request");
-                    receiveAudio(peer, code, reconnect);
+                    receiveAudio(peer, code, reconnect, intent.getBooleanExtra("pcSpeakers", false));
                 }
             } catch (SocketTimeoutException timeout) {
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
@@ -435,7 +435,7 @@ public final class DirectAudioService extends Service {
         }
     }
 
-    private void receiveAudio(Peer peer, AudioInvite invite, boolean reconnect) throws Exception {
+    private void receiveAudio(Peer peer, AudioInvite invite, boolean reconnect, boolean speakers) throws Exception {
         try (SSLSocket client = (SSLSocket)Link.socket(invite.pin)) {
             peer.connection = client;
             if (stopped || peer.closed) return;
@@ -445,6 +445,7 @@ public final class DirectAudioService extends Service {
             client.startHandshake();
             if (reconnect && AudioPair.expiry(this, false) == 0) throw new IOException("Expired");
             client.getOutputStream().write(invite.request());
+            if (invite.bridge) client.getOutputStream().write(speakers ? 1 : 0);
             DataInputStream input = new DataInputStream(client.getInputStream());
             if (invite.minutes > 0) {
                 if (input.readInt() != 0x50414952) throw new IOException("Missing pairing response");

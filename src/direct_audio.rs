@@ -110,3 +110,188 @@ pub fn receiver() -> gtk::Expander {
     });
     panel
 }
+
+fn helper() -> Command {
+    Command::new(glib::home_dir().join(".local/bin/cpyshare-bridge"))
+}
+
+#[derive(serde::Deserialize)]
+struct Sources {
+    devices: Vec<String>,
+    addresses: Vec<String>,
+}
+
+pub fn bridge() -> gtk::Expander {
+    let panel = gtk::Expander::new(Some("PC audio bridge"));
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    panel.set_child(Some(&body));
+    let hint = gtk::Label::builder().wrap(true).xalign(0.).label(
+        "Wake your TV or Android device and authorize ADB. Stop other captures of this source first. The TV may mute. ADB on port 5555 is unencrypted. Use only a private network you trust. Keep this window open.").build();
+    body.append(&hint);
+    let form = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    body.append(&form);
+    let refresh = gtk::Button::with_label("Refresh authorized ADB sources");
+    let source = gtk::ComboBoxText::new();
+    let route = gtk::ComboBoxText::new();
+    for (id, name) in [
+        ("ask", "Let Android choose speakers"),
+        ("phone", "Android only"),
+        ("both", "Android + PC speakers"),
+        ("pc", "PC speakers only"),
+    ] {
+        route.append(Some(id), name);
+    }
+    route.set_active(Some(0));
+    let ip = gtk::Entry::builder()
+        .placeholder_text("PC LAN IPv4 address")
+        .build();
+    let address = ip.clone();
+    route.connect_changed(move |r| address.set_sensitive(r.active_id().as_deref() != Some("pc")));
+    form.append(&refresh);
+    form.append(&source);
+    form.append(&route);
+    form.append(&gtk::Label::new(Some("PC address for Android listeners")));
+    form.append(&ip);
+    let status = gtk::Label::builder().wrap(true).xalign(0.).build();
+    let start = gtk::Button::with_label("Start bridge");
+    body.append(&start);
+    body.append(&status);
+    let qr = gtk::Picture::new();
+    let copy = gtk::Button::with_label("Copy private invite");
+    copy.set_visible(false);
+    body.append(&qr);
+    body.append(&copy);
+    let secret = Rc::new(RefCell::new(String::new()));
+    let value = secret.clone();
+    copy.connect_clicked(move |b| b.clipboard().set_text(&value.borrow()));
+
+    let fields = (
+        source.clone(),
+        ip.clone(),
+        status.clone(),
+        start.downgrade(),
+    );
+    refresh.connect_clicked(move |b| {
+        let (source, ip, status, start) = fields.clone();
+        let button = b.clone();
+        button.set_sensitive(false);
+        if let Some(s) = start.upgrade() {
+            s.set_sensitive(false);
+        }
+        status.set_text("Checking ADB…");
+        glib::spawn_future_local(async move {
+            let result = gtk::gio::spawn_blocking(|| {
+                let out = helper().arg("--list").output().ok()?;
+                serde_json::from_slice::<Sources>(&out.stdout).ok()
+            })
+            .await;
+            button.set_sensitive(true);
+            if let Some(s) = start.upgrade() {
+                s.set_sensitive(true);
+            }
+            let previous = source.active_text();
+            source.remove_all();
+            if let Ok(Some(list)) = result {
+                for serial in &list.devices {
+                    source.append(Some(serial), serial);
+                }
+                if list.devices.len() == 1 {
+                    source.set_active(Some(0));
+                } else {
+                    source.set_active_id(previous.as_deref());
+                }
+                if ip.text().is_empty()
+                    && let Some(addr) = list.addresses.first()
+                {
+                    ip.set_text(addr);
+                }
+                status.set_text(if list.devices.is_empty() {
+                    "No authorized source. Connect with adb, then refresh."
+                } else {
+                    "Select the source and verify the PC address."
+                });
+            } else {
+                status.set_text("Check adb and reinstall the bridge with ./install.sh.");
+            }
+        });
+    });
+    let initial = refresh.downgrade();
+    panel.connect_expanded_notify(move |p| {
+        if p.is_expanded()
+            && let Some(b) = initial.upgrade()
+            && b.is_sensitive()
+        {
+            b.emit_clicked();
+        }
+    });
+    // Closing stdin asks the helper to release only its own scrcpy process.
+    let pipe = Rc::new(RefCell::new(None::<std::process::ChildStdin>));
+    start.connect_clicked(move |b| {
+        if pipe.borrow_mut().take().is_some(){
+            b.set_sensitive(false);
+            status.set_text("Stopping…");
+            return;
+        }
+        let Some(serial)=source.active_text() else {status.set_text("Select an authorized source first."); return;};
+        let Ok(mut child)=helper().arg("--gui").arg(format!("--serial={serial}"))
+            .arg(format!("--route={}",route.active_id().unwrap()))
+            .arg(format!("--bind={}",ip.text().trim()))
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() else {
+            status.set_text("Install the bridge with ./install.sh.");return;
+        };
+        *pipe.borrow_mut()=child.stdin.take();
+        form.set_sensitive(false);
+        b.set_label("Stop bridge");
+        status.set_text("Checking source…");
+        let (tx,rx)=std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+                if tx.send(line).is_err(){break;}
+            }
+            let _=child.wait();
+        });
+        let weak=b.downgrade();
+        let (pipe,status,form,secret,qr,copy)=(Rc::downgrade(&pipe),status.clone(),form.clone(),secret.clone(),qr.clone(),copy.clone());
+        let mut failed=false;
+        glib::timeout_add_local(Duration::from_millis(150),move ||{
+            let (Some(b),Some(pipe))=(weak.upgrade(),pipe.upgrade()) else {return glib::ControlFlow::Break;};
+            let clear=||{
+                secret.borrow_mut().clear();
+                copy.set_visible(false);
+                qr.set_pixbuf(None);
+            };
+            loop {
+                match rx.try_recv(){
+                    Ok(line) if line.starts_with("cpy1/") || line.starts_with("cpyb/")=>{
+                        *secret.borrow_mut()=line;
+                        copy.set_visible(true);
+                        status.set_text("In Direct audio, scan or paste this private invite within two minutes and tap Listen.");
+                    }
+                    Ok(line) if line.starts_with("QR ")=>{
+                        let loader=gtk::gdk_pixbuf::PixbufLoader::new();
+                        if loader.write(&glib::base64_decode(&line[3..])).is_ok() && loader.close().is_ok(){
+                            qr.set_pixbuf(loader.pixbuf().as_ref());
+                        }
+                    }
+                    Ok(line) if line.starts_with("Playing ") || line.starts_with("Error ")=>{
+                        clear();
+                        failed=line.starts_with("Error ");
+                        status.set_text(&line);
+                    }
+                    Ok(_)=>(),
+                    Err(std::sync::mpsc::TryRecvError::Empty)=>return glib::ControlFlow::Continue,
+                    Err(_)=>{
+                        clear();
+                        pipe.borrow_mut().take();
+                        form.set_sensitive(true);
+                        b.set_sensitive(true);
+                        b.set_label("Start bridge");
+                        if !failed {status.set_text("Bridge ended.");}
+                        return glib::ControlFlow::Break;
+                    }
+                }
+            }
+        });
+    });
+    panel
+}

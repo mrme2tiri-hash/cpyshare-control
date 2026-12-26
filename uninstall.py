@@ -12,7 +12,7 @@ import sys
 
 GNOME_UUID = "panel@cpyshare-control.local"
 BINARIES = (
-    "cpyshare-control", "cpyshare-companion", "cpyshare-control-doctor",
+    "cpyshare-control", "cpyshare-bridge", "cpyshare-companion", "cpyshare-control-doctor",
     "cpyshare-mic-instance", "cpyshare-mic-sidecar", "cpyshare-webcam-instance",
     "cpyshare-webcam-sidecar", "cpyshare-webcam-settings", "cpyshare-webcam-output",
     "cpyshare-audio-share", "cpyshare-uninstall",

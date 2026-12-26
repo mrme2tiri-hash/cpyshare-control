@@ -11,6 +11,7 @@ final class AudioInvite {
             "cpy1/([0-9.]{7,15})/([1-9][0-9]{3,4})/([a-f0-9]{64})/([a-f0-9]{32})");
     final InetAddress address;
     final int port, minutes;
+    final boolean bridge;
     final String pin, secret;
 
     byte[] request() {
@@ -20,6 +21,8 @@ final class AudioInvite {
 
     AudioInvite(String value) throws IOException {
         String code = value.trim();
+        bridge = code.startsWith("cpyb/");
+        if (bridge) code = "cpy1/" + code.substring(5);
         if (code.startsWith("cpy2/")) {
             String[] fields = code.split("/", 3);
             if (fields.length != 3 || !fields[1].matches("60|1440|10080"))

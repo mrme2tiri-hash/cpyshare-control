@@ -1,6 +1,6 @@
-# cpyshare control 0.6.4 · Fire TV and Android
+# cpyshare control 0.7.0 · Fire TV and Android
 
-Use the **same APK on both devices**. The first launch opens Simple mode on Fire TV and Android TV, and Advanced mode on phones and tablets. Switch with **Advanced** or **Switch to Simple mode**. Each device remembers its own choice. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
+Use the **same APK on both devices**. TVs open **Direct audio** by default. Phones and tablets open **PC controls**. Tap the other screen’s name to switch. In Direct audio, change **Open Direct audio at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
 ## Upgrade
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.4 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.7.0 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.6.4.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.7.0.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the phone for later
 
-1. Install 0.6.4 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.7.0 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the phone scan the new code, tap **Listen** and confirm **Save and listen**. This saves one sender on the phone and one receiver on the TV. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the TV and approve Android’s capture request. On the phone tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Forget receiver** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -111,7 +111,17 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 On the phone select **Direct audio → Receive from Android → Fire TV audio via Termux**. The [Termux guide](../../docs/termux-audio.md) explains how to play audio directly on your phone via an authorized Fire TV running Android 11 or later. Leave the direct stream stopped. Only use legacy ADB on a private network you control. The TV can mute its speakers. App-specific restrictions may still apply.
 
-## Optional Linux-assisted ADB fallback
+## PC audio bridge
+
+This route uses scrcpy on Linux to capture one authorized Android 11+ source. The TV needs no companion APK. Its speakers may mute. The bridge sends only this source, leaving the PC desktop mix and Audio Share settings alone.
+
+1. Wake and unlock the TV. Stop any previous scrcpy capture of that source. On trusted private Wi-Fi, connect with `adb connect TV_IP:5555`, approve on the TV and verify `adb devices` shows **device**. Legacy ADB traffic is unencrypted.
+2. Install `qrencode` for QR display (`sudo dnf install qrencode` on Fedora), or copy the private invite. In Linux open **Preferences → Share → PC audio bridge**. Select the authorized source. Verify the PC address is on the phone’s LAN. Allow the phone to reach the invite’s TCP port through the PC firewall.
+3. Choose **PC speakers only** for local playback without a listener. **Android only** and **Android + PC speakers** fix the destination on Linux. **Let Android choose speakers** lets the listener decide at connection time. Select **Start bridge** and leave this window open.
+4. For Android playback open **Direct audio** on the phone. Scan or paste the invitation and tap **Listen** within two minutes. A single listener gets a pinned TLS stream. Anyone with the invitation and network access can claim it first, so keep it private.
+5. Use **Stop bridge** when finished. Disconnect ADB and disable TV debugging when no longer needed.
+
+### Terminal alternative
 
 Use this only with an already authorized TV running Android 11 or later that supports scrcpy audio. This manual path does not run the TV companion. Linux runs scrcpy and forwards audio to your phone. The TV can mute its local output. Stop previous capture and mirrors first. Do not use this for protected content that prevents capture.
 

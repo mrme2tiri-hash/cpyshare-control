@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Manually relay one authorized scrcpy audio source to one direct-audio receiver."""
 import argparse
+import base64
+import json
+import threading
 import contextlib
 import hmac
 import ipaddress
@@ -17,8 +20,13 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from companion import connect
+if Path(__file__).name == "cpyshare-bridge":
+    import runpy
+    from types import SimpleNamespace
+    connect = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("cpyshare-companion"))))
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from companion import connect
 
 
 def frames(fd, process):
@@ -72,7 +80,24 @@ def frames(fd, process):
             yield pcm[:whole]
 
 
-def relay(client, serial, executable):
+def command(executable, serial, speakers):
+    return [executable, "-s", serial, "--no-video", "--no-control",
+            "--audio-source=output", "--audio-codec=raw", "--require-audio",
+            "--window-title=cpyshare PC audio bridge",
+            "--audio-buffer=150" if speakers else "--no-playback"]
+
+
+def stop(proc):
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def relay(client, serial, executable, also_pc=False):
     # A FIFO carries only live samples. Keep one writer open during startup
     # so the first read cannot return EOF before scrcpy opens the pipe.
     with tempfile.TemporaryDirectory(prefix="cpyshare-live-") as directory:
@@ -82,10 +107,10 @@ def relay(client, serial, executable):
             fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
             stack.callback(os.close, fd)
             stack.callback(os.close, os.open(fifo, os.O_WRONLY))
-            proc = subprocess.Popen([executable, "-s", serial, "--no-video", "--no-control",
-                "--no-playback", "--audio-source=output", "--audio-codec=raw",
-                "--record-format=wav", "--record=" + str(fifo)], stdin=subprocess.DEVNULL,
-                start_new_session=True, env={**os.environ, "SDL_VIDEODRIVER": "dummy"})
+            proc = subprocess.Popen(command(executable, serial, also_pc) +
+                ["--record-format=wav", "--record=" + str(fifo)], stdin=subprocess.DEVNULL,
+                stdout=sys.stderr, start_new_session=True,
+                env=os.environ if also_pc else {**os.environ, "SDL_VIDEODRIVER": "dummy"})
             try:
                 first = True
                 client.settimeout(4)
@@ -94,16 +119,10 @@ def relay(client, serial, executable):
                     if first:
                         client.sendall(b"PCM1")
                         first = False
-                        print("Sending stereo audio. Press Ctrl+C to stop.", flush=True)
+                        print("Sending stereo audio.", flush=True)
                     client.sendall(chunk)
             finally:
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait()
+                stop(proc)
 
 
 def accept(listener, tls, secret):
@@ -130,42 +149,91 @@ def accept(listener, tls, secret):
     raise RuntimeError("The invitation expired or too many clients failed authentication.")
 
 
+def private(value):
+    addr = ipaddress.IPv4Address(value)
+    return any(addr in ipaddress.ip_network(net) for net in
+               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def speakers(peer, route):
+    if route != "ask":
+        return route == "both"
+    choice = connect.receive(peer, 1)
+    if choice not in (bytes([0]), bytes([1])):
+        raise ValueError("Invalid speaker selection.")
+    return bool(choice[0])
+
+
+def watch_window():
+    os.read(0, 1)
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serial", required=True, help="exact already-authorized TV from adb devices")
-    parser.add_argument("--bind", required=True, help="Linux PC's private LAN IPv4 address")
+    parser.add_argument("--serial", help="exact already-authorized TV from adb devices")
+    parser.add_argument("--bind", help="Linux PC's private LAN IPv4 address")
+    parser.add_argument("--route", choices=["ask", "phone", "both", "pc"], default="phone")
+    parser.add_argument("--gui", action="store_true")
+    parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
-    addr = ipaddress.IPv4Address(args.bind)
-    if not any(addr in ipaddress.ip_network(network) for network in
-               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
-        parser.error("Choose the PC's private IPv4 address.")
     os.environ["PATH"] = str(Path.home() / ".local/lib/cpyshare-control/bin") + os.pathsep + os.environ["PATH"]
+    if args.list:
+        addresses = []
+        with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError, ValueError):
+            interfaces = json.loads(connect.run("ip", "-j", "-4", "addr", "show", "up"))
+            addresses = [a["local"] for i in interfaces for a in i["addr_info"] if private(a["local"])]
+        print(json.dumps({"devices": sorted(connect.online()), "addresses": addresses}))
+        return
+    if args.gui:
+        threading.Thread(target=watch_window, daemon=True).start()
+    addr = args.bind
+    if args.route != "pc" and (not addr or not private(addr)):
+        raise ValueError("Choose the PC's private IPv4 address.")
     executable = shutil.which("scrcpy")
     adb = shutil.which("adb")
     if not executable or not adb:
-        parser.error("Install scrcpy and ADB first.")
+        raise ValueError("Install scrcpy and ADB first.")
     os.environ["ADB"] = adb
     if args.serial not in connect.online():
-        parser.error("Authorize this TV in ADB first. Check adb devices.")
+        raise ValueError("Authorize this TV in ADB first. Check adb devices.")
     sdk = connect.run(adb, "-s", args.serial, "shell", "getprop", "ro.build.version.sdk")
     if not sdk.isdecimal() or int(sdk) < 30:
-        parser.error("scrcpy audio requires Android 11 (API 30) or newer.")
+        raise ValueError("scrcpy audio requires Android 11 (API 30) or newer.")
     if args.serial.endswith(":5555"):
         print("Warning: legacy ADB is unencrypted. Only use a private network you control.")
+    if args.route == "pc":
+        proc = subprocess.Popen(command(executable, args.serial, True),
+                                stdin=subprocess.DEVNULL, stdout=sys.stderr)
+        try:
+            print("Playing on PC speakers.", flush=True)
+            if proc.wait():
+                raise RuntimeError("scrcpy exited. Check the source and PC audio.")
+        finally:
+            stop(proc)
+        return
     tls, pin, _ = connect.credentials()
     secret = secrets.token_hex(16)
     with socket.socket() as listener:
         listener.bind((str(addr), 0))
         listener.listen(1)
-        invite = f"cpy1/{addr}/{listener.getsockname()[1]}/{pin}/{secret}"
+        prefix = "cpyb" if args.route == "ask" else "cpy1"
+        invite = f"{prefix}/{addr}/{listener.getsockname()[1]}/{pin}/{secret}"
         print("Private invite for one receiver, valid for two minutes. Keep it secret.")
         print("The TV output may mute while streaming. Stop any previous capture first.")
         print(invite, flush=True)
+        if args.gui and shutil.which("qrencode"):
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                png = subprocess.check_output(["qrencode", "-t", "PNG", "-s", "4", "-o", "-"],
+                                              input=invite.encode(), timeout=3)
+                print("QR " + base64.b64encode(png).decode(), flush=True)
         if shutil.which("qrencode") and sys.stdout.isatty():
             subprocess.run(["qrencode", "-t", "UTF8"], input=invite.encode("ascii"), check=False)
         peer = accept(listener, tls, secret)
     with peer:
-        relay(peer, args.serial, executable)
+        local = speakers(peer, args.route)
+        print("Playing on Android + PC." if local else "Playing on Android.", flush=True)
+        relay(peer, args.serial, executable, local)
 
 
 if __name__ == "__main__":
@@ -177,4 +245,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("Stopped.")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-        sys.exit(f"Relay ended: {error}")
+        print(f"Error {error}", flush=True)
+        sys.exit(1)

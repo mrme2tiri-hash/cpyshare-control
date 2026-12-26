@@ -47,7 +47,7 @@ public class UnifiedTest {
 
     @Test public void cameraFillsOnlyValidInvitesWithoutStartingAudio() throws Exception {
         Context c = RuntimeEnvironment.getApplication();
-        assertFalse(DirectAudioActivity.simple(c));
+        assertFalse(DirectAudioActivity.audioFirst(c));
         Shadows.shadowOf(c.getPackageManager()).setSystemFeature(PackageManager.FEATURE_CAMERA_ANY, true);
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity view = screen.get();
@@ -83,18 +83,22 @@ public class UnifiedTest {
     @Test public void tvDefaultAndRememberedMode() {
         Context c = RuntimeEnvironment.getApplication();
         Shadows.shadowOf(c.getPackageManager()).setSystemFeature("amazon.hardware.fire_tv", true);
-        assertTrue(DirectAudioActivity.simple(c));
+        assertTrue(DirectAudioActivity.audioFirst(c));
         try (ActivityController<MainActivity> main = Robolectric.buildActivity(MainActivity.class).setup()) {
             assertTrue(main.get().isFinishing());
             assertEquals(DirectAudioActivity.class.getName(),
                     Shadows.shadowOf(main.get()).getNextStartedActivity().getComponent().getClassName());
         }
-        DirectAudioActivity.setSimple(c, false);
-        assertFalse(DirectAudioActivity.simple(c));
+        DirectAudioActivity.setAudioFirst(c, false);
+        assertFalse(DirectAudioActivity.audioFirst(c));
         try (ActivityController<MainActivity> main = Robolectric.buildActivity(MainActivity.class).setup()) {
             assertFalse(main.get().isFinishing());
-            find(main.get().findViewById(android.R.id.content), "Switch to Simple mode").performClick();
-            assertTrue(DirectAudioActivity.simple(c));
+            find(main.get().findViewById(android.R.id.content), "Direct audio · Send or receive").performClick();
+            assertFalse(DirectAudioActivity.audioFirst(c));
+        }
+        try (ActivityController<DirectAudioActivity> audio = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            find(audio.get().findViewById(android.R.id.content), "Open Direct audio at launch").performClick();
+            assertTrue(DirectAudioActivity.audioFirst(c));
         }
     }
 
@@ -103,7 +107,7 @@ public class UnifiedTest {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
             assertTrue(find(root, "Start sharing audio").isFocusable());
-            assertNotNull(find(root, "Advanced"));
+            assertNotNull(find(root, "PC controls"));
             DirectAudioService.active = true;
             DirectAudioService.invitation = DEMO;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -285,6 +289,27 @@ public class UnifiedTest {
             find(root,"Quality").performClick();
             assertFalse(DirectAudioService.cinema);
             assertNotNull(find(root,"Capture · Native mono"));
+        }
+    }
+
+    @Test public void onlyBridgeInviteOffersSpeakerChoice() throws Exception {
+        String code = DEMO.replace("cpy1/", "cpyb/");
+        assertTrue(new AudioInvite(code).bridge);
+        assertFalse(new AudioInvite(DEMO).bridge);
+        assertArrayEquals(new AudioInvite(DEMO).request(), new AudioInvite(code).request());
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            for (int i=0; i<2; i++) {
+                screen.get().onActivityResult(25,Activity.RESULT_OK,new Intent().putExtra("invite",code));
+                find(root, "Listen").performClick();
+                android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+                assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+                dialog.getListView().performItemClick(null,i,i);
+                ShadowLooper.idleMainLooper();
+                Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+                assertEquals(i==1,request.getBooleanExtra("pcSpeakers",false));
+                assertEquals(code,request.getStringExtra("invite"));
+            }
         }
     }
 }

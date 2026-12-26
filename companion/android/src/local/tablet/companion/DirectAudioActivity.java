@@ -17,7 +17,7 @@ import android.widget.*;
 import java.io.IOException;
 import java.util.List;
 
-/** Simple home on TVs and the direct audio screen inside Advanced mode. */
+/** Direct audio, also the default launch screen on TVs. */
 public final class DirectAudioActivity extends Activity {
     private static final int CAPTURE = 21, RECORD = 22, CAMERA = 24, SCAN = 25;
     private int accent, ink, muted, cardColor, fill, onAccent;
@@ -35,7 +35,7 @@ public final class DirectAudioActivity extends Activity {
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
     private static final String[] CHANNELS = {"Stereo", "Mono mix", "Left only", "Right only"};
-    private boolean tv, simple, pending;
+    private boolean tv, pending;
     private String previous, warning = "";
     private SharedPreferences prefs;
 
@@ -46,12 +46,12 @@ public final class DirectAudioActivity extends Activity {
                 || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
     }
 
-    static boolean simple(Context c) {
+    static boolean audioFirst(Context c) {
         return c.getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("simple", isTV(c));
     }
 
-    static void setSimple(Context c, boolean simple) {
-        c.getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("simple", simple).apply();
+    static void setAudioFirst(Context c, boolean enabled) {
+        c.getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("simple", enabled).apply();
     }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -137,7 +137,6 @@ public final class DirectAudioActivity extends Activity {
             adding = bundle.getBoolean("adding");
         }
         tv = isTV(this);
-        simple = simple(this);
         prefs = getSharedPreferences("direct", MODE_PRIVATE);
         LinearLayout root = box(null, true);
         root.setBackgroundColor(dark ? 0xff0e1621 : 0xfff3f6fa);
@@ -160,13 +159,11 @@ public final class DirectAudioActivity extends Activity {
             }
         });
         LinearLayout head = box(body, true);
-        text(head, simple ? "Simple mode" : "Direct audio", 22, ink)
+        text(head, "Direct audio", 22, ink)
                 .setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.35f));
-        button(head, simple ? "Advanced" : "‹  Back", false, v -> {
-            if (simple) {
-                setSimple(this, false);
-                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
-            }
+        button(head, "PC controls", false, v -> {
+            startActivity(new Intent(this, MainActivity.class).putExtra("pcControls", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
             finish();
         });
         status = text(body, "Connect on the same trusted Wi-Fi.", 15, accent);
@@ -208,6 +205,13 @@ public final class DirectAudioActivity extends Activity {
             sender.addView(image, -1, dp(255));
         }
         LinearLayout settings = card(body);
+        CheckBox first = new CheckBox(this);
+        first.setText("Open Direct audio at launch");
+        first.setTextColor(ink);
+        first.setChecked(audioFirst(this));
+        first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
+        settings.addView(first, -1, dp(52));
+        text(settings, "When off, the app opens PC controls.", 14, muted);
         text(settings, "Background playback", 19, ink);
         CheckBox awake = new CheckBox(this);
         awake.setText("Keep CPU awake during a stream");
@@ -316,8 +320,12 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void listen(String value, int minutes) {
+        listen(value, minutes, false);
+    }
+
+    private void listen(String value, int minutes, boolean speakers) {
         Intent request = new Intent(this, DirectAudioService.class)
-                .putExtra("invite", value).putExtra("minutes", minutes);
+                .putExtra("invite", value).putExtra("minutes", minutes).putExtra("pcSpeakers", speakers);
         if (adding) {
             startService(request.setAction("add"));
             adding = false;
@@ -330,6 +338,7 @@ public final class DirectAudioActivity extends Activity {
         text(receiver, "Receive from Android", 19, ink);
         connect = box(receiver, false);
         savedSender = box(connect, false);
+        text(connect, "Scan an Android or PC bridge invite. On Linux open Preferences → Share → PC audio bridge. The PC can let you choose the speakers here.", 14, muted);
         LinearLayout input = box(connect, true);
         invitation = new EditText(this);
         invitation.setHint("Paste the sender’s invite");
@@ -378,6 +387,13 @@ public final class DirectAudioActivity extends Activity {
                 AudioInvite code = new AudioInvite(value);
                 if (adding && code.minutes != 0) {
                     invitation.setError("Use Start sharing audio on the second sender for a one-time invite.");
+                    return;
+                }
+                if (code.bridge) {
+                    new AlertDialog.Builder(this).setTitle("PC audio bridge")
+                            .setItems(new String[]{"This device only", "This device + PC speakers"},
+                                    (dialog, index) -> listen(value, 0, index == 1))
+                            .setNegativeButton("Cancel", null).show();
                     return;
                 }
                 if (code.minutes == 0) listen(value, 0);
@@ -536,7 +552,8 @@ public final class DirectAudioActivity extends Activity {
             catch (IOException e) { invitation.setError(e.getMessage()); return; }
             invitation.setText(value);
             invitation.setError(null);
-            scanFeedback.setText("Invite scanned · Tap Listen to connect");
+            scanFeedback.setText(value.startsWith("cpyb/") ? "PC bridge · Tap Listen to choose speakers"
+                    : "Invite scanned · Tap Listen to connect");
             scanFeedback.setVisibility(View.VISIBLE);
             receive.requestFocus();
         }

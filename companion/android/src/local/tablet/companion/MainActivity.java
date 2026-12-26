@@ -284,8 +284,9 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle bundle) {
         applyTheme();
         super.onCreate(bundle);
-        // Keep explicit PC pairing launches reachable even with Simple selected.
-        if (!getIntent().hasExtra("port") && DirectAudioActivity.simple(this)) {
+        // Keep explicit PC pairing launches reachable even when Direct audio is the launch screen.
+        if (!getIntent().hasExtra("port") && !getIntent().getBooleanExtra("pcControls", false)
+                && DirectAudioActivity.audioFirst(this)) {
             startActivity(new Intent(this, DirectAudioActivity.class));
             finish();
             return;
@@ -316,16 +317,8 @@ public final class MainActivity extends Activity {
         appearance.setTextColor(accent);
         appearance.setBackground(shape(soft, 12));
         appearance.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(48)));
-        title = label(body, "cpyshare control", 28, ink, true);
+        title = label(body, "PC controls", 28, ink, true);
         button(body, "Direct audio · Send or receive", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
-        Button simple = button(body, "Switch to Simple mode", v -> {
-            DirectAudioActivity.setSimple(this, true);
-            startActivity(new Intent(this, DirectAudioActivity.class));
-            finish();
-        });
-        simple.setBackground(shape(soft, 12));
-        simple.setTextColor(accent);
-        ((LinearLayout.LayoutParams)simple.getLayoutParams()).topMargin = dp(8);
         summary = label(body, "", 16, muted, false);
         networkWarning = label(body, "", 14, errorColor, true);
         networkWarning.setVisibility(View.GONE);
@@ -549,7 +542,7 @@ public final class MainActivity extends Activity {
         state = null;
         port = 0;
         launchTransport = "";
-        title.setText("cpyshare control");
+        title.setText("PC controls");
         code.setText("");
         message.setText("");
         summary.setText("Checking the PC link…");
@@ -616,7 +609,7 @@ public final class MainActivity extends Activity {
         online = polling = busy = false;
         SessionStore.clear(getApplicationContext());
         stopService(new Intent(this, SpeakerService.class));
-        title.setText("cpyshare control");
+        title.setText("PC controls");
         summary.setText("Session ended. Choose Pair device on the PC.");
         message.setText("");
         render();

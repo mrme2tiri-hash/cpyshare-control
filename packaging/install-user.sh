@@ -52,6 +52,7 @@ install_atomic() {
 mkdir -p "$HOME/.local/share/cpyshare-control"
 install_atomic 644 companion/cpyshare-companion.apk "$HOME/.local/share/cpyshare-control/cpyshare-companion.apk" companion
 install_atomic 755 companion/connect.py "$HOME/.local/bin/cpyshare-companion" bin
+install_atomic 755 tools/adb_audio_relay.py "$HOME/.local/bin/cpyshare-bridge" bin
 install_atomic 755 uninstall.py "$HOME/.local/bin/cpyshare-uninstall" bin
 install_atomic 755 "${CARGO_TARGET_DIR:-target}/release/cpyshare-control" "$HOME/.local/bin/cpyshare-control" bin
 for helper in "${helpers[@]}"; do

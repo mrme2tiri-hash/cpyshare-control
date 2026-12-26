@@ -417,6 +417,7 @@ pub fn panel() -> gtk::Box {
     heading.add_css_class("title-3");
     page.append(&heading);
     page.append(&crate::direct_audio::receiver());
+    page.append(&crate::direct_audio::bridge());
     let connection = label("Checking the device…");
     page.append(&connection);
     let warning = label("");

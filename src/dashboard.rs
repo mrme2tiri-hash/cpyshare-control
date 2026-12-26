@@ -508,6 +508,7 @@ pub fn show(app: &adw::Application) {
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
         body.append(&crate::direct_audio::receiver());
+        body.append(&crate::direct_audio::bridge());
         let tools = gtk::Expander::new(Some("Tools"));
         tools.set_child(Some(&crate::desktop::controls()));
         body.append(&tools);

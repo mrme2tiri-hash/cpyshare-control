@@ -186,6 +186,8 @@ def streams(rows, targets, stopping=False):
                 if stopping:
                     yield pid, start, {}
                 continue
+            if "--window-title=cpyshare PC audio bridge" in args:
+                continue
             flags = set(args)
             video = not flags.intersection(('--no-video','--no-video-playback','--no-playback','--no-window','-N'))
             audio = not flags.intersection(('--no-audio','--no-audio-playback','--no-playback','-N'))
