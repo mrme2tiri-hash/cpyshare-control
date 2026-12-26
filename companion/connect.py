@@ -221,28 +221,100 @@ def select_target(expected=None):
     raise RuntimeError("Authorize USB or connect a saved wireless address in Preferences → Device.")
 
 
-def credentials():
-    # Send the certificate hash at launch. Legacy ADB cannot protect that
-    # initial exchange from an active network attacker.
+LEASE_DIR = Path.home() / ".config/cpyshare-control/leases"
+MAX_MINUTES = 7 * 24 * 60
+
+
+def lease_file(device):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", device):
+        raise ValueError("Invalid device profile.")
+    return LEASE_DIR / (device + ".json")
+
+
+def load_lease(device):
+    path = lease_file(device)
+    try:
+        if path.is_symlink() or path.stat().st_mode & 0o077:
+            return None
+        data = json.loads(path.read_text())
+        if (data["device"] == device and data["issued"] <= time.time() < data["expires"]
+                and 0 < data["expires"] - data["issued"] <= MAX_MINUTES * 60
+                and 35000 <= data["port"] < 55000 and data["identity"]
+                and re.fullmatch("[0-9a-f]{64}", data["proof"])
+                and data["cert"] and data["key"]):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def eligible(target):
+    return bool(target.device_id and target.transport in ("USB", "Wi-Fi"))
+
+
+def check_resume(target):
+    data = load_lease(target.device)
+    if (not data or not eligible(target) or data["identity"] != target.device_id
+            or data.get("usb") != target.usb or data.get("apk") != hashlib.sha256(APK.read_bytes()).hexdigest()):
+        raise RuntimeError("Pair again over USB or verified Wireless debugging.")
+    return data
+
+
+def save_lease(target, auth, port, material):
+    # The Android Keystore holds the bearer token. Only a verifier and
+    # the pinned server credentials survive a restart on the PC.
+    data = dict(device=target.device, usb=target.usb, identity=target.device_id,
+                issued=auth.issued, expires=auth.expires, proof=auth.token,
+                port=port, apk=hashlib.sha256(APK.read_bytes()).hexdigest(), **material)
+    LEASE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if LEASE_DIR.is_symlink():
+        raise RuntimeError("Invalid pairing directory.")
+    with tempfile.NamedTemporaryFile(mode="w", dir=LEASE_DIR, delete=False) as out:
+        temp = Path(out.name)
+        try:
+            json.dump(data, out)
+            out.flush()
+            temp.replace(lease_file(target.device))
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def credentials(resume=None):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     with tempfile.TemporaryDirectory() as directory:
         cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
-        run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
-            "ec_paramgen_curve:prime256v1", "-nodes", "-days", "7", "-subj",
-            "/CN=cpyshare control", "-keyout", str(key), "-out", str(cert))
+        if resume:
+            cert.write_text(resume["cert"])
+            key.write_text(resume["key"])
+        else:
+            run("openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt",
+                "ec_paramgen_curve:prime256v1", "-nodes", "-days", "8", "-subj",
+                "/CN=cpyshare control", "-keyout", str(key), "-out", str(cert))
         context.load_cert_chain(cert, key)
         digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
-    return context, digest
+        material = dict(cert=cert.read_text(), key=key.read_text())
+    return context, digest, material
 
 
 class Pairing:
-    def __init__(self):
+    def __init__(self, minutes=0, resume=None):
+        if not 0 <= minutes <= MAX_MINUTES:
+            raise ValueError("Choose 0 to 10080 minutes.")
         self.code = f"{secrets.randbelow(100_000_000):08d}"
         self.deadline = time.monotonic() + 90
         self.attempts = 5
-        self.token = None
+        self.minutes = minutes
+        self.token = resume["proof"] if resume else None
+        self.confirmed = False
+        self.issued = resume["issued"] if resume else 0
+        self.expires = resume["expires"] if resume else 0
+        self.limit = time.monotonic() + self.expires - time.time() if resume else 0
         self.lock = threading.Lock()
+
+    def expired(self):
+        return bool(self.expires and (not self.issued <= time.time() < self.expires
+                                     or time.monotonic() >= self.limit))
 
     def pair(self, code):
         with self.lock:
@@ -251,11 +323,18 @@ class Pairing:
             self.attempts -= 1
             if not hmac.compare_digest(self.code, code):
                 return None
-            self.token = secrets.token_hex(24)
-            return self.token
+            token = secrets.token_hex(24)
+            if self.minutes:
+                self.issued = int(time.time())
+                self.expires = self.issued + self.minutes * 60
+                self.limit = time.monotonic() + self.minutes * 60
+            self.token = hashlib.sha256(token.encode()).hexdigest()
+            self.confirmed = True
+            return token
 
     def accepts(self, token):
-        return bool(self.token and hmac.compare_digest(self.token, token))
+        return bool(self.token and not self.expired() and hmac.compare_digest(
+            self.token, hashlib.sha256(token.encode()).hexdigest()))
 
 
 def reply(client, payload):
@@ -272,7 +351,7 @@ def receive(sock, size):
     return bytes(data)
 
 
-def stream_audio(client, closed):
+def stream_audio(client, closed, expired=lambda: False):
     # ADB reverse transports TCP. Terminate Audio Share's UDP leg on the PC
     # and send the negotiated PCM samples over the authenticated companion stream.
     with socket.create_connection(AUDIO, timeout=2) as control, \
@@ -289,7 +368,7 @@ def stream_audio(client, closed):
         client.settimeout(2)
         reply(client, {"audio": "s16le/48000/2"})
         last_beat = last_pcm = time.monotonic()
-        while not closed.is_set() and time.monotonic() - last_beat < 8:
+        while not closed.is_set() and not expired() and time.monotonic() - last_beat < 8:
             readable, _, _ = select.select([client, control, audio], [], [], 0.6)
             if client in readable:
                 return
@@ -578,87 +657,96 @@ class Handler(socketserver.StreamRequestHandler):
                 reply(client, {"token": token} if token else {"error": "Check the code or choose Pair device again on the PC."})
             elif not srv.auth.accepts(key):
                 reply(client, {"error": "Session ended. Pair again on the PC.", "expired": True})
-            elif verb == "mixer":
-                def permitted():
-                    if srv.closed.is_set() or not srv.route or not srv.auth.accepts(key):
-                        return False
-                    _, usb, settings = profile(srv.device)
-                    return usb == srv.usb and settings.get("COMPANION_ID") == srv.target.device_id
-                if permitted() and srv.mixing.acquire(blocking=False):
-                    try:
-                        reply(client, {"mixer": True})
-                        mix_session(srv.device, self.rfile, lambda data: reply(client, data), permitted)
-                    finally:
-                        srv.mixing.release()
-                else:
-                    reply(client, {"retry": True})
-            elif command in CONTROLS or CUSTOM.fullmatch(command):
-                with srv.action:
-                    if srv.closed.is_set() or not srv.route:
-                        return
-                    if command == "webcam.install":
-                        if verb != command:
-                            reply(client, {"error": "Only the PC can approve webcam setup."})
-                            return
-                        if time.monotonic() < srv.next_webcam_request:
-                            reply(client, {"error": "Check the PC or retry in a few seconds."})
-                            return
-                        srv.next_webcam_request = time.monotonic() + 10
-                    if command in ("share.on", "share.off"):
-                        if command == "share.on" and not verb.startswith("confirm."):
-                            reply(client, {"confirm": "Start Audio Share on the PC? Only apps routed to cpyshare Speakers will be shared."})
-                            return
-                        control("start" if command == "share.on" else "stop", srv.device)
-                        verb = "status"
-                    binding = srv.usb or srv.target.device_id
-                    if verb == "confirm.share.install":
-                        srv.audio_install.start(srv.device, binding)
-                        verb = "status"
-                    result = json.loads(run(CPYSHARE_CONTROL, "--companion", srv.device, binding, verb, timeout=45))
-                    if "mirror" in result:
-                        result["transport"] = srv.transport
-                        result["server"] = os.access(SERVER, os.X_OK)
-                        result["installing"] = srv.audio_install.active()
-                        result["installError"] = srv.audio_install.error
-                        result["share"] = False
-                        with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
-                            result["share"] = properties(AUDIO_UNIT).get("ActiveState") == "active"
-                    reply(client, result)
-            elif verb == "listen":
-                state = run("systemctl", "--user", "show", "cpyshare-audio-share.service",
-                            "--property=ActiveState,StatusText").splitlines()
-                if "ActiveState=active" not in state or "StatusText=127.0.0.1:65530" not in state:
-                    reply(client, {"error": "Turn on Audio Share before listening."})
-                elif not srv.listening.acquire(blocking=False):
-                    reply(client, {"retry": True, "error": "Previous stream closing. Trying again."})
-                else:
-                    try:
-                        srv.listener = client
-                        stream_audio(client, srv.closed)
-                    except (OSError, ValueError):
-                        # Once raw PCM starts, never append an error message to it.
-                        return
-                    finally:
-                        srv.listener = None
-                        srv.listening.release()
             else:
-                reply(client, {"error": "Unknown control."})
+                if not srv.auth.confirmed:
+                    # Only publish the restored session after token proof.
+                    srv.auth.confirmed = True
+                    srv.update_link()
+                self.authenticated(srv, client, key, verb, command)
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
             with contextlib.suppress(OSError):
                 reply(client, {"error": "Check the device connection and cpyshare control on the PC."})
+
+    def authenticated(self, srv, client, key, verb, command):
+        if verb == "mixer":
+            def permitted():
+                if srv.closed.is_set() or not srv.route or not srv.auth.accepts(key):
+                    return False
+                _, usb, settings = profile(srv.device)
+                return usb == srv.usb and settings.get("COMPANION_ID") == srv.target.device_id
+            if permitted() and srv.mixing.acquire(blocking=False):
+                try:
+                    reply(client, {"mixer": True})
+                    mix_session(srv.device, self.rfile, lambda data: reply(client, data), permitted)
+                finally:
+                    srv.mixing.release()
+            else:
+                reply(client, {"retry": True})
+        elif command in CONTROLS or CUSTOM.fullmatch(command):
+            with srv.action:
+                if srv.closed.is_set() or not srv.route or not srv.auth.accepts(key):
+                    return
+                if command == "webcam.install":
+                    if verb != command:
+                        reply(client, {"error": "Only the PC can approve webcam setup."})
+                        return
+                    if time.monotonic() < srv.next_webcam_request:
+                        reply(client, {"error": "Check the PC or retry in a few seconds."})
+                        return
+                    srv.next_webcam_request = time.monotonic() + 10
+                if command in ("share.on", "share.off"):
+                    if command == "share.on" and not verb.startswith("confirm."):
+                        reply(client, {"confirm": "Start Audio Share on the PC? Only apps routed to cpyshare Speakers will be shared."})
+                        return
+                    control("start" if command == "share.on" else "stop", srv.device)
+                    verb = "status"
+                binding = srv.usb or srv.target.device_id
+                if verb == "confirm.share.install":
+                    srv.audio_install.start(srv.device, binding)
+                    verb = "status"
+                result = json.loads(run(CPYSHARE_CONTROL, "--companion", srv.device, binding, verb, timeout=45))
+                if "mirror" in result:
+                    result["transport"] = srv.transport
+                    result["leaseExpires"] = srv.auth.expires
+                    result["server"] = os.access(SERVER, os.X_OK)
+                    result["installing"] = srv.audio_install.active()
+                    result["installError"] = srv.audio_install.error
+                    result["share"] = False
+                    with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
+                        result["share"] = properties(AUDIO_UNIT).get("ActiveState") == "active"
+                reply(client, result)
+        elif verb == "listen":
+            state = run("systemctl", "--user", "show", "cpyshare-audio-share.service",
+                        "--property=ActiveState,StatusText").splitlines()
+            if "ActiveState=active" not in state or "StatusText=127.0.0.1:65530" not in state:
+                reply(client, {"error": "Turn on Audio Share before listening."})
+            elif not srv.listening.acquire(blocking=False):
+                reply(client, {"retry": True, "error": "Previous stream closing. Trying again."})
+            else:
+                try:
+                    srv.listener = client
+                    stream_audio(client, srv.closed, srv.auth.expired)
+                except (OSError, ValueError):
+                    # Once raw PCM starts, never append an error message to it.
+                    return
+                finally:
+                    srv.listener = None
+                    srv.listening.release()
+        else:
+            reply(client, {"error": "Unknown control."})
 
 
 class Bridge(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
-    def __init__(self, target):
+    def __init__(self, target, minutes=0, resume=None):
         self.update_link = None
         self.device, self.usb = target.device, target.usb
         self.target = target
         self.route = target.endpoint
         self.transport = target.transport
-        self.tls, self.fingerprint = credentials()
-        self.auth = Pairing()
+        self.tls, self.fingerprint, self.material = credentials(resume)
+        self.auth = Pairing(minutes, resume)
         self.closed = threading.Event()
         self.mixing = threading.Lock()
         self.listening = threading.Lock()
@@ -746,7 +834,8 @@ def link_info():
 
 
 def publish(device, usb, pairing, endpoint=None):
-    data = {"device": device, "usb": usb, "pin": "" if pairing.token else pairing.code}
+    data = {"device": device, "usb": usb, "expires": pairing.expires,
+            "pin": ("" if pairing.confirmed else None) if pairing.token else pairing.code}
     data["endpoint"] = usb if endpoint is None else endpoint
     temp = LINK_STATE.with_suffix(".tmp")
     temp.write_text(json.dumps(data))
@@ -772,6 +861,8 @@ def verified_link(device=None):
     endpoint = link.get("endpoint")
     if (link.get("device"), link.get("usb"), link.get("pin")) != (selected, usb, ""):
         raise RuntimeError("Pair this device first.")
+    if link.get("expires") and time.time() >= link["expires"]:
+        raise RuntimeError("Pairing expired.")
     if not matching_route(selected, usb, settings, endpoint):
         raise RuntimeError("Waiting for the paired device.")
     if not installed(endpoint):
@@ -783,7 +874,8 @@ def inspect(device):
     link = properties(LINK_UNIT)
     running = audio.get("ActiveState") in ("activating", "active")
     connected = link.get("ActiveState") in ("activating", "active")
-    result = dict(connected=connected, verified=False, paired=False, attached=False,
+    lease = load_lease(device)
+    result = dict(expires=lease["expires"] if lease else 0, connected=connected, verified=False, paired=False, attached=False,
                   running=running, server=os.access(SERVER, os.X_OK), pin="", detail="")
     if audio.get("ActiveState") == "failed":
         result["detail"] = audio.get("StatusText") or "Audio Share failed. Check the user journal."
@@ -803,11 +895,16 @@ def inspect(device):
             result["verified"] = installed(endpoint)
             if result["verified"]:
                 result["transport"] = route_name(endpoint)
-                result["pin"] = state.get("pin", "")
+                result["pin"] = state.get("pin") or ""
                 result["paired"] = state.get("pin") == ""
         else:
             target = select_target(device)
+            result["eligible"] = eligible(target)
             package = package_status(target.endpoint)
+            if lease and package == "verified":
+                with contextlib.suppress(RuntimeError):
+                    check_resume(target)
+                    result["resume"] = True
             result.update(attached=True, transport=target.transport, target=target.key,
                           endpoint=target.endpoint if target.transport != "USB" else "",
                           first=target.first, verified=package == "verified", update=package == "update")
@@ -821,7 +918,7 @@ class Transport:
 
     def __init__(self, server):
         self.server = server
-        self.port = 35000 + secrets.randbelow(20000)
+        self.port = getattr(server, "saved_port", None) or 35000 + secrets.randbelow(20000)
         self.remote = f"tcp:{self.port}"
         self.local = f"tcp:{server.server_address[1]}"
         self.initial = server.route
@@ -883,6 +980,8 @@ class Transport:
             saved = [self.initial] if self.initial in wireless(settings) else []
         else:
             usb, saved = self.initial, []
+        if srv.auth.expires:
+            saved = [s for s in saved if s in available and route_name(s) == "Wi-Fi"]
         current = srv.route
         valid = False
         if current in [usb, *saved] and current in available:
@@ -935,7 +1034,14 @@ def serve():
     device, usb, endpoint = target.device, target.usb, target.endpoint
     if not installed(endpoint):
         raise RuntimeError("Install and verify the companion before pairing.")
-    with Bridge(target) as server:
+    minutes = int(os.environ.get("CPYSHARE_LEASE_MINUTES", "0"))
+    resume = check_resume(target) if os.environ.get("CPYSHARE_RESUME") == "1" else None
+    if minutes and not eligible(target):
+        raise RuntimeError("Remember pairing requires USB or verified Wireless debugging.")
+    if not resume:
+        lease_file(device).unlink(missing_ok=True)
+    with Bridge(target, minutes, resume) as server:
+        server.saved_port = resume["port"] if resume else None
         transport = Transport(server)
         if digest(device, transport.device_id) != target.device_id:
             raise RuntimeError("The device changed before pairing.")
@@ -945,7 +1051,10 @@ def serve():
         def update_link():
             nonlocal published
             with status_lock:
-                state = (bool(server.auth.token), server.route)
+                state = (server.auth.confirmed, server.route)
+                if server.auth.confirmed and server.auth.minutes and server.material:
+                    save_lease(target, server.auth, transport.port, server.material)
+                    server.material = None
                 if state != published and not server.closed.is_set():
                     publish(device, usb, server.auth, server.route)
                     published = state
@@ -969,7 +1078,10 @@ def serve():
             threading.Thread(target=server.serve_forever, daemon=True).start()
             last_seen = time.monotonic()
             while not server.closed.wait(1):
-                if not server.auth.token and (time.monotonic() >= server.auth.deadline or not server.auth.attempts):
+                if server.auth.expired():
+                    lease_file(device).unlink(missing_ok=True)
+                    break
+                if not server.auth.confirmed and (time.monotonic() >= server.auth.deadline or not server.auth.attempts):
                     raise RuntimeError("Pairing expired. Connect again.")
                 transport.refresh()
                 if server.route:
@@ -991,7 +1103,7 @@ def remember(target):
             run(CPYSHARE_CONTROL, "--remember-companion", target.device, target.usb, target.device_id)
 
 
-def start_link(target):
+def start_link(target, minutes=0, resume=False):
     # Type=exec reads the per-start environment before systemctl returns.
     # Never export a global user-manager variable or write a PIN here.
     fd = os.open(START_ENV, os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
@@ -1000,17 +1112,35 @@ def start_link(target):
         try:
             stream.truncate(0)
             stream.write(f"CPYSHARE_PAIR_TARGET={target.key}\n")
+            if minutes:
+                stream.write(f"CPYSHARE_LEASE_MINUTES={minutes}\n")
+            if resume:
+                stream.write("CPYSHARE_RESUME=1\n")
             stream.flush()
             service("start", LINK_UNIT)
         finally:
             START_ENV.unlink(missing_ok=True)
 
 
-def control(action, device, selected=""):
+def control(action, device, selected="", minutes=0):
     if action == "stop":
         service("stop", AUDIO_UNIT)
-    elif action == "disconnect":
-        service("stop", LINK_UNIT)
+    elif action in ("disconnect", "pause", "forget"):
+        link = link_info()
+        if action != "forget" or link.get("device") == device:
+            if link.get("device", device) != device:
+                raise RuntimeError("The selected link changed. Reopen Share.")
+            service("stop", LINK_UNIT)
+        if action != "pause":
+            lease_file(device).unlink(missing_ok=True)
+    elif action == "resume":
+        if properties(LINK_UNIT).get("ActiveState") in ("activating", "active", "deactivating"):
+            raise RuntimeError("Disconnect the current link first.")
+        target = select_target(device)
+        if selected != target.key or target.first or not installed(target.endpoint):
+            raise RuntimeError("The connection changed. Review pairing again.")
+        check_resume(target)
+        start_link(target, resume=True)
     elif action in ("install", "connect", "confirm.install", "confirm.connect"):
         if properties(LINK_UNIT).get("ActiveState") in ("activating", "active", "deactivating"):
             raise RuntimeError("Disconnect the current link first.")
@@ -1027,8 +1157,11 @@ def control(action, device, selected=""):
         elif installed(target.endpoint):
             if not shutil.which("openssl"):
                 raise RuntimeError("Install OpenSSL on the PC to pair with the companion.")
+            minutes = int(minutes)
+            if not 0 <= minutes <= MAX_MINUTES or (minutes and not eligible(target)):
+                raise RuntimeError("Use USB or verified Wireless debugging for up to 10080 minutes.")
             remember(target)
-            start_link(target)
+            start_link(target, minutes)
         else:
             raise RuntimeError("Install the companion on this device first.")
     elif action == "start":
@@ -1041,12 +1174,56 @@ def control(action, device, selected=""):
     return inspect(device)
 
 
+def parse_invite(value):
+    match = re.fullmatch(r"cpy1/([0-9.]{7,15})/([1-9][0-9]{3,4})/([a-f0-9]{64})/([a-f0-9]{32})", value.strip())
+    if not match:
+        raise ValueError("Paste a complete cpyshare audio invite.")
+    host, port, pin, secret = match.groups()
+    address = ipaddress.IPv4Address(host)
+    if not any(address in ipaddress.ip_network(net) for net in
+               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")) or not 1024 <= int(port) <= 65535:
+        raise ValueError("Use a private network address.")
+    return (host, int(port)), pin, secret
+
+
+def direct_audio(value):
+    endpoint, pin, secret = parse_invite(value)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    # The private invite pins the exact single-use self-signed certificate.
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection(endpoint, timeout=5) as raw, context.wrap_socket(raw) as stream:
+        actual = hashlib.sha256(stream.getpeercert(binary_form=True)).hexdigest()
+        if not hmac.compare_digest(actual, pin):
+            raise ValueError("Sender certificate mismatch. Ask for a new invite.")
+        stream.sendall(f"cpy1 {secret}\n".encode("ascii"))
+        if receive(stream, 4) != b"PCM1":
+            raise ValueError("Invalid audio format.")
+        with subprocess.Popen(["pacat", "--playback", "--raw", "--format=s16le", "--rate=48000",
+                               "--channels=2", "--latency-msec=40", "--client-name=cpyshare control",
+                               "--stream-name=Direct Android audio"], stdin=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as player:
+            print("Playing", flush=True)
+            while True:
+                block = stream.recv(4096)
+                if not block:
+                    return
+                player.stdin.write(block)
+                player.stdin.flush()
+
+
 if __name__ == "__main__":
     # The Share panel also runs this helper directly from the desktop.
     tools = Path.home() / ".local/lib/cpyshare-control/bin"
     os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)
     try:
-        if sys.argv[1:] == ["serve"]:
+        if sys.argv[1:] == ["direct-audio"]:
+            try:
+                direct_audio(sys.stdin.readline(192))
+            except (OSError, ValueError):
+                sys.exit("Audio ended. Check your private network and request a new invite.")
+        elif sys.argv[1:] == ["serve"]:
             serve()
         elif sys.argv[1:] == ["require"]:
             verified_link()
@@ -1056,7 +1233,7 @@ if __name__ == "__main__":
             device = sys.argv[2]
             mix_session(device, sys.stdin.buffer, lambda data: print(json.dumps(data), flush=True),
                         lambda: profile(device)[0] == device)
-        elif len(sys.argv) in (3, 4):
+        elif len(sys.argv) in (3, 4, 5):
             print(json.dumps(control(*sys.argv[1:])))
         else:
             sys.exit("Open cpyshare control → Preferences → Share.")

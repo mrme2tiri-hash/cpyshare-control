@@ -62,6 +62,29 @@ impl DeviceStore {
             .ok_or_else(|| invalid("Selected device profile does not exist"))
     }
 
+    pub fn rename(&mut self, id: &str, name: &str) -> io::Result<()> {
+        let name = name.trim();
+        if self.active_device != id {
+            return Err(invalid("The selection changed. Reopen Rename device."));
+        }
+        if name.is_empty() || name.chars().count() > 48 || name.chars().any(char::is_control) {
+            return Err(invalid("Use a name with 1 to 48 printable characters."));
+        }
+        if self
+            .devices
+            .iter()
+            .any(|d| d.id != id && d.name.trim().to_lowercase() == name.to_lowercase())
+        {
+            return Err(invalid("Another device already uses this name."));
+        }
+        self.devices
+            .iter_mut()
+            .find(|d| d.id == id)
+            .ok_or_else(|| invalid("Device no longer exists"))?
+            .name = name.to_owned();
+        Ok(())
+    }
+
     pub fn validate(&self) -> io::Result<()> {
         if self.version != 1 {
             return Err(invalid("Unsupported device-store version"));
@@ -270,4 +293,30 @@ pub fn profile_by_id(id: &str) -> io::Result<DeviceProfile> {
         .into_iter()
         .find(|device| device.id == id)
         .ok_or_else(|| invalid(format!("Device profile not found: {id}")))
+}
+
+#[test]
+fn rename_changes_only_selected_display_name() {
+    let mut store = DeviceStore {
+        version: 1,
+        active_device: "a".into(),
+        devices: ["a", "b"]
+            .into_iter()
+            .map(|id| DeviceProfile {
+                id: id.into(),
+                name: id.into(),
+                settings: HashMap::from([("USB".into(), id.into())]),
+            })
+            .collect(),
+    };
+    for bad in [" ", " B ", "two\nlines", &"x".repeat(49)] {
+        assert!(store.rename("a", bad).is_err());
+    }
+    assert!(store.rename("b", "wrong").is_err());
+    store.rename("a", "  Kitchen 🎵  ").unwrap();
+    let active = store.active().unwrap();
+    assert_eq!(active.id, "a");
+    assert_eq!(active.settings["USB"], "a");
+    assert_eq!(active.name, "Kitchen 🎵");
+    assert_eq!(store.devices[1].name, "b");
 }

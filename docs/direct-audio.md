@@ -1,0 +1,44 @@
+# Direct audio and remembered pairing · 0.5.0 test build
+
+## Choose the connection
+
+| Goal | Where to start | What you need |
+| --- | --- | --- |
+| Android → Linux, including an audio-only mirror | On Linux turn **Video and input** off, **Play audio** on, then **Start** | Existing scrcpy and authorized ADB |
+| Android → Linux on the local network | **Direct audio** on Android, **Receive Android audio over Wi-Fi** on Linux | Companion on the source, Linux app with pacat |
+| Android → Android directly | **Direct audio** on both | Companion on both devices, no PC required |
+| Linux → Android | **Preferences → Share → Audio Share** | Paired companion and optional Audio Share server |
+
+The new direct stream runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.
+
+## Test direct audio
+
+1. Install the matching companion APK on each Android device (Android 10 or later). Use **Preferences → Share → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
+2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
+3. On the source, select **Direct audio · Send or receive → Start sharing audio**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
+4. Choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
+5. On another Android device open **Direct audio** and paste under **Receive from Android**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
+6. Start a local media track that permits playback capture. Use the Android **Stop direct audio** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
+
+Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. A new stream needs new Android consent and a new invite. There is no automatic forwarding, background discovery, PC control or stored direct-audio pairing. The sender temporarily listens on one private IPv4 address and random TCP port. Both receivers check the pinned certificate before sending the secret. The receivers play uncompressed stereo PCM at 48 kHz, about 1.54 Mbit/s before overhead.
+
+Android and individual apps decide what can be captured. Some apps send silence. Device mute, screen lock, another capture session and device-specific power management can also affect capture. This feature cannot force independent volume on every Android build. Normal playback on the sender may continue. If an invite expires, stop and start sharing again. Do not open router ports.
+
+## Rename a device
+
+Click the pencil beside the selected device on Linux. Enter a unique display name and press Enter. The companion displays the name at the next status refresh. IDs, ADB addresses, pairing and per-device settings stay in place. Already running scrcpy processes keep their old labels until restarted. Existing virtual camera labels can stay until reboot.
+
+## Remember a PC control pairing
+
+1. On Linux open **Preferences → Share**. Use USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
+2. Set **Remember pairing (minutes)** before selecting **Pair device**. Zero keeps session-only behavior. Select 1–10,080 minutes for a fixed lease of up to seven days. Complete the normal eight-digit PIN exchange. Check the expiry displayed on both devices.
+3. Choose **Pause link** to close the connection and retain the lease. Reopen Linux, select the same device, unlock Android and click **Reconnect**. Reconnecting never extends the original expiry. A PC restart also permits this manual reconnect. There is no automatic audio capture or automatic grant of ADB access.
+4. Choose **Forget pairing** on Linux to revoke early, even while offline. After expiry, device removal, APK change, loss of Android app data or a missing Android Keystore credential, pair again. Use **Forget pairing** first if a previous lease is still listed. A given Android installation remembers one PC session at a time.
+
+The PC verifies the profile, Android identity, saved USB binding, actual APK and client token. Legacy port 5555 and unverified Wi-Fi are excluded from remembered links. Existing session-only links keep their usual fallback. A lease bounds companion access. Separate scrcpy sessions and Android's own debugging authorization have independent lifetimes. To revoke ADB, use Developer options on Android.
+
+## Hardware checks before release
+
+- Test an allowed local file with Android → Android and Android → Linux. Stop at each end, try a used invite, deny capture permission and retry. Check capture ends when Android revokes projection.
+- Pair over USB with a three-minute lease. Pause, reconnect, then check expiry and refusal after the original deadline. Separately test early revocation and an unverified wireless endpoint.
+- Rename one of two active profiles. Verify names, distinct presets, playback, USB priority and webcam reuse. Existing sessions should keep playing.

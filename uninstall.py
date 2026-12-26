@@ -81,6 +81,10 @@ def user_files(home, runtime, purge):
                   home / ".local/share/dbus-1/services/local.cpyshare.control.service",
                   lib / "audio-share/as-cmd", lib / "audio-share/LICENSE"])
     dirs = [share, lib / "audio-share", lib / "bin", lib, state]
+    leases = config / "leases"
+    if not leases.is_symlink():
+        paths.extend(p for p in leases.glob("*.json") if re.fullmatch(r"[a-zA-Z0-9_-]+[.]json", p.name))
+        dirs.append(leases)
     login, extension = desktop_paths(home)
     if (login.is_file() and not login.is_symlink()
             and b"X-Cpyshare-Control-Managed=true" in login.read_bytes().splitlines()):

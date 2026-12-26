@@ -1,0 +1,213 @@
+package local.tablet.companion;
+
+import android.app.*;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.*;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.net.*;
+import android.os.*;
+import java.io.*;
+import java.net.InetAddress;
+import java.net.Inet4Address;
+import java.net.Socket;
+import java.net.InetSocketAddress;
+import java.net.SocketTimeoutException;
+import javax.net.ssl.SSLSocket;
+
+/** Independent of ADB, scrcpy, Audio Share and the remote-control session. */
+public final class DirectAudioService extends Service {
+    private static final String CHANNEL = "direct-audio";
+    static volatile boolean active;
+    static volatile String status = "", invitation = "";
+    private volatile AudioServer server;
+    private volatile Socket connection;
+    private volatile boolean stopped;
+    private MediaProjection projection;
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    private Notification notification(String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0,
+            new Intent(this, DirectAudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 0,
+            new Intent(this, DirectAudioService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentTitle("cpyshare · Direct audio").setContentText(text)
+            .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+            .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build();
+    }
+
+    private void update(String text) {
+        main.post(() -> {
+            if (stopped) return;
+            status = text;
+            getSystemService(NotificationManager.class).notify(2, notification(text));
+        });
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (intent == null || "stop".equals(intent.getAction())) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (active) return START_NOT_STICKY;
+        active = true;
+        boolean send = "send".equals(intent.getAction());
+        status = send ? "Preparing a private invite…" : "Connecting…";
+        try {
+            getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL, "Direct audio", NotificationManager.IMPORTANCE_LOW));
+            startForeground(2, notification(status), send ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            if (send) {
+                Intent grant = intent.getParcelableExtra("grant");
+                projection = getSystemService(MediaProjectionManager.class)
+                        .getMediaProjection(Activity.RESULT_OK, grant);
+                projection.registerCallback(new MediaProjection.Callback() {
+                    @Override public void onStop() { if (!stopped) stopSelf(); }
+                }, main);
+            }
+        } catch (RuntimeException error) {
+            status = "Android denied capture or playback. Try again from the app.";
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
+            String result = "Stream ended.";
+            try {
+                if (send) sendAudio();
+                else receiveAudio(new AudioInvite(intent.getStringExtra("invite")));
+            } catch (SocketTimeoutException timeout) {
+                result = send ? "Invite expired. Start a new stream." : "Connection timed out.";
+            } catch (Exception error) {
+                result = send ? "Check Wi-Fi and Android capture permission, then try again."
+                        : "Stream closed. Check the network and ask for a new invite.";
+            } finally {
+                closeNetwork();
+                final String message = result;
+                main.post(() -> {
+                    if (!stopped) {
+                        status = message;
+                        stopSelf();
+                    }
+                });
+            }
+        }, "cpyshare-direct").start();
+        return START_NOT_STICKY;
+    }
+
+    private InetAddress localAddress() throws IOException {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        Network activeNetwork = manager.getActiveNetwork();
+        NetworkCapabilities caps = manager.getNetworkCapabilities(activeNetwork);
+        LinkProperties network = manager.getLinkProperties(activeNetwork);
+        if (network != null && caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
+            for (LinkAddress link : network.getLinkAddresses()) {
+                InetAddress address = link.getAddress();
+                if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address;
+            }
+        }
+        throw new IOException("Private Wi-Fi required.");
+    }
+
+    private void sendAudio() throws Exception {
+        try (AudioServer endpoint = new AudioServer(localAddress())) {
+            server = endpoint;
+            if (stopped) return;
+            invitation = endpoint.invite;
+            update("Waiting for one receiver · invite valid for 2 minutes");
+            try (Socket client = endpoint.accept()) {
+                invitation = "";
+                if (stopped) return;
+                AudioPlaybackCaptureConfiguration capture =
+                        new AudioPlaybackCaptureConfiguration.Builder(projection)
+                        .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                        .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                        .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
+                AudioFormat format = new AudioFormat.Builder().setSampleRate(48000)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
+                int minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO,
+                        AudioFormat.ENCODING_PCM_16BIT);
+                AudioRecord record = new AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
+                        .setAudioFormat(format).setBufferSizeInBytes(Math.max(8192, minimum)).build();
+                try {
+                    record.startRecording();
+                    if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                        throw new IOException("Capture denied.");
+                    OutputStream out = client.getOutputStream();
+                    out.write(new byte[]{'P','C','M','1'});
+                    client.setSoTimeout(0);
+                    // End promptly when the receiver disconnects, even during silence.
+                    new Thread(() -> {
+                        try { client.getInputStream().read(); } catch (IOException ignored) { }
+                        try { client.close(); } catch (IOException ignored) { }
+                    }, "direct-close").start();
+                    update("Sending media audio · 48 kHz stereo");
+                    byte[] data = new byte[LivePcm.BLOCK_BYTES * 2];
+                    while (!stopped) {
+                        int n = record.read(data, 0, data.length, AudioRecord.READ_BLOCKING);
+                        if (n <= 0 || n % 4 != 0) throw new IOException("Capture stopped.");
+                        out.write(data, 0, n);
+                    }
+                } finally { record.release(); }
+            }
+        } finally { if (!stopped) invitation = ""; }
+    }
+
+    private void receiveAudio(AudioInvite invite) throws Exception {
+        try (SSLSocket client = (SSLSocket)Link.socket(invite.pin)) {
+            connection = client;
+            if (stopped) return;
+            client.connect(new InetSocketAddress(invite.address, invite.port), 4000);
+            client.setSoTimeout(6000);
+            client.setTcpNoDelay(true);
+            client.startHandshake();
+            client.getOutputStream().write(("cpy1 " + invite.secret + "\n")
+                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            DataInputStream input = new DataInputStream(client.getInputStream());
+            if (input.readInt() != 0x50434d31) throw new IOException("Invalid format");
+            AudioTrack track = SpeakerService.openTrack();
+            try {
+                LivePcm live = new LivePcm(new LivePcm.Output() {
+                    public int write(byte[] pcm, int bytes) {
+                        return track.write(pcm, 0, bytes, AudioTrack.WRITE_NON_BLOCKING);
+                    }
+                    public int underruns() { return track.getUnderrunCount(); }
+                    public void setBufferFrames(int frames) { track.setBufferSizeInFrames(frames); }
+                }, 192);
+                byte[] data = new byte[LivePcm.BLOCK_BYTES];
+                track.play();
+                update("Receiving Android audio · 48 kHz stereo");
+                while (!stopped) {
+                    input.readFully(data);
+                    live.play(data, SystemClock.elapsedRealtime());
+                }
+            } finally { track.release(); }
+        }
+    }
+
+    private void closeNetwork() {
+        AudioServer endpoint = server;
+        if (endpoint != null) endpoint.close();
+        Socket socket = connection;
+        if (socket != null) try { socket.close(); } catch (IOException ignored) { }
+    }
+
+    @Override public void onDestroy() {
+        stopped = true;
+        active = false;
+        invitation = "";
+        if (status.startsWith("Sending") || status.startsWith("Receiving") || status.contains("…")
+                || status.startsWith("Waiting")) status = "Stopped.";
+        if (projection != null) projection.stop();
+        new Thread(this::closeNetwork).start();
+        super.onDestroy();
+    }
+}

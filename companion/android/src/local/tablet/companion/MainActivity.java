@@ -310,6 +310,7 @@ public final class MainActivity extends Activity {
         appearance.setBackground(shape(soft, 12));
         appearance.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(48)));
         title = label(body, "cpyshare control", 28, ink, true);
+        button(body, "Direct audio · Send or receive", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
         summary = label(body, "", 16, muted, false);
         networkWarning = label(body, "", 14, errorColor, true);
         networkWarning.setVisibility(View.GONE);
@@ -629,7 +630,12 @@ public final class MainActivity extends Activity {
         }
         if (state != null) {
             title.setText(state.optString("name"));
-            if (online) summary.setText(state.optString("status"));
+            if (online) {
+                long expiry = state.optLong("leaseExpires") * 1000L;
+                summary.setText(state.optString("status") + (expiry == 0 ? "" : "\nPaired until "
+                        + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
+                            java.text.DateFormat.SHORT).format(new java.util.Date(expiry))));
+            }
             boolean enabled = online && !busy;
             boolean cameraReady = state.optBoolean("webcamReady") || state.optBoolean("webcam");
             boolean installedCamera = cameraReady || state.optBoolean("webcamInstalled");
@@ -743,7 +749,7 @@ public final class MainActivity extends Activity {
                         return;
                     } else if (token != null && !(error instanceof Link.Rejected)) {
                         online = false;
-                        summary.setText("Reconnecting over USB or Wi-Fi… If the PC session ended, choose Pair device on the PC.");
+                        summary.setText("Reconnecting over USB or Wi-Fi… Choose Reconnect or Pair device on the PC.");
                         if (!poll) message.setText("Reply lost. Check the setting after reconnection.");
                     } else {
                         String detail = error instanceof Link.Rejected ? error.getMessage()

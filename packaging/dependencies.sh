@@ -32,7 +32,7 @@ package_name() {
         systemctl|systemd-run) set -- systemd systemd systemd systemd ;;
         sha256sum|timeout|install) set -- coreutils coreutils coreutils coreutils ;;
         pkexec)         set -- pkexec polkit polkit polkit ;;
-        pactl|parec)    set -- pulseaudio-utils pulseaudio-utils libpulse pulseaudio-utils ;;
+        pactl|parec|pacat)    set -- pulseaudio-utils pulseaudio-utils libpulse pulseaudio-utils ;;
         v4l2-ctl)       set -- v4l-utils v4l-utils v4l-utils v4l-utils ;;
         v4l2loopback-ctl) set -- v4l2loopback-utils v4l2loopback v4l2loopback-utils v4l2loopback-utils ;;
         update-desktop-database) set -- desktop-file-utils desktop-file-utils desktop-file-utils desktop-file-utils ;;
@@ -91,7 +91,7 @@ probe_dependencies() {
     need_python=0
     local tool
     for tool in cc pkg-config adb python3 systemctl systemd-run awk timeout openssl \
-            curl tar gzip sha256sum install update-desktop-database pactl parec pkexec wmctrl; do
+            curl tar gzip sha256sum install update-desktop-database pactl parec pacat pkexec wmctrl; do
         has_command "$tool" || need_package "$tool"
     done
     # APT does not install recommended packages here. Include the Android

@@ -15,6 +15,9 @@ const UNKNOWN_WARNING: &str = "ADB encryption could not be verified. Treat this 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct State {
+    expires: i64,
+    eligible: bool,
+    resume: bool,
     attached: bool,
     verified: bool,
     connected: bool,
@@ -128,10 +131,10 @@ pub(crate) fn install_audio_share() -> Result<(), String> {
     Err(format!("Audio Share installation failed. {detail}"))
 }
 
-fn request(action: &str, id: &str, target: &str) -> Result<State, String> {
+fn request(action: &str, id: &str, target: &str, minutes: i32) -> Result<State, String> {
     let home = std::env::var_os("HOME").ok_or("Missing home folder.")?;
     let result = Command::new(PathBuf::from(home).join(".local/bin/cpyshare-companion"))
-        .args([action, id, target])
+        .args([action, id, target, &minutes.to_string()])
         .output()
         .map_err(|_| "Run ./install.sh to install the companion helper.")?;
     if !result.status.success() {
@@ -155,6 +158,9 @@ struct Panel {
     name: String,
     install: gtk::Button,
     link: gtk::Button,
+    forget: gtk::Button,
+    duration: gtk::SpinButton,
+    lease: gtk::Label,
     connection: gtk::Label,
     warning: gtk::Label,
     code: gtk::Label,
@@ -183,8 +189,32 @@ impl Panel {
         });
         self.install
             .set_sensitive(s.attached && !s.verified && !s.connected);
-        self.link.set_label(if s.connected {
+        let remembered = s.expires > 0;
+        self.duration
+            .set_sensitive(!s.connected && s.eligible && !s.resume);
+        self.forget.set_visible(remembered);
+        self.forget.set_sensitive(!self.busy.get());
+        let expiry = glib::DateTime::from_unix_local(s.expires)
+            .ok()
+            .and_then(|v| v.format("%x %H:%M").ok())
+            .unwrap_or_default();
+        self.lease.set_text(&if remembered {
+            format!(
+                "Remembered until {expiry}. Pausing keeps the original expiry. Forget ends access."
+            )
+        } else if s.connected {
+            "This pairing ends with the session.".into()
+        } else if s.eligible {
+            "0 = this session only. Choose up to 10,080 minutes (7 days) before pairing.".into()
+        } else {
+            "Remembering a pairing requires USB or verified Wireless debugging.".into()
+        });
+        self.link.set_label(if s.connected && remembered {
+            "Pause link"
+        } else if s.connected {
             "Disconnect"
+        } else if s.resume {
+            "Reconnect"
         } else {
             "Pair device"
         });
@@ -335,8 +365,14 @@ impl Panel {
         let revision = self.revision.get();
         let panel = self.clone();
         let id = self.id.clone();
+        let minutes = if action.ends_with("connect") && self.duration.is_sensitive() {
+            self.duration.update();
+            self.duration.value_as_int()
+        } else {
+            0
+        };
         glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || request(action, &id, &target)).await;
+            let result = gio::spawn_blocking(move || request(action, &id, &target, minutes)).await;
             if poll {
                 panel.polling.set(false);
                 if revision != panel.revision.get() {
@@ -380,6 +416,7 @@ pub fn panel() -> gtk::Box {
     let heading = label(&device.name);
     heading.add_css_class("title-3");
     page.append(&heading);
+    page.append(&crate::direct_audio::receiver());
     let connection = label("Checking the device…");
     page.append(&connection);
     let warning = label("");
@@ -416,6 +453,20 @@ pub fn panel() -> gtk::Box {
     actions.append(&install);
     actions.append(&link);
     page.append(&actions);
+    let duration = gtk::SpinButton::with_range(0., 10080., 1.);
+    duration.set_numeric(true);
+    duration.set_sensitive(false);
+    let time_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let caption = label("Remember pairing (minutes)");
+    caption.set_hexpand(true);
+    time_row.append(&caption);
+    time_row.append(&duration);
+    page.append(&time_row);
+    let lease = label("");
+    page.append(&lease);
+    let forget = gtk::Button::with_label("Forget pairing");
+    forget.set_visible(false);
+    page.append(&forget);
     let title = label("Audio Share");
     title.add_css_class("heading");
     title.set_margin_top(6);
@@ -448,6 +499,9 @@ pub fn panel() -> gtk::Box {
         name: device.name,
         install,
         link,
+        forget,
+        duration,
+        lease,
         connection,
         warning,
         code,
@@ -476,11 +530,22 @@ pub fn panel() -> gtk::Box {
         }
     });
     let weak = Rc::downgrade(&panel);
-    panel.link.connect_clicked(move |_| {
+    panel.forget.connect_clicked(move |_| {
         if let Some(p) = weak.upgrade() {
             let connected = p.state.borrow().connected;
+            p.run(if connected { "disconnect" } else { "forget" });
+        }
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.link.connect_clicked(move |_| {
+        if let Some(p) = weak.upgrade() {
+            let s = p.state.borrow();
+            let (connected, remembered, resume) = (s.connected, s.expires > 0, s.resume);
+            drop(s);
             if connected {
-                p.run("disconnect");
+                p.run(if remembered { "pause" } else { "disconnect" });
+            } else if resume {
+                p.setup("resume");
             } else {
                 p.setup("connect");
             }

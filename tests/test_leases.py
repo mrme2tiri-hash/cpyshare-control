@@ -1,0 +1,122 @@
+import dataclasses
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from companion import connect as app
+
+
+class LeaseTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        for name, value in [("LEASE_DIR", base / "leases"), ("APK", base / "app"),
+                            ("LINK_STATE", base / "link.json")]:
+            change = patch.object(app, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        app.APK.write_bytes(b"test apk")
+        self.target = app.Target("demo", "serial", "serial", "identity", "USB")
+
+    def lease(self):
+        auth = app.Pairing(60)
+        token = auth.pair(auth.code)
+        _, pin, material = app.credentials()
+        app.save_lease(self.target, auth, 43112, material)
+        path = app.lease_file("demo")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn(token, path.read_text())
+        self.assertNotIn('"pin"', path.read_text())
+        return auth, token, pin
+
+    def test_resume_verifies_the_same_key_and_needs_token_proof(self):
+        auth, token, pin = self.lease()
+        data = app.check_resume(dataclasses.replace(self.target, transport="Wi-Fi"))
+        self.assertEqual(app.credentials(data)[1], pin)
+        next_session = app.Pairing(resume=data)
+        self.assertFalse(next_session.confirmed)
+        app.publish("demo", "serial", next_session)
+        self.assertIsNone(app.link_info()["pin"])
+        self.assertTrue(next_session.accepts(token))
+        self.assertFalse(next_session.accepts(data["proof"]))
+        self.assertIsNone(next_session.pair(next_session.code))
+        self.assertEqual(auth.expires, next_session.expires)
+        with patch.object(app.time, "time", return_value=auth.expires):
+            self.assertFalse(next_session.accepts(token))
+            self.assertIsNone(app.load_lease("demo"))
+        with patch.object(app.time, "time", return_value=auth.issued - 1):
+            self.assertFalse(auth.accepts(token))
+
+    def test_binding_and_revocation(self):
+        self.lease()
+        for change in (dict(device="second"), dict(usb="other"), dict(device_id="different"),
+                       dict(transport="Legacy 5555"), dict(transport="Unverified Wi-Fi")):
+            with self.assertRaises(RuntimeError):
+                app.check_resume(dataclasses.replace(self.target, **change))
+        app.APK.write_bytes(b"different")
+        with self.assertRaises(RuntimeError):
+            app.check_resume(self.target)
+        with patch.object(app, "inspect"), patch.object(app, "service") as service:
+            app.control("forget", "demo")
+            service.assert_not_called()
+        self.assertFalse(app.lease_file("demo").exists())
+
+    def test_default_and_bounds(self):
+        pair = app.Pairing()
+        token = pair.pair(pair.code)
+        self.assertTrue(pair.accepts(token))
+        self.assertFalse(pair.expires)
+        self.assertFalse(app.LEASE_DIR.exists())
+        for minutes in (-1, 10081):
+            with self.assertRaises(ValueError):
+                app.Pairing(minutes)
+        with self.assertRaises(ValueError):
+            app.lease_file("../x")
+
+    def test_tls_restart_never_reissues_pin_or_extends_lease(self):
+        import json
+        import socket
+        import ssl
+        import threading
+        import hashlib
+        from contextlib import contextmanager
+
+        @contextmanager
+        def running(resume=None):
+            with app.Bridge(self.target, 0 if resume else 15, resume) as server:
+                server.update_link = lambda: app.publish("demo", "serial", server.auth)
+                server.update_link()
+                worker = threading.Thread(target=server.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    yield server
+                finally:
+                    server.shutdown()
+                    worker.join(timeout=3)
+
+        def ask(server, text, expected):
+            client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            client.check_hostname = False
+            client.verify_mode = ssl.CERT_NONE
+            with socket.create_connection(server.server_address, timeout=3) as raw, client.wrap_socket(raw) as stream:
+                self.assertEqual(hashlib.sha256(stream.getpeercert(binary_form=True)).hexdigest(), expected)
+                stream.sendall((text + "\n").encode())
+                return json.loads(stream.recv(8192))
+
+        with running() as first, patch.object(first, "pair_allowed", return_value=True):
+            fingerprint = first.fingerprint
+            key = ask(first, "pair " + first.auth.code, fingerprint)["token"]
+            app.save_lease(self.target, first.auth, 43000, first.material)
+            expires = first.auth.expires
+        with running(app.check_resume(self.target)) as second, patch.object(app, "run", return_value="{}") as run:
+            self.assertTrue(ask(second, "wrong status", fingerprint)["expired"])
+            self.assertIsNone(app.link_info()["pin"])
+            run.assert_not_called()
+            self.assertEqual(ask(second, key + " status", fingerprint), {})
+            self.assertEqual(app.link_info()["pin"], "")
+            self.assertEqual(app.link_info()["expires"], expires)
+            with patch.object(app.time, "time", return_value=expires):
+                self.assertTrue(ask(second, key + " status", fingerprint)["expired"])
+            run.assert_called_once()

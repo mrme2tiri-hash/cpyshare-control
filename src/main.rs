@@ -8,6 +8,7 @@ mod companion;
 mod dashboard;
 mod desktop;
 mod device_screen;
+mod direct_audio;
 mod discovery;
 mod engine;
 mod external;

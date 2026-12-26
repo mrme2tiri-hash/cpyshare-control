@@ -128,7 +128,7 @@ fn apply(id: &str, enable: bool, replace: &[String], provision: bool) -> io::Res
     } else {
         // Provisioning needs local desktop authorization. A paired tablet
         // may only use its existing, correctly labelled output.
-        if !companion_ready(id, &crate::profiles::profile_by_id(id)?.name) {
+        if !companion_ready(id) {
             return Err(io::Error::other(
                 "Set up this webcam once in cpyshare control on the PC.",
             ));
@@ -168,12 +168,8 @@ fn apply(id: &str, enable: bool, replace: &[String], provision: bool) -> io::Res
     Ok(())
 }
 
-pub(crate) fn companion_ready(id: &str, name: &str) -> bool {
-    let expected = format!("{name} Webcam");
-    crate::webcam_setup::ready()
-        && crate::webcam_outputs::resolve(id).is_ok_and(|record| {
-            record["static"] == true || record["label"].as_str() == Some(expected.as_str())
-        })
+pub(crate) fn companion_ready(id: &str) -> bool {
+    crate::webcam_setup::ready() && crate::webcam_outputs::resolve(id).is_ok()
 }
 
 pub(crate) fn companion_active(id: &str) -> io::Result<bool> {

@@ -4,13 +4,17 @@
 
 The Linux application stores profiles and settings in `~/.config/cpyshare-control/`. Profiles can include device names, USB serials, saved wireless addresses and a hash of the Android identifier. The hash helps the app check that a saved address still belongs to the same device.
 
-The PC keeps its pairing secret in memory. The Android companion uses Android Keystore when available and otherwise keeps session credentials in memory. Select **Disconnect** on the PC to end the link or **Forget this session** in the companion to discard the saved session on Android.
+The default companion pairing lasts for one PC session. For an optional time-limited pairing, Linux saves a token verifier, the pinned TLS certificate and private key, the device binding, APK digest, port and expiry under `~/.config/cpyshare-control/leases/` in private files. Keep this directory out of shared backups. The PC stores no reusable PIN or plaintext bearer token there. **Forget pairing**, device removal and uninstall remove the saved lease. Expired offline records may remain on disk until replaced or removed, and cannot reconnect. The Android companion uses Android Keystore when available and otherwise keeps session credentials in memory. Select **Disconnect** on the PC to end the link or **Forget this session** in the companion to discard the saved session on Android.
 
 ## Network safety
 
 Prefer USB or Android Wireless debugging. Starting a mirror over USB can enable legacy ADB on port 5555 for automatic fallback. Legacy ADB traffic is unencrypted. Use it only on a secure private network you control. Avoid it on someone else’s Wi-Fi and on public, guest or shared networks.
 
 Disconnecting the companion leaves Android debugging settings in place. Before joining an untrusted network, stop the mirror, disconnect the companion and turn off debugging on Android. See [connection and pairing security](audio-share.md#reconnecting-over-usb-and-wi-fi).
+
+## Direct audio
+
+[Direct audio](direct-audio.md) opens a temporary TLS listener on the Android sender’s private network address. Protect the invite and clear it from clipboard history after use. This mode does not save PCM, scan the network or grant remote controls. Each sharing session needs fresh Android permission.
 
 ## Sharing diagnostics
 

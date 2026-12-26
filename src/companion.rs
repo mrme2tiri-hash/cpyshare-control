@@ -156,7 +156,7 @@ fn status(id: &str) -> io::Result<Value> {
         "preset":preset, "stream":crate::stream_values(),
         "mic":microphones::companion_active(id).unwrap_or(false),
         "webcamInstalled":crate::webcam_setup::ready(),
-        "webcamReady":webcams::companion_ready(id, &device.name),
+        "webcamReady":webcams::companion_ready(id),
         "webcam":webcams::companion_active(id).unwrap_or(false),
         "camera":config["facing"].as_str().unwrap_or("front"),
         "rotation":rotation, "reflect":reflect, "flip":flip,

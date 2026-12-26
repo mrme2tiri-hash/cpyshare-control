@@ -29,10 +29,25 @@ pub(crate) fn resolve(id: &str) -> io::Result<Value> {
     helper("resolve", id)
 }
 
+// The kernel card field has room for 31 bytes including " Webcam".
+fn card_name(name: &str) -> &str {
+    name[..name.floor_char_boundary(24)].trim_end()
+}
+
+#[test]
+fn card_name_preserves_whole_utf8_characters() {
+    assert_eq!(card_name("Studio"), "Studio");
+    assert_eq!(
+        card_name("12345678901234567890123🎧"),
+        "12345678901234567890123"
+    );
+}
+
 pub(crate) fn ensure(id: &str) -> io::Result<()> {
     let device = crate::profiles::profile_by_id(id)?;
     helper("prepare", id)?;
-    let expected = format!("{} Webcam", device.name);
+    let name = card_name(&device.name);
+    let expected = format!("{name} Webcam");
     if crate::webcam_setup::static_camera() {
         let record = resolve(id).map_err(|e| io::Error::other(format!(
             "One webcam per boot on this driver. Reboot and install for this device to switch. {e}"
@@ -42,10 +57,10 @@ pub(crate) fn ensure(id: &str) -> io::Result<()> {
         }
         return Ok(());
     }
-    if let Ok(record) = resolve(id) {
-        if record["label"].as_str() == Some(expected.as_str()) {
-            return Ok(());
-        }
+    // resolve checks the root-owned profile, boot, node identity and actual
+    // kernel label. An existing camera keeps that label until reboot.
+    if resolve(id).is_ok() {
+        return Ok(());
     }
     let output = Command::new("/usr/bin/id").arg("-u").output()?;
     if !output.status.success() {
@@ -67,7 +82,7 @@ pub(crate) fn ensure(id: &str) -> io::Result<()> {
             "--profile",
             id,
             "--name",
-            &device.name,
+            name,
         ])
         .output()?;
     if !authorization.status.success() {

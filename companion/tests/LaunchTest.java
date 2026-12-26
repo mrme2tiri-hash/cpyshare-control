@@ -29,6 +29,24 @@ public class LaunchTest {
         return null;
     }
 
+    @Test public void directAudioOpensWithoutPairingAndChecksInvites() throws Exception {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            assertTrue(find(root, "Start sharing audio").isEnabled());
+            assertTrue(find(root, "Listen").isEnabled());
+            assertFalse(DirectAudioService.active);
+            assertNull(find(root, "Copy one-time invite"));
+            String suffix = "/35000/" + "a".repeat(64) + "/" + "f".repeat(32);
+            assertEquals(35000, new AudioInvite("cpy1/192.168.0.5" + suffix).port);
+            for (String host : new String[]{"localhost", "127.0.0.1", "192.0.2.1", "10.0.1", "10.0.0.256"}) {
+                try {
+                    new AudioInvite("cpy1/" + host + suffix);
+                    fail("Accepted invalid host");
+                } catch (java.io.IOException expected) {}
+            }
+        }
+    }
+
     private static void checkScreen(MainActivity activity, String route, String theme) throws Exception {
         View root = activity.findViewById(android.R.id.content);
         String status = route != null ? route + " link ready to pair" : "Start pairing on the PC over USB or Wi-Fi.";
@@ -41,6 +59,7 @@ public class LaunchTest {
         assertFalse(activity.isFinishing());
         assertNotNull(status, find(root, status));
         assertNotNull(find(root, "Theme · " + theme));
+        assertNotNull(find(root, "Direct audio · Send or receive"));
         assertEquals(route != null, find(root, "Pair").isEnabled());
         ArrayList<View> warnings = new ArrayList<>();
         root.findViewsWithText(warnings, "someone else’s Wi-Fi", View.FIND_VIEWS_WITH_TEXT);

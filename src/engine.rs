@@ -591,7 +591,7 @@ pub fn run(device_id: Option<String>) -> ! {
                     if video_enabled {
                         env = current.clone();
                         applied_video =
-                            video_arguments(&serial, &selected.name, &selected.settings, &env);
+                            video_arguments(&serial, &device_name, &selected.settings, &env);
                         video = scrcpy(applied_video.clone());
                         fullscreen = crate::fullscreen::Startup::for_args(&applied_video);
                         if video.is_none() {
@@ -711,7 +711,7 @@ pub fn run(device_id: Option<String>) -> ! {
             {
                 let enabled = current.get("ENABLE_VIDEO").is_none_or(|v| v == "1");
                 let requested =
-                    video_arguments(&serial, &selected.name, &selected.settings, &current);
+                    video_arguments(&serial, &device_name, &selected.settings, &current);
                 if video_enabled && !enabled {
                     stop_child(&mut video);
                     fullscreen = None;

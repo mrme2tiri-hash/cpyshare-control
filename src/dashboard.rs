@@ -507,6 +507,7 @@ pub fn show(app: &adw::Application) {
         devices.add.set_halign(gtk::Align::Center);
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
+        body.append(&crate::direct_audio::receiver());
         let tools = gtk::Expander::new(Some("Tools"));
         tools.set_child(Some(&crate::desktop::controls()));
         body.append(&tools);
@@ -533,6 +534,60 @@ pub fn show(app: &adw::Application) {
     let feedback = devices.result.clone();
     remove.connect_clicked(move |button| crate::confirm_device_removal(button, &feedback));
     picker_row.append(&devices.picker);
+    let rename = gtk::Button::from_icon_name("document-edit-symbolic");
+    rename.set_tooltip_text(Some("Rename selected device…"));
+    rename.add_css_class("flat");
+    rename.connect_clicked(move |button| {
+        let Some(window) = button.root().and_then(|r| r.downcast::<gtk::Window>().ok()) else {
+            return;
+        };
+        let Ok(current) = profiles::active_profile() else {
+            return;
+        };
+        let dialog = gtk::Dialog::builder()
+            .title("Rename device")
+            .modal(true)
+            .transient_for(&window)
+            .default_width(360)
+            .build();
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog
+            .add_button("Rename", gtk::ResponseType::Accept)
+            .add_css_class("suggested-action");
+        dialog.set_default_response(gtk::ResponseType::Accept);
+        let body = column(10);
+        body.set_margin_start(16);
+        body.set_margin_end(16);
+        body.set_margin_top(16);
+        body.set_margin_bottom(16);
+        let entry = gtk::Entry::builder()
+            .text(&current.name)
+            .max_length(48)
+            .activates_default(true)
+            .build();
+        let feedback =
+            label("This changes the profile name. Open streams keep their labels until restarted.");
+        body.append(&entry);
+        body.append(&feedback);
+        dialog.content_area().append(&body);
+        dialog.connect_response(move |dialog, response| {
+            if response == gtk::ResponseType::Accept {
+                if let Err(e) =
+                    profiles::with_store(|store| store.rename(&current.id, &entry.text()))
+                {
+                    feedback.set_text(&e.to_string());
+                    return;
+                }
+                if let Some(app) = window.application().and_downcast::<adw::Application>() {
+                    show(&app);
+                    window.close();
+                }
+            }
+            dialog.close();
+        });
+        dialog.present();
+    });
+    picker_row.append(&rename);
     picker_row.append(&remove);
     identity.append(&picker_row);
     identity.append(&summary);

@@ -152,6 +152,12 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 - **Keep volume above 0** is an optional [workaround for devices that send silence at zero](docs/audio-dup-volume-zero.md). Set it per device in **Preferences → Stream** on Linux or **Audio** in the companion. It defaults to OFF. During duplication it sends one Volume Up press at zero, which can make the device audible. Leave it OFF if capture works at zero.
 - Linux can show **one volume reminder per device session**. It directs you to the muted PC control or suggests raising Android media volume if duplicated audio goes silent at zero. The reminder never changes your volume.
 
+## Direct audio, device names and pairing duration
+
+Use **Direct audio** on Android to send permitted media to another Android device or to Linux over a trusted private network. On Linux, open **Preferences → Share → Receive Android audio over Wi-Fi**. The first-run screen also has a receiver. The sender grants capture access and creates a single-use invitation. No PC is needed between Android devices.
+
+Click the pencil beside a profile to rename it. To reconnect the PC companion across sessions, set **Remember pairing (minutes)** before pairing. The default is session only. [Setup, security and test checklist](docs/direct-audio.md).
+
 ## Android companion
 
 **PC mirror** starts and stops the session. **Streaming** sits directly below it with per-device video presets. **Video** groups window, input, video quality and webcam settings. **Audio** groups device playback, duplication, microphone, Audio Share, live levels and both volume sliders. The separate audio and video editors save only the fields they display.

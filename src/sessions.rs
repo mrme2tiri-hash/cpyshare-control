@@ -287,6 +287,15 @@ pub fn remove_device(device_id: &str) -> io::Result<()> {
             dir.join("devices.before-remove.json"),
         )?;
 
+        if glib_runtime_link()["device"].as_str() == Some(device_id) {
+            systemctl(&["stop", "cpyshare-companion.service"])?;
+        }
+        let lease = dir.join("leases").join(format!("{device_id}.json"));
+        if let Err(e) = std::fs::remove_file(lease)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
         crate::usb_start::forget(device_id)?;
         systemctl(&["disable", "--now", &name])?;
         forget_profile(store, device_id);
