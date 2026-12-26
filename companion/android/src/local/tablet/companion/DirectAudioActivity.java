@@ -29,10 +29,10 @@ public final class DirectAudioActivity extends Activity {
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
-    private Button diagnostics, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema, stability;
+    private Button diagnostics, syncNow, savedBridge, forgetBridge, channel, pause, add, captureButton, cinema, stability;
     private final Button[] codec = new Button[2];
     private final Button[] disconnect = new Button[2];
-    private LinearLayout tabs, bridgeSection;
+    private LinearLayout tabs, bridgeSection, codecs, peers;
     private Button listenTab, shareTab;
     private boolean sharing, adbMode;
     private LinearLayout methods, adbPanel;
@@ -217,8 +217,10 @@ public final class DirectAudioActivity extends Activity {
             showStats = !showStats;
             diagnostics.setText(showStats ? "Hide diagnostics" : "Show diagnostics");
         });
-        LinearLayout codecs = box(body, true);
-        LinearLayout peers = box(body, true);
+        codecs = box(body, true);
+        peers = box(body, true);
+        codecs.setPadding(0, dp(6), 0, 0);
+        peers.setPadding(0, dp(6), 0, 0);
         for (int i = 0; i < 2; i++) {
             final int index = i;
             codec[i] = button(codecs, "", false, v -> {
@@ -271,6 +273,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Pause source on Stop", "pauseStop", true);
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
+        option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
@@ -407,18 +410,16 @@ public final class DirectAudioActivity extends Activity {
         heading(connect, "Device → Device", "direct");
         savedSender = box(connect, false);
         LinearLayout via = box(null, false);
-        heading(via, "Device A → PC → Device B", "bridge");
-        savedBridge = button(via, "Listen via saved PC bridge", true, v -> bridgeChoice(null, false));
+        heading(via, "ADB mode", "adbListen");
+        LinearLayout routes = box(via, true);
+        button(routes, "On this device", false, v -> localAdb());
+        savedBridge = button(routes, "Via PC bridge", false, v -> {
+            if (SavedBridge.exists(this)) bridgeChoice(null, false);
+            else new AlertDialog.Builder(this).setTitle("Via PC bridge")
+                    .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the sharing device or PC. You can also paste its invite here.")
+                    .setPositiveButton("OK", null).show();
+        });
         forgetBridge = button(via, "Forget bridge", false, v -> forgetBridge());
-        button(via, "ADB audio", false, v -> new AlertDialog.Builder(this)
-                .setTitle("ADB audio")
-                .setItems(new String[]{"On this device", "Via PC bridge"}, (dialog, index) -> {
-                    if (index == 0) localAdb();
-                    else if (SavedBridge.exists(this)) bridgeChoice(null, false);
-                    else new AlertDialog.Builder(this).setTitle("Via PC bridge")
-                            .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the sharing device or PC. You can also paste its invite here.")
-                            .setPositiveButton("OK", null).show();
-                }).setNegativeButton("Cancel", null).show());
         text(connect, "Scan or paste an invite from a device or PC bridge.", 14, muted);
         LinearLayout input = box(connect, true);
         invitation = new EditText(this);
@@ -474,6 +475,27 @@ public final class DirectAudioActivity extends Activity {
         LinearLayout clicksRow = box(receiver, true);
         clicksRow.addView(clicks, new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, clicksRow, "clicks", accent);
+        LinearLayout syncRow = box(receiver, true);
+        CheckBox sync = new CheckBox(this);
+        sync.setText("Automatic synchronization · Experimental");
+        sync.setTextColor(ink);
+        sync.setMinHeight(dp(48));
+        sync.setChecked(prefs.getBoolean("autoSync", false));
+        sync.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("autoSync", on).apply();
+            DirectAudioService.autoSync = on;
+        });
+        syncRow.addView(sync, new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(this, syncRow, "sync", accent);
+        syncNow = button(receiver, "Sync now", false, v -> {
+            int live = DirectAudioService.ready;
+            if (live == 3) {
+                new AlertDialog.Builder(this).setTitle("Clear queued audio for which source?")
+                        .setItems(new String[]{"Source 1", "Source 2"}, (d, index) -> command("catchUp", index))
+                        .setNegativeButton("Cancel", null).show();
+            } else if (live != 0) command("catchUp", live == 1 ? 0 : 1);
+        });
+        syncNow.setTooltipText("Skip queued audio and resume live");
         receive = button(receiver, "Connect", true, v -> {
             String value = invitation.getText().toString().trim();
             try {
@@ -848,7 +870,10 @@ public final class DirectAudioActivity extends Activity {
             if (!hint.contentEquals(invitation.getHint())) invitation.setHint(hint);
             diagnostics.setVisibility(active && live != 0 ? View.VISIBLE : View.GONE);
             boolean remembered = (!active || adding) && SavedBridge.exists(DirectAudioActivity.this);
-            savedBridge.setVisibility(remembered ? View.VISIBLE : View.GONE);
+            syncNow.setVisibility(listening && live != 0 && !DirectAudioService.paused ? View.VISIBLE : View.GONE);
+            codecs.setVisibility(listening && (live & DirectAudioService.adbSources) != 0
+                    ? View.VISIBLE : View.GONE);
+            peers.setVisibility(active && mask == 3 ? View.VISIBLE : View.GONE);
             forgetBridge.setVisibility(remembered && !active ? View.VISIBLE : View.GONE);
             bridgeSection.setVisibility(active && !adding ? View.GONE : View.VISIBLE);
             tabs.setVisibility(active ? View.GONE : View.VISIBLE);

@@ -24,7 +24,7 @@ public final class DirectAudioService extends Service {
     static volatile long lastSignal;
     static volatile String stats = "";
     private PowerManager.WakeLock cpu;
-    static volatile boolean receiving, reduceClicks;
+    static volatile boolean receiving, reduceClicks, autoSync;
     static volatile int channels;
     static volatile boolean paused;
     static volatile QualityPcm.Mode mode = QualityPcm.Mode.QUALITY;
@@ -143,8 +143,9 @@ public final class DirectAudioService extends Service {
         volatile int gap;
         volatile boolean stopping;
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
-        boolean remotePaused, interrupted, opus;
-        volatile boolean decoderFailed;
+        boolean remotePaused, interrupted, opus, syncUnsupported;
+        volatile String opusError;
+        volatile boolean codecFailure;
         volatile com.tananaev.adblib.AdbConnection adb;
         volatile Intent retry;
         int attempts;
@@ -341,6 +342,7 @@ public final class DirectAudioService extends Service {
         captureStats = "";
         captureMode = CapturePcm.Mode.from(prefs.getString("captureMode", ""));
         mode = savedMode(prefs);
+        autoSync = prefs.getBoolean("autoSync", false);
         reduceClicks = prefs.getBoolean("clicks", false);
         channels = prefs.getInt("channels", ListeningPcm.STEREO);
         active = true;
@@ -431,7 +433,7 @@ public final class DirectAudioService extends Service {
             } catch (SocketTimeoutException timeout) {
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
             } catch (Exception error) {
-                result = peer.decoderFailed ? "Opus unavailable or interrupted. Try PCM." : peer.connected ? "Device disconnected."
+                result = peer.opusError != null ? peer.opusError : peer.connected ? "Device disconnected."
                         : tv != null && intent.getBooleanExtra("adbWireless", false)
                         ? (authorized[0] ? "ADB connected but audio stopped. " : "Wireless ADB failed. Use Test connection and check the connection port. ")
                                 + error.getClass().getSimpleName()
@@ -452,6 +454,13 @@ public final class DirectAudioService extends Service {
     private void finishPeer(Peer peer, String message) {
         // A replaced worker can return while its slot waits for the retry timer.
         if (stopped || slots[peer.index] != peer || (peer.closed && !message.isEmpty())) return;
+        if (!message.isEmpty() && peer.opus && peer.codecFailure && peer.retry != null
+                && option("pcmFallback", false)) {
+            peer.retry = new Intent(peer.retry).putExtra("adbOpus", false);
+            replace(peer, 0);
+            notice = "Opus failed. Reconnecting source " + (peer.index + 1) + " with PCM…";
+            return;
+        }
         if (!message.isEmpty() && receiving && peer.retry != null && peer.attempts < 2
                 && (peer.connected || peer.attempts > 0) && option("recover", false)) {
             replace(peer, peer.attempts + 1);
@@ -649,7 +658,19 @@ public final class DirectAudioService extends Service {
                 if (!paused) peer.queue.offer(data, data.length);
             }
         } catch (IOException | RuntimeException ended) {
-            peer.decoderFailed = peer.opus && !peer.closed && !stopped;
+            if (peer.opus && !peer.closed && !stopped) {
+                if (ended instanceof OpusInput.CodecFailure) {
+                    peer.codecFailure = true;
+                    peer.opusError = ended.getMessage();
+                } else if (ended instanceof RuntimeException) {
+                    peer.codecFailure = true;
+                    peer.opusError = "Opus decoder failed on listening device. Try PCM.";
+                } else if (ended instanceof EOFException) {
+                    peer.opusError = "Opus stream ended unexpectedly. Reconnect to the sharing device.";
+                } else {
+                    peer.opusError = "ADB audio interrupted. Check the connection to the sharing device.";
+                }
+            }
             // Closing the queue wakes playback, including while paused or priming.
         } finally { peer.queue.close(); }
     }
@@ -707,6 +728,14 @@ public final class DirectAudioService extends Service {
         }
         public void start() { track.play(); }
         public int underruns() { return track.getUnderrunCount(); }
+        public boolean speed(float multiplier) {
+            try {
+                track.setPlaybackParams(new PlaybackParams().allowDefaults()
+                        .setAudioFallbackMode(PlaybackParams.AUDIO_FALLBACK_MODE_FAIL)
+                        .setPitch(1f).setSpeed(multiplier));
+                return true;
+            } catch (RuntimeException unsupported) { return false; }
+        }
         public boolean rate(int hz) {
             try { return track.setPlaybackRate(hz) == AudioTrack.SUCCESS; }
             catch (RuntimeException unsupported) { return false; }
@@ -727,6 +756,7 @@ public final class DirectAudioService extends Service {
             while (!stopped && !peer.closed) {
                 long epoch = publishedEpoch, revision = peer.revision;
                 QualityPcm.Mode selected = mode;
+                boolean sync = autoSync;
                 if (paused && reading) {
                     if (peer.queue.isClosed()) throw new java.io.EOFException("Stream ended");
                     SystemClock.sleep(20);
@@ -744,7 +774,7 @@ public final class DirectAudioService extends Service {
                         new Thread(() -> readNetwork(peer, input), "direct-read-" + peer.index).start();
                         reading = true;
                     }
-                    render(peer, output, selected, epoch, revision);
+                    render(peer, output, selected, epoch, revision, sync);
                 } catch (java.io.EOFException ended) {
                     throw ended;
                 } catch (IOException stalled) {
@@ -758,7 +788,7 @@ public final class DirectAudioService extends Service {
                     output.close();
                     // Keep the direct ADB reserve across preset changes. Pause
                     // already clears the queue, and catch-up is a separate command.
-                    if (revision == peer.revision && peer.adb == null) peer.queue.clear();
+                    if (revision == peer.revision && peer.adb == null && sync == autoSync && !sync) peer.queue.clear();
                 }
             }
         } finally {
@@ -768,34 +798,46 @@ public final class DirectAudioService extends Service {
     }
 
     private void render(Peer peer, TrackOutput output, QualityPcm.Mode selected,
-                        long epoch, long revision) throws Exception {
+                        long epoch, long revision, boolean sync) throws Exception {
         long startedAt = SystemClock.elapsedRealtime(), sampleAt = startedAt, received = peer.received, head = output.head();
         boolean directAdb = peer.adb != null;
         peer.traffic.reset();
         QualityPcm player = new QualityPcm(output, selected, sampleAt, directAdb);
+        if (!sync) peer.syncUnsupported = false;
+        if (sync && !peer.syncUnsupported) player.enableSync();
         int underruns = output.underruns();
         float gain = 1f;
         while (!stopped && !paused && !peer.closed && epoch == publishedEpoch
-                && revision == peer.revision && mode == selected) {
+                && revision == peer.revision && mode == selected && sync == autoSync) {
             float volume = (ready | (1 << peer.index)) == 3 ? 0.5f : 1f;
             if (gain != volume) { output.track.setVolume(volume); gain = volume; }
             long now = SystemClock.elapsedRealtime();
             int gap = (!directAdb || peer.gapAt >= startedAt) && now - peer.gapAt < 1000 ? peer.gap : 0;
-            if (!player.pump(peer.queue, now, gap, channels, reduceClicks)) SystemClock.sleep(1);
+            try {
+                if (!player.pump(peer.queue, now, gap, channels, reduceClicks)) SystemClock.sleep(1);
+            } finally {
+                if (player.unsupported()) peer.syncUnsupported = true;
+            }
             long elapsed = now - sampleAt;
             if (elapsed < 2000) continue;
             long incoming = peer.received, played = output.head();
             int total = output.underruns();
             String signal = peer.lastRead == 0 || now - peer.lastRead > 250 ? "Waiting for data"
                     : now - peer.lastAudible > 250 ? "Silent samples" : "Audio";
+            int queued = Math.round(peer.queue.depth() * 128 / 48f);
+            String adjustment = !sync ? " · Rate adjustment " + player.correctionHz() + " Hz"
+                    : peer.syncUnsupported ? "\nSync unavailable on this output"
+                    : "\n" + (player.speedPermille() > 1000 ? "Catching up" : "Monitoring")
+                            + " · Excess " + Math.max(0, queued - player.targetMs()) + " ms · "
+                            + String.format(java.util.Locale.ROOT, "%.3f×", player.speedPermille() / 1000f);
             String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + (player.priming() ? " · Buffering" : "")
                     + " · In " + (incoming - received) * 1000 / elapsed
                     + " · Played " + ((played - head) & 0xffffffffL) * 1000 / elapsed + " frames/s"
-                    + "\nQueue " + Math.round(peer.queue.depth() * 128 / 48f)
+                    + "\nQueue " + queued
                     + " ms · Target " + player.targetMs() + " ms · Output "
                     + Math.round(output.track.getBufferSizeInFrames() / 48f) + " ms"
                     + "\nUnderruns " + (total - underruns) + " in " + Math.round(elapsed / 1000f)
-                    + " s · Refills " + player.refills() + " · Rate adjustment " + player.correctionHz() + " Hz"
+                    + " s · Refills " + player.refills() + adjustment
                     + "\nReads · " + peer.arrivals.summary() + " · Lost frames " + peer.queue.droppedFrames()
                     + (directAdb ? "\n" + peer.traffic.sample(elapsed) : "")
                     + (reduceClicks ? " · Samples smoothed " + player.repaired() : "");

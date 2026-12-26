@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · Companion 0.9.6
+# Audio streaming and remembered pairing · Companion 0.9.7
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -9,7 +9,7 @@ See the [Android audio guide](../companion/tv/README.md) for Audio streaming and
 | Android → Linux, including an audio-only mirror | On Linux turn **Video and input** off, **Play audio** on, then **Start** | Existing scrcpy and authorized ADB |
 | Android → Linux on the local network | **Audio streaming** on Android, **Receive Android audio over Wi-Fi** on Linux | Companion on the source, Linux app with pacat |
 | Android → Android directly | **Audio streaming** on both | Companion on both devices, no PC required |
-| Android → Android via ADB | **Audio streaming → Listen → ADB audio → On this device** | Android 11+ sharing device with [Wireless debugging or legacy ADB](../companion/tv/README.md#set-up-adb-on-the-sharing-device) |
+| Android → Android via ADB | **Audio streaming → Listen → ADB mode → On this device** | Android 11+ sharing device with [Wireless debugging or legacy ADB](../companion/tv/README.md#set-up-adb-on-the-sharing-device) |
 | Android → Linux → Android | [PC audio bridge](../companion/tv/README.md#pc-audio-bridge) | Authorized sharing device and Linux PC. Optionally remember one listening device until revoked. |
 | Linux → Android | **Device settings → Audio → Audio Share** | Paired companion and optional Audio Share server |
 

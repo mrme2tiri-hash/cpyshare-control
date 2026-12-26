@@ -123,10 +123,13 @@ public class UnifiedTest {
         assertArrayEquals(new byte[]{68,65,84,65,1,2,0,0}, LocalAdb.header("DATA",513));
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity view = screen.get();
-            find(view.findViewById(android.R.id.content), "ADB audio").performClick();
+            View root = view.findViewById(android.R.id.content);
+            assertNotNull(find(root, "ADB mode"));
+            assertNotNull(find(root, "Via PC bridge"));
+            find(root, "On this device").performClick();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-            assertEquals("On this device", dialog.getListView().getItemAtPosition(0));
-            assertEquals("Via PC bridge", dialog.getListView().getItemAtPosition(1));
+            assertTrue(dialog.isShowing());
+            assertNotNull(find(dialog.getWindow().getDecorView(), "Wireless debugging · encrypted"));
             assertNull(Shadows.shadowOf(view).getNextStartedService());
             dialog.dismiss();
         }
@@ -326,6 +329,50 @@ public class UnifiedTest {
         assertFalse(DirectAudioService.hasSignal(new byte[1024], 1024));
     }
 
+    @Test public void syncIsOptInAndManualSyncTargetsOnlySelectedSource() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            View root = view.findViewById(android.R.id.content);
+            CheckBox sync = (CheckBox)find(root, "Automatic synchronization · Experimental");
+            assertFalse(sync.isChecked());
+            assertNull(find(root, "Sync now"));
+            find(root, "Extra · App preferences").performClick();
+            assertFalse(((CheckBox)find(root, "Switch to PCM if Opus fails")).isChecked());
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.occupied = DirectAudioService.ready = 3;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            sync.performClick();
+            assertTrue(DirectAudioService.autoSync);
+            assertTrue(view.getSharedPreferences("direct", 0).getBoolean("autoSync", false));
+            find(root, "Sync now").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertNull(Shadows.shadowOf(view).getNextStartedService());
+            dialog.getListView().performItemClick(null, 1, 1);
+            ShadowLooper.idleMainLooper();
+            Intent request = Shadows.shadowOf(view).getNextStartedService();
+            assertEquals("catchUp", request.getAction());
+            assertEquals(1, request.getIntExtra("slot", -1));
+            sync.performClick();
+            assertFalse(DirectAudioService.autoSync);
+        } finally {
+            DirectAudioService.autoSync = DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+        }
+    }
+
+    @Test public void opusDisabledAndTruncatedHeadersReportDifferentFailures() throws Exception {
+        for (byte[] bytes : new byte[][]{new byte[4], new byte[]{0,0,0,1}, new byte[2]}) {
+            try {
+                new OpusInput(new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes)));
+                fail();
+            } catch (OpusInput.CodecFailure unavailable) {
+                assertEquals(4, bytes.length);
+            } catch (java.io.EOFException disconnected) {
+                assertEquals(2, bytes.length);
+            }
+        }
+    }
+
     @Test public void presetsAndAudioControlsStayLive() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
@@ -418,7 +465,7 @@ public class UnifiedTest {
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertNotNull(find(root, "ADB codec · PCM"));
             find(root, "Add second source").performClick();
-            assertNotNull(find(root, "ADB audio"));
+            assertNotNull(find(root, "On this device"));
             view.onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", "cpyadb/192.168.10.6"));
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             View setup = dialog.getWindow().getDecorView();

@@ -25,6 +25,7 @@ final class QualityPcm {
         int underruns();
         void start();
         boolean rate(int hz);
+        default boolean speed(float multiplier) { return false; }
     }
 
     static final int CAPACITY = 375; // One second, including the largest prime and burst margin.
@@ -58,6 +59,47 @@ final class QualityPcm {
     int correctionHz() { return correction; }
     long repaired() { return filter.repaired(); }
     boolean priming() { return priming; }
+
+    // A separate controller per output. Never combine pitch-preserving speed
+    // with setPlaybackRate, which changes both tempo and pitch.
+    private boolean sync, unsupported;
+    private int extraPermille, reserveMs;
+    private long reserveUntil;
+    void enableSync() { sync = true; }
+    boolean unsupported() { return unsupported; }
+    int speedPermille() { return 1000 + extraPermille; }
+
+    private void speed(int extra) throws IOException {
+        if (extra == extraPermille || unsupported) return;
+        if (out.speed(1f + extra / 1000f)) {
+            extraPermille = extra;
+        } else {
+            unsupported = true;
+            // Recreate a track that cannot return to normal speed.
+            if (extraPermille != 0) throw new IOException("Cannot restore playback speed");
+        }
+    }
+
+    private void synchronize(int depth, long now, int gapMs, boolean starved) throws IOException {
+        if (now >= reserveUntil) reserveMs = 0;
+        if (gapMs >= 80) {
+            reserveMs = Math.max(reserveMs, gapMs);
+            reserveUntil = now + 10000;
+        }
+        int excess = depth * FRAMES / 48 - Math.max(target, reserveMs);
+        if (!started || priming || starved || gapMs >= 100 || excess < 30) {
+            speed(0);
+            low = Integer.MAX_VALUE;
+            windowStart = now;
+            return;
+        }
+        // Use the minimum over two seconds to ignore isolated packet bursts.
+        low = Math.min(low, excess);
+        if (now - windowStart < 2000) return;
+        speed(low >= 300 ? 20 : low >= 150 ? 15 : low >= 80 ? 10 : 5);
+        low = Integer.MAX_VALUE;
+        windowStart = now;
+    }
 
     private void adapt(long now, int gapMs, int depth) {
         int count = out.underruns();
@@ -110,8 +152,10 @@ final class QualityPcm {
             // The original Cinema path kept feeding a nonempty output queue.
             // A delayed underrun report alone should not start another refill.
             int depth = queue.depth();
+            int previous = underruns;
             if (mode == Mode.CINEMA && depth >= 4) underruns = out.underruns();
             adapt(now, gapMs, depth);
+            if (sync) synchronize(depth, now, gapMs, underruns > previous);
             int need = priming ? (target * 48 + FRAMES - 1) / FRAMES : 1;
             int n = queue.poll(block, need);
             if (n < 0) throw new java.io.EOFException("Stream ended");
@@ -136,7 +180,7 @@ final class QualityPcm {
             out.start();
             started = true;
         }
-        if (offset == block.length) drift(queue.depth(), now);
+        if (!sync && offset == block.length) drift(queue.depth(), now);
         return true;
     }
 }

@@ -144,6 +144,11 @@ public class QualityPcmTest {
         public void start() { started++; }
         public int underruns() { return underruns; }
         public boolean rate(int rate) { hz = rate; return true; }
+        public boolean speed(float multiplier) {
+            assertTrue(multiplier >= 1f && multiplier <= 1.02f);
+            hz = Math.round(multiplier * 48000);
+            return true;
+        }
         void tick() {
             if (started == 0) return;
             remainder += hz;
@@ -188,6 +193,66 @@ public class QualityPcmTest {
             for (int batch : new int[]{1, 30, 56, 57, 60, 75, 96})
                 simulate(mode, batch, 0, 20000);
         }
+    }
+
+    @Test public void syncGraduallyDrainsHalfSecondWithoutSkipping() throws Exception {
+        Clock out = new Clock(QualityPcm.Mode.LOW);
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.LOW, 0, true);
+        player.enableSync();
+        PcmQueue q = incoming();
+        offer(q, 210);
+        int blocks = 210;
+        java.util.Set<Integer> speeds = new java.util.HashSet<>();
+        for (int ms = 0; ms < 60000; ms++) {
+            out.tick();
+            if (ms * 48 >= (blocks - 210) * 128) {
+                offer(q, 1);
+                blocks++;
+            }
+            while (q.depth() > 0 && player.pump(q, ms, 0, 0, false)) { }
+            if (ms < 2000) assertEquals(48000, out.hz);
+            speeds.add(player.speedPermille());
+        }
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList(1000,1005,1010,1015,1020)), speeds);
+        assertEquals(48000, out.hz);
+        assertEquals(0, out.underruns);
+        assertEquals(0, q.droppedFrames());
+        assertTrue(q.depth() < 22 && q.depth() > 3);
+        long inFlight = blocks * 128L - out.played - out.queued - q.depth() * 128L;
+        assertTrue(inFlight >= 0 && inFlight <= 128);
+    }
+
+    @Test public void syncPausesOnGapAndProtectsRecentReserve() throws Exception {
+        Clock out = new Clock(QualityPcm.Mode.LOW);
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.LOW, 0, true);
+        player.enableSync();
+        PcmQueue q = incoming();
+        offer(q, 180);
+        player.pump(q, 0, 0, 0, false);
+        player.pump(q, 2100, 0, 0, false);
+        assertEquals(1020, player.speedPermille());
+        player.pump(q, 2110, 470, 0, false);
+        assertEquals(1000, player.speedPermille());
+        player.pump(q, 5000, 0, 0, false);
+        assertEquals(1000, player.speedPermille());
+        player.pump(q, 12000, 0, 0, false);
+        player.pump(q, 14500, 0, 0, false);
+        assertEquals(1020, player.speedPermille());
+        out.underruns++;
+        player.pump(q, 14510, 0, 0, false);
+        assertEquals(1000, player.speedPermille());
+    }
+
+    @Test public void unsupportedSpeedLeavesOutputRunning() throws Exception {
+        Fake out = new Fake();
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.QUALITY, 0);
+        player.enableSync();
+        PcmQueue q = incoming();
+        offer(q, 200);
+        for (int i = 0; i < 10; i++) player.pump(q, i*500, 0, 0, false);
+        assertTrue(player.unsupported());
+        assertEquals(1000, player.speedPermille());
+        assertEquals(10 * BLOCK.length, out.output.size());
     }
 
     @Test public void compensatesBothClockDirectionsWithinLimits() throws Exception {

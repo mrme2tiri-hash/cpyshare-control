@@ -266,7 +266,7 @@ pub fn bridge() -> gtk::Expander {
                     ip.set_text(addr);
                 }
                 status.set_text(if list.saved.is_some() {
-                    "Saved. On the listening device, open Audio streaming → Listen via saved PC bridge."
+                    "Saved. On the listening device, open Audio streaming → Listen → ADB mode → Via PC bridge."
                 } else if list.devices.is_empty() {
                     "No authorized source. Connect with adb, then refresh."
                 } else {
