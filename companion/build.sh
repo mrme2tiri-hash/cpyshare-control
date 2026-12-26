@@ -13,14 +13,29 @@ fi
 for tool in java javac keytool zip; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
+manifest=android/AndroidManifest.xml
+output=build/cpyshare-companion.apk
+sources=(android/src/local/tablet/companion/*.java)
+if [[ ${1:-} == --tv ]]; then
+    manifest=tv/AndroidManifest.xml
+    output=build/cpyshare-tv.apk
+    sources+=(tv/TvActivity.java tv/qr/*.java)
+elif (( $# )); then
+    echo "Usage: ./build.sh [--tv]" >&2
+    exit 1
+fi
 mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/classes" "$work/dex"
-javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" android/src/local/tablet/companion/*.java
-"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "$work"/classes/local/tablet/companion/*.class
+javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
+classes=("$work"/classes/local/tablet/companion/*.class)
+if [[ $manifest == tv/* ]]; then
+    classes+=("$work"/classes/io/nayuki/qrcodegen/*.class)
+fi
+"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}"
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
-"$tools/aapt2" link "$work/res.zip" -I "$platform" --manifest android/AndroidManifest.xml -o "$work/base.apk"
+"$tools/aapt2" link "$work/res.zip" -I "$platform" --manifest "$manifest" -o "$work/base.apk"
 zip -qj "$work/base.apk" "$work/dex/classes.dex"
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 # Keep the development signing key off Git and reuse it for local updates.
@@ -38,5 +53,5 @@ fi
 "$tools/apksigner" sign --ks "$keys/companion-debug.p12" --ks-pass pass:android --ks-key-alias companion \
     --out "$work/signed.apk" "$work/aligned.apk"
 "$tools/apksigner" verify --verbose "$work/signed.apk"
-mv -f "$work/signed.apk" build/cpyshare-companion.apk
-sha256sum build/cpyshare-companion.apk
+mv -f "$work/signed.apk" "$output"
+sha256sum "$output"

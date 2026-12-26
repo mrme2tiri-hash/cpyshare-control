@@ -154,6 +154,8 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 
 ## Direct audio, device names and pairing duration
 
+The [experimental Fire TV sender](companion/tv/README.md) shows a single-use QR invite that the 0.5.0 Android companion can receive.
+
 Use **Direct audio** on Android to send permitted media to another Android device or to Linux over a trusted private network. On Linux, open **Preferences → Share → Receive Android audio over Wi-Fi**. The first-run screen also has a receiver. The sender grants capture access and creates a single-use invitation. No PC is needed between Android devices.
 
 Click the pencil beside a profile to rename it. To reconnect the PC companion across sessions, set **Remember pairing (minutes)** before pairing. The default is session only. [Setup, security and test checklist](docs/direct-audio.md).

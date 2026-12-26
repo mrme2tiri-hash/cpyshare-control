@@ -21,6 +21,7 @@ public final class DirectAudioService extends Service {
     private static final String CHANNEL = "direct-audio";
     static volatile boolean active;
     static volatile String status = "", invitation = "";
+    static volatile long lastSignal;
     private volatile AudioServer server;
     private volatile Socket connection;
     private volatile boolean stopped;
@@ -30,9 +31,10 @@ public final class DirectAudioService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private Notification notification(String text) {
+        Intent destination = getPackageManager().getLeanbackLaunchIntentForPackage(getPackageName());
+        if (destination == null) destination = new Intent(this, DirectAudioActivity.class);
         PendingIntent open = PendingIntent.getActivity(this, 0,
-            new Intent(this, DirectAudioActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE);
+            destination.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 0,
             new Intent(this, DirectAudioService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
@@ -55,6 +57,7 @@ public final class DirectAudioService extends Service {
             return START_NOT_STICKY;
         }
         if (active) return START_NOT_STICKY;
+        lastSignal = 0;
         active = true;
         boolean send = "send".equals(intent.getAction());
         status = send ? "Preparing a private invite…" : "Connecting…";
@@ -116,6 +119,15 @@ public final class DirectAudioService extends Service {
         throw new IOException("Private Wi-Fi required.");
     }
 
+    static boolean hasSignal(byte[] pcm, int count) {
+        // Ignore dither and very quiet noise below about -60 dBFS.
+        for (int i = 0; i + 1 < count; i += 2) {
+            int sample = (pcm[i] & 255) | (pcm[i + 1] << 8);
+            if (Math.abs(sample) >= 33) return true;
+        }
+        return false;
+    }
+
     private void sendAudio() throws Exception {
         try (AudioServer endpoint = new AudioServer(localAddress())) {
             server = endpoint;
@@ -154,6 +166,7 @@ public final class DirectAudioService extends Service {
                     while (!stopped) {
                         int n = record.read(data, 0, data.length, AudioRecord.READ_BLOCKING);
                         if (n <= 0 || n % 4 != 0) throw new IOException("Capture stopped.");
+                        if (hasSignal(data, n)) lastSignal = SystemClock.elapsedRealtime();
                         out.write(data, 0, n);
                     }
                 } finally { record.release(); }
