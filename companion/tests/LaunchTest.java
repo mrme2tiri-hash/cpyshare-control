@@ -54,7 +54,7 @@ public class LaunchTest {
 
     private static void checkScreen(MainActivity activity, String route, String theme) throws Exception {
         View root = activity.findViewById(android.R.id.content);
-        String status = route != null ? route + " link ready to pair" : "Screen mirroring can work without phone controls.";
+        String status = route != null ? route + " link ready to pair" : "Screen mirroring can work without companion controls.";
         // SessionStore reads on a worker thread and posts its result to the UI.
         long deadline = System.nanoTime() + 2_000_000_000L;
         while (find(root, status) == null && System.nanoTime() < deadline) {

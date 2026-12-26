@@ -1,6 +1,6 @@
-# Audio streaming and remembered pairing · 0.9.3
+# Audio streaming and remembered pairing · 0.9.4
 
-See the [Fire TV guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
+See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
 ## Choose the connection
 
@@ -9,8 +9,8 @@ See the [Fire TV guide](../companion/tv/README.md) for Audio streaming and Mirro
 | Android → Linux, including an audio-only mirror | On Linux turn **Video and input** off, **Play audio** on, then **Start** | Existing scrcpy and authorized ADB |
 | Android → Linux on the local network | **Audio streaming** on Android, **Receive Android audio over Wi-Fi** on Linux | Companion on the source, Linux app with pacat |
 | Android → Android directly | **Audio streaming** on both | Companion on both devices, no PC required |
-| TV → phone via ADB | **Audio streaming → Listen → ADB audio → On this device** | Android 11+ TV with authorized port 5555 on trusted Wi-Fi |
-| TV → Linux → phone | [PC audio bridge](../companion/tv/README.md#pc-audio-bridge) | Authorized TV and Linux PC. Optionally remember one phone until revoked. |
+| Android → Android via ADB | **Audio streaming → Listen → ADB audio → On this device** | Android 11+ sharing device with [Wireless debugging or legacy ADB](../companion/tv/README.md#set-up-adb-on-the-sharing-device) |
+| Android → Linux → Android | [PC audio bridge](../companion/tv/README.md#pc-audio-bridge) | Authorized sharing device and Linux PC. Optionally remember one listening device until revoked. |
 | Linux → Android | **Device settings → Audio → Audio Share** | Paired companion and optional Audio Share server |
 
 The new direct stream runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.
@@ -35,16 +35,16 @@ The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a s
 - Tap **Restart** on the listener to release and reopen the selected Android audio output and refill from live audio. Hold it on direct ADB or a saved PC bridge to reconnect. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
 - On the sender, **Restart** rebuilds capture for both listeners within the existing session. Linux **Restart bridge audio** restarts only that bridge’s scrcpy process. Neither action resets the system ADB server or revokes pairing.
 - All four listening modes use separate per-source queues and paced output. Silent samples keep the stream clock running. Read gaps alone no longer force a flush. If the device runs dry, the receiver refills from incoming audio. A one-second input limit bounds memory. Lost frames count overflow. The playback rate can adjust by up to 0.3% on supported devices to correct sustained drift, with a possible small pitch change.
-- See [phone playback](../companion/tv/README.md#playback-on-the-phone) for buffer targets and [TV speakers](../companion/tv/README.md#tv-speakers) for simultaneous listening.
+- See [playback settings](../companion/tv/README.md#playback-on-the-listening-device) for buffer targets and [sharing device speakers](../companion/tv/README.md#sharing-device-speakers) for simultaneous listening.
 - **Extra · App preferences** controls source pause on Stop and audio interruptions. Explicit Pause still silences the listener locally. On a focus interruption or headset removal the app can also ask the active media app to pause. Android senders suppress this request while another listener is active. Play can resume interrupted media. Automatic resume after temporary focus loss is off by default. Support depends on Android and the player. Older endpoints continue to stream without remote media keys.
 
 ### Optional saved Android connection
 
-For repeat Android-to-Android sessions follow [Remember the phone for later](../companion/tv/README.md#remember-the-phone-for-later). Pairing uses a separate, single-use QR format with the duration. Both sides opt in. A new random reconnect credential travels inside the pinned TLS connection and is kept encrypted with Android Keystore on each device. The QR secret is never the saved credential. The sender checks expiry again after authentication. The fixed lease controls admission and does not stop ongoing playback. Android Keystore must be available. The TV needs its previous private IP and port for reconnect. Choose a new pairing if either changes.
+For repeat Android-to-Android sessions follow [Remember the listening device for later](../companion/tv/README.md#remember-the-listening-device-for-later). Pairing uses a separate, single-use QR format with the duration. Both sides opt in. A new random reconnect credential travels inside the pinned TLS connection and is kept encrypted with Android Keystore on each device. The QR secret is never the saved credential. The sender checks expiry again after authentication. The fixed lease controls admission and does not stop ongoing playback. Android Keystore must be available. The sharing device needs its previous private IP and port for reconnect. Choose a new pairing if either changes.
 
 ### Capture modes and diagnostics
 
-Open **Capture · Standard** on the sender before starting a stream. Standard and Cinema request 48 kHz stereo, Compatibility requests 44.1 kHz stereo and Native mono requests one channel at 48 kHz. All use the same PCM1 stream on the wire. The receiver’s Cinema preset can be switched independently while connected. See [TV setup and diagnostic counters](../companion/tv/README.md#test-capture-on-the-tv).
+Open **Capture · Standard** on the sender before starting a stream. Standard and Cinema request 48 kHz stereo, Compatibility requests 44.1 kHz stereo and Native mono requests one channel at 48 kHz. All use the same PCM1 stream on the wire. The receiver’s Cinema preset can be switched independently while connected. See [Capture and diagnostic counters](../companion/tv/README.md#test-capture-on-the-sharing-device).
 
 ### Network and playback
 

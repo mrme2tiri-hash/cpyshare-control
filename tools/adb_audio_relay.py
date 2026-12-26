@@ -79,7 +79,7 @@ def frames(fd, process, idle=None):
             if idle is not None:
                 idle()
             if process.poll() is not None:
-                raise RuntimeError(f"scrcpy exited ({process.returncode}). Check the TV connection and Android version.")
+                raise RuntimeError(f"scrcpy exited ({process.returncode}). Check the sharing device connection and Android version.")
             if time.monotonic() - last > 12:
                 raise RuntimeError("No audio from scrcpy for 12 seconds.")
             continue
@@ -221,7 +221,7 @@ def check_speakers(peer, serial):
     sdk = connect.run("adb", "-s", serial, "shell", "getprop", "ro.build.version.sdk")
     if not sdk.isdecimal() or int(sdk) < 33:
         peer.sendall(b"TV13")
-        raise ValueError("Keeping TV speakers on requires Android 13+ on the TV. Try Android capture.")
+        raise ValueError("Keeping speakers on requires Android 13+ on the sharing device. Try Android capture.")
 
 
 STATE = Path.home() / ".config/cpyshare-control/bridge.json"
@@ -240,7 +240,7 @@ def verify_source(config):
     if serial not in connect.online() and serial.endswith(":5555") and private(serial[:-5]):
         connect.run("adb", "connect", serial, timeout=4)
     if serial not in connect.online() or device_id(serial) != config["identity"]:
-        raise ValueError("Wake and authorize the saved TV. Check its address.")
+        raise ValueError("Wake and authorize the saved sharing device. Check its address.")
 
 
 def remember(peer, config):
@@ -257,7 +257,7 @@ def remember(peer, config):
         try:
             os.link(out.name, STATE)
         except FileExistsError:
-            raise ValueError("Forget the existing bridge before pairing another phone.")
+            raise ValueError("Forget the existing bridge before pairing another listening device.")
     try:
         connect.run("systemctl", "--user", "enable", "--now", UNIT)
     except Exception:
@@ -302,7 +302,7 @@ def show_tv(serial, invite):
         if result.returncode or "Error" in result.stdout + result.stderr:
             raise RuntimeError()
     except (OSError, RuntimeError, subprocess.SubprocessError):
-        print("TV unavailable. Update the TV companion or use the PC invite.", flush=True)
+        print("Sharing device unavailable. Update the companion or use the PC invite.", flush=True)
 
 
 def watch_window():
@@ -318,7 +318,7 @@ def watch_window():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serial", help="exact already-authorized TV from adb devices")
+    parser.add_argument("--serial", help="exact already-authorized sharing device from adb devices")
     parser.add_argument("--bind", help="Linux PC's private LAN IPv4 address")
     parser.add_argument("--route", choices=["ask", "phone", "both", "pc"], default="phone")
     parser.add_argument("--duplicate", action="store_true", help="Keep source speakers on (Android 13+, fixed routes)")
@@ -360,12 +360,12 @@ def main():
         raise ValueError("Install scrcpy and ADB first.")
     os.environ["ADB"] = adb
     if args.serial not in connect.online():
-        raise ValueError("Authorize this TV in ADB first. Check adb devices.")
+        raise ValueError("Authorize this sharing device in ADB first. Check adb devices.")
     sdk = connect.run(adb, "-s", args.serial, "shell", "getprop", "ro.build.version.sdk")
     if not sdk.isdecimal() or int(sdk) < 30:
         raise ValueError("scrcpy audio requires Android 11 (API 30) or newer.")
     if args.duplicate and (args.route == "ask" or int(sdk) < 33):
-        raise ValueError("TV speakers require a fixed route and Android 13+ on the source.")
+        raise ValueError("Sharing device speakers require a fixed route and Android 13+ on the source.")
     if args.serial.endswith(":5555"):
         print("Warning: legacy ADB is unencrypted. Only use a private network you control.")
     if args.route == "pc":
@@ -398,7 +398,7 @@ def main():
         prefix = "cpyr" if args.remember else "cpyb" if args.route == "ask" else "cpy1"
         invite = f"{prefix}/{addr}/{listener.getsockname()[1]}/{pin}/{secret}"
         print("Private invite for one receiver, valid for two minutes. Keep it secret.")
-        print("The TV output may mute while streaming. Stop any previous capture first.")
+        print("The sharing device output may mute while streaming. Stop any previous capture first.")
         print(invite, flush=True)
         if args.gui and shutil.which("qrencode"):
             with contextlib.suppress(OSError, subprocess.SubprocessError):

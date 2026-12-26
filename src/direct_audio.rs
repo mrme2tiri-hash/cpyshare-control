@@ -127,7 +127,7 @@ pub fn bridge() -> gtk::Expander {
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     panel.set_child(Some(&body));
     let hint = gtk::Label::builder().wrap(true).xalign(0.).label(
-        "Wake your TV or Android device and authorize ADB. Stop other captures of this source first. The TV may mute. ADB on port 5555 is unencrypted. Use only a private network you trust. Keep open for the initial stream.").build();
+        "Wake the sharing device and authorize ADB. Stop other captures first. Its speakers may mute. ADB on port 5555 is unencrypted. Use only a private network you trust. Keep open for the initial stream.").build();
     body.append(&hint);
     let form = gtk::Box::new(gtk::Orientation::Vertical, 6);
     body.append(&form);
@@ -146,8 +146,8 @@ pub fn bridge() -> gtk::Expander {
     let ip = gtk::Entry::builder()
         .placeholder_text("PC LAN IPv4 address")
         .build();
-    let remember = gtk::CheckButton::with_label("Remember one phone until revoked");
-    let show_tv = gtk::CheckButton::with_label("Show private QR on TV companion");
+    let remember = gtk::CheckButton::with_label("Remember one listening device until revoked");
+    let show_tv = gtk::CheckButton::with_label("Show private QR on sharing device");
     let forget = gtk::Button::with_label("Revoke saved bridge");
     forget.set_visible(false);
     let keep =
@@ -173,7 +173,7 @@ pub fn bridge() -> gtk::Expander {
     form.append(&show_tv);
     form.append(&remember);
     let note = gtk::Label::builder().wrap(true).xalign(0.).label(
-        "The first phone to connect can start TV audio until revoked. Keep the code private. Showing it on TV over legacy ADB exposes it to network eavesdroppers.").build();
+        "The first listening device to connect can start audio until revoked. Keep the code private. Showing it on the sharing device over legacy ADB exposes it to network eavesdroppers.").build();
     remember
         .bind_property("active", &note, "visible")
         .sync_create()
@@ -266,7 +266,7 @@ pub fn bridge() -> gtk::Expander {
                     ip.set_text(addr);
                 }
                 status.set_text(if list.saved.is_some() {
-                    "Saved. On your phone, open Audio streaming → Listen via saved PC bridge."
+                    "Saved. On the listening device, open Audio streaming → Listen via saved PC bridge."
                 } else if list.devices.is_empty() {
                     "No authorized source. Connect with adb, then refresh."
                 } else {
@@ -359,7 +359,7 @@ pub fn bridge() -> gtk::Expander {
                         restart.set_sensitive(!failed);
                         status.set_text(&line);
                     }
-                    Ok(line) if line.starts_with("TV unavailable")=>status.set_text(&line),
+                    Ok(line) if line.starts_with("Sharing device unavailable") || line.starts_with("TV unavailable")=>status.set_text(&line),
                     Ok(_)=>(),
                     Err(std::sync::mpsc::TryRecvError::Empty)=>return glib::ControlFlow::Continue,
                     Err(_)=>{

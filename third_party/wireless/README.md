@@ -1,0 +1,10 @@
+# Wireless debugging dependencies
+
+The offline Android build checks SHA256SUMS before extracting the unmodified Android archives. The project selects the Apache 2.0 license option for libadb-android. Its package-private pairing API is used through the source adapter in companion/android/src/io/. Conscrypt provides the public TLS exporter for pairing. No hidden Android APIs or system provider changes are required.
+
+* [libadb-android 3.1.1](https://github.com/MuntashirAkon/libadb-android/tree/3.1.1), [AAR](https://jitpack.io/com/github/MuntashirAkon/libadb-android/3.1.1/libadb-android-3.1.1.aar)
+* [Conscrypt Android 2.5.3](https://repo.maven.apache.org/maven2/org/conscrypt/conscrypt-android/2.5.3/conscrypt-android-2.5.3.aar), Apache 2.0. See conscrypt-NOTICE and boringssl-LICENSE.
+* [Bouncy Castle bcprov-jdk15to18 1.83](https://repo.maven.apache.org/maven2/org/bouncycastle/bcprov-jdk15to18/1.83/bcprov-jdk15to18-1.83.jar), see bcprov-LICENSE.
+* [spake2-android 2.2.1](https://jitpack.io/com/github/MuntashirAkon/spake2-java/spake2-android/2.2.1/spake2-android-2.2.1.aar), LGPL v3. The included upstream source archives contain [spake2-java](https://github.com/MuntashirAkon/spake2-java/tree/2.2.1) and its [spake2-c submodule](https://github.com/MuntashirAkon/spake2-c/tree/0d15933e5ba3e662cb01245a7ac0dc9fca3eac31). See LGPL-3 and GPL-3.
+
+You may modify and relink the LGPL library and debug those modifications. Extract spake2-java-2.2.1.tar.gz, then extract spake2-c-0d15933.tar.gz with one leading directory removed under android/src/main/cpp/spake2-c in the extracted tree. Build the Android release library with its Gradle wrapper and Android SDK/NDK. Replace spake2-android-2.2.1.aar here with the resulting release AAR and regenerate SHA256SUMS with `sha256sum *.aar *.jar > SHA256SUMS`. From the project root run `bash companion/build.sh` with SDK 35, JDK 17+, zip and unzip. This rebuilds and signs a standalone APK using your local key. Use a separate test installation for a different signing key.

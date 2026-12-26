@@ -10,12 +10,12 @@ if [[ ! -f $platform || ! -x $tools/d8 ]]; then
     echo 'Install Android SDK platform 35 and build-tools 35.0.0. See docs/audio-share.md.' >&2
     exit 1
 fi
-for tool in java javac keytool zip; do
+for tool in java javac keytool zip unzip; do
     command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 manifest=android/AndroidManifest.xml
 output=build/cpyshare-companion.apk
-sources=(android/src/local/tablet/companion/*.java)
+sources=(android/src/local/tablet/companion/*.java android/src/io/github/muntashirakon/adb/*.java)
 if (( $# )); then echo "Usage: ./build.sh (one APK for Android and TV)" >&2; exit 1; fi
 # https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
 zxing=../third_party/zxing-core-3.5.3.jar
@@ -27,12 +27,26 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/classes" "$work/dex"
-javac -classpath "$zxing:$adb" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
-classes=("$work"/classes/local/tablet/companion/*.class)
-"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "$zxing" "$adb"
+wireless=../third_party/wireless
+(cd "$wireless" && sha256sum -c SHA256SUMS)
+deps=("$zxing" "$adb" "$wireless"/bcprov-jdk15to18-1.83.jar)
+for name in conscrypt-android-2.5.3 libadb-android-3.1.1 spake2-android-2.2.1; do
+    unzip -p "$wireless/$name.aar" classes.jar > "$work/$name.jar"
+    deps+=("$work/$name.jar")
+    if [[ $name != libadb-* ]]; then
+        unzip -q "$wireless/$name.aar" 'jni/*/*.so' -d "$work"
+    fi
+done
+mv "$work/jni" "$work/lib"
+classpath=$(IFS=:; echo "${deps[*]}")
+javac -classpath "$classpath" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
+classes=("$work"/classes/local/tablet/companion/*.class "$work"/classes/io/github/muntashirakon/adb/*.class)
+"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "${deps[@]}"
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
 "$tools/aapt2" link "$work/res.zip" -A android/assets -I "$platform" --manifest "$manifest" -o "$work/base.apk"
-zip -qj "$work/base.apk" "$work/dex/classes.dex" ../LICENSE ../NOTICE ../third_party/adblib-LICENSE ../third_party/scrcpy-LICENSE
+zip -qj "$work/base.apk" "$work"/dex/classes*.dex ../LICENSE ../NOTICE ../third_party/adblib-LICENSE ../third_party/scrcpy-LICENSE \
+    "$wireless"/{GPL-3,LGPL-3,bcprov-LICENSE,boringssl-LICENSE,conscrypt-NOTICE}
+(cd "$work" && zip -q base.apk lib/*/*.so)
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 # Keep the development signing key off Git and reuse it for local updates.
 keys="${XDG_DATA_HOME:-$HOME/.local/share}/cpyshare-control"

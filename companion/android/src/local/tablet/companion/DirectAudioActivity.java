@@ -275,7 +275,7 @@ public final class DirectAudioActivity extends Activity {
             } else setExperimental(false);
         });
         settings.addView(experimental, -1, -2);
-        text(settings, "Only for capturing and sharing this device’s audio. Can overload a TV. Leave off when listening.", 14, muted);
+        text(settings, "Only for capturing and sharing this device’s audio. Can slow down this device. Leave off when listening.", 14, muted);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
         awake.setText("Keep CPU awake during a stream");
@@ -307,7 +307,7 @@ public final class DirectAudioActivity extends Activity {
         addAdbSetup();
         share = box(sender, false);
         heading(share, "Device → Device  ·  Device → PC", "capture");
-        text(share, "Keep local speakers playing. Use the remote for TV volume and the phone buttons for listening volume.", 14, muted);
+        text(share, "Keep local speakers playing. Adjust volume on each device separately.", 14, muted);
         captureButton = button(share, "", false, v -> {
             CapturePcm.Mode[] modes = CapturePcm.Mode.values();
             String[] options = new String[modes.length];
@@ -420,7 +420,7 @@ public final class DirectAudioActivity extends Activity {
                     if (index == 0) localAdb();
                     else if (SavedBridge.exists(this) && !adding) bridgeChoice(null, false);
                     else new AlertDialog.Builder(this).setTitle("Via PC bridge")
-                            .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the TV or PC. You can also paste its invite here.")
+                            .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the sharing device or PC. You can also paste its invite here.")
                             .setPositiveButton("OK", null).show();
                 }).setNegativeButton("Cancel", null).show());
         text(connect, "Scan or paste an invite from a device or PC bridge.", 14, muted);
@@ -524,7 +524,7 @@ public final class DirectAudioActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle(enroll ? "Save this PC bridge until revoked?" : "PC audio bridge")
                 .setItems(new String[]{"This device only", "This device + PC speakers",
-                        "This device + TV (Android 13+)", "This device + TV (Android 13+) + PC"}, (dialog, index) -> {
+                        "This device + sharing device (Android 13+)", "This device + sharing device (Android 13+) + PC"}, (dialog, index) -> {
                     boolean pc = (index & 1) != 0, tvAudio = index >= 2;
                     if (code != null) listen(code, 0, pc, tvAudio);
                     else start(new Intent(this, DirectAudioService.class).setAction("receive")
@@ -534,7 +534,7 @@ public final class DirectAudioActivity extends Activity {
 
     private void forgetBridge() {
         new AlertDialog.Builder(this).setTitle("Forget bridge?")
-                .setMessage("Remove access from this phone and revoke it on the PC if reachable.")
+                .setMessage("Remove access from this device and revoke it on the PC if reachable.")
                 .setPositiveButton("Forget", (dialog, which) -> {
                     forgetBridge.setEnabled(false);
                     savedBridge.setEnabled(false);
@@ -543,7 +543,7 @@ public final class DirectAudioActivity extends Activity {
                         runOnUiThread(() -> {
                             forgetBridge.setEnabled(true);
                             savedBridge.setEnabled(true);
-                            warning = revoked ? "Bridge revoked." : "Forgot on this phone. Revoke the bridge on the PC too.";
+                            warning = revoked ? "Bridge revoked." : "Forgot on this device. Revoke the bridge on the PC too.";
                         });
                     }).start();
                 }).setNegativeButton("Cancel", null).show();
@@ -603,24 +603,24 @@ public final class DirectAudioActivity extends Activity {
 
     private void confirmExperimental() {
         new AlertDialog.Builder(this).setTitle("Enable experimental capture here?")
-                .setMessage("Use a capable device. Local capture can overload a TV, interrupt playback or mute its speakers. Legacy ADB is unencrypted. Use only a private network you trust. Turn this off in Extra.")
+                .setMessage("Use a capable device. Local capture can overload this device, interrupt playback or mute its speakers. Legacy ADB is unencrypted. Use only a private network you trust. Turn this off in Extra.")
                 .setPositiveButton("Enable", (d, i) -> {
                     setExperimental(true);
                 }).setNegativeButton("Cancel", null).show();
     }
 
     private void addAdbSetup() {
-        heading(adbPanel, "Set up this source", "adbsetup");
-        text(adbPanel, "1. Open Settings → About. Select Build number or your Fire TV name seven times.", 15, ink);
+        heading(adbPanel, "Set up this sharing device", "adbsetup");
+        text(adbPanel, "1. Open Settings → About. If Developer options are hidden, select Build number or the device name seven times.", 15, ink);
         button(adbPanel, "Open device settings", false, v -> settings(Settings.ACTION_DEVICE_INFO_SETTINGS));
-        text(adbPanel, "2. In Developer options enable USB debugging or ADB debugging. Approve only your own phone or PC.", 15, ink);
+        text(adbPanel, "2. Enable Wireless debugging if available. For legacy ADB, enable USB or ADB debugging and approve only your own devices.", 15, ink);
         button(adbPanel, "Open developer options", false, v -> settings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
-        text(adbPanel, "3. Check legacy ADB on port 5555. It is unencrypted. Use only your trusted private network.", 15, ink);
-        adbStatus = text(adbPanel, "On Fire TV, ADB debugging may already open this port.", 14, accent);
+        text(adbPanel, "3. Pair from the listening device, or manage ADB here. Port 5555 is unencrypted. Use only a trusted private network.", 15, ink);
+        adbStatus = text(adbPanel, "Some devices already open port 5555 when debugging is enabled.", 14, accent);
+        button(adbPanel, "Manage ADB ports", false, v -> new AdbSetup(this, null, this::start));
         button(adbPanel, "Check port 5555", false, v -> checkPort());
-        button(adbPanel, "Manage legacy ADB", false, v -> manageAdb());
         heading(adbPanel, "Listen on another device", "bridge");
-        text(adbPanel, "Scan this address in Audio streaming → Listen on your phone, or start a PC bridge on Linux. Keep this device awake for the authorization prompt.", 14, muted);
+        text(adbPanel, "Scan this address in Audio streaming → Listen on the listening device, or start a PC bridge on Linux. Keep this device awake for the authorization prompt.", 14, muted);
         button(adbPanel, "Show address QR", true, v -> addressQr());
         CheckBox duplicate = new CheckBox(this);
         duplicate.setText("Keep speakers on during local ADB capture");
@@ -630,9 +630,12 @@ public final class DirectAudioActivity extends Activity {
         duplicate.setVisibility(Build.VERSION.SDK_INT >= 33 && prefs.getBoolean("captureHere", false) ? View.VISIBLE : View.GONE);
         localShare = button(adbPanel, "Start local ADB capture · Experimental", false, v ->
                 new AlertDialog.Builder(this).setTitle("Capture audio on this device?")
-                        .setMessage("Android 11+ and local ADB authorization required. This may mute speakers and slow down the TV.")
+                        .setMessage("Android 11+ and local ADB authorization required. This may mute speakers and slow down this device.")
                         .setPositiveButton("Start sharing", (d, i) -> start(new Intent(this, DirectAudioService.class)
-                                .setAction("send").putExtra("localCapture", true).putExtra("tvSpeakers", duplicate.isChecked())))
+                                .setAction("send").putExtra("localCapture", true).putExtra("tvSpeakers", duplicate.isChecked())
+                                .putExtra("adbWireless", prefs.getBoolean("localWireless", false))
+                                .putExtra("adbPort", prefs.getBoolean("localWireless", false)
+                                        ? prefs.getInt("localTlsPort", 0) : prefs.getInt("localLegacyPort", 5555))))
                         .setNegativeButton("Cancel", null).show());
         localShare.setVisibility(prefs.getBoolean("captureHere", false) ? View.VISIBLE : View.GONE);
     }
@@ -648,40 +651,11 @@ public final class DirectAudioActivity extends Activity {
     private void checkPort() {
         adbStatus.setText("Checking this device…");
         new Thread(() -> {
-            boolean open = LocalAdb.available();
+            boolean open = LocalAdb.available(null);
             runOnUiThread(() -> adbStatus.setText(open
-                    ? "Local port 5555 is open. Verify access from the phone or PC."
-                    : "Local port closed or blocked. On Fire TV try connecting from your phone or PC. For USB use adb tcpip 5555 on an authorized PC."));
+                    ? "Local port 5555 is open. Verify access from the listening device or PC."
+                    : "Local port closed or blocked. Try Wireless debugging, or use adb tcpip 5555 from an authorized USB connection."));
         }, "adb-port").start();
-    }
-
-    private void manageAdb() {
-        EditText port = new EditText(this);
-        port.setInputType(InputType.TYPE_CLASS_NUMBER);
-        port.setText("5555");
-        new AlertDialog.Builder(this).setTitle("Change legacy ADB mode?")
-                .setMessage("Requires an existing local ADB connection. Enter its current classic ADB port and approve the system prompt. Enabling 5555 exposes unencrypted debugging to your network. USB only disconnects network ADB.")
-                .setView(port).setPositiveButton("Enable 5555", (d,i) -> configure(port, true))
-                .setNeutralButton("USB only", (d,i) -> configure(port, false))
-                .setNegativeButton("Cancel", null).show();
-    }
-
-    private void configure(EditText field, boolean enable) {
-        int port;
-        try {
-            port = Integer.parseInt(field.getText().toString());
-            if (port < 1024 || port > 65535) throw new NumberFormatException();
-        } catch (NumberFormatException invalid) { adbStatus.setText("Enter a port between 1024 and 65535."); return; }
-        adbStatus.setText("Approve the system prompt on this device if shown.");
-        new Thread(() -> {
-            try {
-                LocalAdb.configure(this, port, enable);
-                Thread.sleep(1500);
-                runOnUiThread(this::checkPort);
-            } catch (Exception unavailable) {
-                runOnUiThread(() -> adbStatus.setText("Change unconfirmed. Check port 5555. If local ADB is blocked, use Developer options or an authorized PC."));
-            }
-        }, "adb-mode").start();
     }
 
     private void addressQr() {
@@ -691,8 +665,8 @@ public final class DirectAudioActivity extends Activity {
             qr.setImageBitmap(ScanActivity.renderCode("cpyadb/" + address));
             qr.setAdjustViewBounds(true);
             qr.setMaxHeight(getResources().getDisplayMetrics().heightPixels / 2);
-            new AlertDialog.Builder(this).setTitle(address + ":5555").setView(qr)
-                    .setMessage("Address only. Approve the listening phone separately.")
+            new AlertDialog.Builder(this).setTitle(address).setView(qr)
+                    .setMessage("Address only. Choose the connection method on the listening device.")
                     .setPositiveButton("Close", null).show();
         } catch (Exception offline) { adbStatus.setText("Connect to a private Wi-Fi or Ethernet network."); }
     }
@@ -700,36 +674,16 @@ public final class DirectAudioActivity extends Activity {
     private void localAdb() {
         String last = prefs.getString("lastTv", "");
         if (last.isEmpty()) localAdb("");
-        else new AlertDialog.Builder(this).setTitle("Saved TV address")
+        else new AlertDialog.Builder(this).setTitle("Saved sharing device")
                 .setItems(new String[]{"Listen to " + last, "Enter another address", "Forget address"}, (d, i) -> {
-                    if (i == 2) prefs.edit().remove("lastTv").apply();
+                    if (i == 2) prefs.edit().remove("lastTv").remove("remoteWireless")
+                            .remove("remoteTlsPort").remove("remoteLegacyPort").apply();
                     else localAdb(i == 0 ? last : "");
                 }).setNegativeButton("Cancel", null).show();
     }
 
     private void localAdb(String addressText) {
-        EditText host = new EditText(this);
-        host.setHint("TV IPv4 address");
-        host.setSingleLine(true);
-        host.setText(addressText);
-        LinearLayout form = box(null, false);
-        form.setPadding(dp(20), 0, dp(20), 0);
-        form.addView(host);
-        CheckBox duplicate = new CheckBox(this);
-        duplicate.setText("Keep TV speakers on (Android 13+ TV)");
-        form.addView(duplicate);
-        AlertDialog prompt = new AlertDialog.Builder(this).setTitle("Listen directly from TV")
-                .setMessage("Wake your Android 11+ TV and enable ADB debugging. Approve this phone on the TV. Port 5555 is unencrypted. Use only a trusted private network. The TV may mute.")
-                .setView(form).setPositiveButton("Listen", null).setNegativeButton("Cancel", null).show();
-        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            String address = host.getText().toString().trim();
-            try { LocalAdb.address(address); }
-            catch (IOException invalid) { host.setError(invalid.getMessage()); return; }
-            prefs.edit().putString("lastTv", address).apply();
-            start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("tvAddress", address)
-                    .putExtra("tvSpeakers", duplicate.isChecked()));
-            prompt.dismiss();
-        });
+        new AdbSetup(this, addressText, this::start);
     }
 
     private void choose(QualityPcm.Mode selected) {

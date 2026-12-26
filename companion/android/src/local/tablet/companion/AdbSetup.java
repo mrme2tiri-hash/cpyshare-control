@@ -1,0 +1,231 @@
+package local.tablet.companion;
+
+import android.app.*;
+import android.content.*;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+/** One connection form for listening, local relay and user-confirmed ADB configuration. */
+final class AdbSetup {
+    interface Start { void run(Intent intent); }
+    private final Activity activity;
+    private final SharedPreferences prefs;
+    private final boolean local;
+    private final LinearLayout form;
+    private final EditText host, port;
+    private final RadioButton wireless;
+    private final Button pair, enable, disable;
+    private final TextView hint, status;
+    private final CheckBox duplicate;
+    private final AlertDialog dialog;
+    private boolean busy;
+
+    AdbSetup(Activity a, String address, Start start) {
+        activity = a;
+        local = address == null;
+        prefs = a.getSharedPreferences("direct", Context.MODE_PRIVATE);
+        String prefix = local ? "local" : "remote";
+        boolean saved = local || (!address.isEmpty() && address.equals(prefs.getString("lastTv", "")));
+        ScrollView scroll = new ScrollView(a);
+        form = column();
+        scroll.addView(form);
+        host = input(form, "Sharing device IPv4 address", InputType.TYPE_CLASS_PHONE);
+        if (local) host.setVisibility(View.GONE);
+        else host.setText(address);
+        RadioGroup group = new RadioGroup(a);
+        wireless = option(group, "Wireless debugging · encrypted");
+        RadioButton legacy = option(group, "Legacy ADB · unencrypted");
+        form.addView(group);
+        hint = new TextView(a);
+        form.addView(hint);
+        pair = action("Pair with code", v -> pairing());
+        port = input(form, "Connection port", InputType.TYPE_CLASS_NUMBER);
+        enable = action("Enable legacy port 5555", v -> confirm(true));
+        disable = action("Disable legacy ADB", v -> confirm(false));
+        duplicate = new CheckBox(a);
+        duplicate.setText("Keep sharing device speakers on (Android 13+)");
+        if (!local) form.addView(duplicate);
+        status = new TextView(a);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        form.addView(status);
+        group.setOnCheckedChangeListener((g, id) -> {
+            boolean tls = wireless.isChecked();
+            hint.setText(tls
+                    ? "Pair once in Developer options → Wireless debugging. Use the connection port beside IP address & port. It can change."
+                    : "Use a trusted private network only. Approve only your own devices. The usual legacy port is 5555.");
+            pair.setVisibility(tls ? View.VISIBLE : View.GONE);
+            port.setHint(tls ? "Wireless connection port" : "Current legacy port");
+            int remembered = saved ? prefs.getInt(prefix + (tls ? "TlsPort" : "LegacyPort"), 0) : 0;
+            port.setText(remembered > 0 ? Integer.toString(remembered) : tls ? "" : "5555");
+            status.setText("");
+        });
+        // Preserve the route of existing saved addresses. A new endpoint starts encrypted.
+        boolean old = saved && (!local || prefs.contains("localWireless"));
+        group.check((!old || prefs.getBoolean(prefix + "Wireless", false) ? wireless : legacy).getId());
+        AlertDialog.Builder builder = new AlertDialog.Builder(a)
+                .setTitle(local ? "ADB on this sharing device" : "Connect to sharing device")
+                .setView(scroll).setNegativeButton("Close", null);
+        builder.setPositiveButton(local ? "Save port" : "Listen", null);
+        dialog = builder.show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (busy) return;
+            String target = address();
+            int number = connectionPort(target);
+            if (number < 0) return;
+            boolean secure = wireless.isChecked();
+            SharedPreferences.Editor edit = prefs.edit().putBoolean(prefix + "Wireless", secure)
+                    .putInt(prefix + (secure ? "TlsPort" : "LegacyPort"), number);
+            if (!local) edit.putString("lastTv", target);
+            edit.apply();
+            dialog.dismiss();
+            if (!local) start.run(new Intent(a, DirectAudioService.class).setAction("receive")
+                    .putExtra("tvAddress", target).putExtra("adbPort", number).putExtra("adbWireless", secure)
+                    .putExtra("tvSpeakers", duplicate.isChecked()));
+        });
+    }
+
+    private LinearLayout column() {
+        LinearLayout layout = new LinearLayout(activity);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
+        layout.setPadding(pad, 0, pad, pad / 2);
+        return layout;
+    }
+
+    private EditText input(LinearLayout parent, String label, int type) {
+        EditText field = new EditText(activity);
+        field.setHint(label);
+        field.setContentDescription(label);
+        field.setSingleLine(true);
+        field.setInputType(type);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        parent.addView(field);
+        return field;
+    }
+
+    private RadioButton option(RadioGroup group, String label) {
+        RadioButton button = new RadioButton(activity);
+        button.setId(View.generateViewId());
+        button.setText(label);
+        group.addView(button);
+        return button;
+    }
+
+    private Button action(String label, View.OnClickListener listener) {
+        Button b = new Button(activity);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setOnClickListener(listener);
+        form.addView(b);
+        return b;
+    }
+
+    private String address() {
+        if (local) return null;
+        String ip = host.getText().toString().trim();
+        try { LocalAdb.address(ip); return ip; }
+        catch (IOException e) { host.setError(e.getMessage()); host.requestFocus(); return ""; }
+    }
+
+    private int connectionPort(String target) {
+        if ("".equals(target)) return -1;
+        if (wireless.isChecked() && !WirelessAdb.paired(activity, local ? "127.0.0.1" : target)) {
+            status.setText("Pair with code first.");
+            pair.requestFocus();
+            return -1;
+        }
+        try { return WirelessAdb.port(port.getText().toString()); }
+        catch (IOException e) { port.setError(e.getMessage()); port.requestFocus(); return -1; }
+    }
+
+    private void update(boolean working, String message) {
+        busy = working;
+        for (View v : new View[]{pair, enable, disable, host, port, dialog.getButton(DialogInterface.BUTTON_POSITIVE)})
+            v.setEnabled(!working);
+        RadioGroup group = (RadioGroup)wireless.getParent();
+        for (int i = 0; i < group.getChildCount(); i++) group.getChildAt(i).setEnabled(!working);
+        status.setText(message);
+        status.post(() -> status.requestRectangleOnScreen(new android.graphics.Rect(0,0,status.getWidth(),status.getHeight())));
+    }
+
+    private void pairing() {
+        String target = address();
+        if ("".equals(target)) return;
+        LinearLayout fields = column();
+        EditText pairing = input(fields, "Temporary pairing port", InputType.TYPE_CLASS_NUMBER);
+        EditText code = input(fields, "Six-digit pairing code", InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
+        AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle("Pair with sharing device")
+                .setMessage("Open Wireless debugging → Pair device with pairing code on the sharing device. Keep it open. Pairing grants broad debugging access."
+                        + (local ? " Use split screen or reply by notification while Settings stays open." : ""))
+                .setView(fields).setPositiveButton("Pair", null).setNegativeButton("Cancel", null);
+        if (local) builder.setNeutralButton("Use notification", (d, i) -> PairReply.prepare(activity, status));
+        AlertDialog prompt = builder.create();
+        prompt.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        prompt.show();
+        prompt.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int number;
+            try { number = WirelessAdb.port(pairing.getText().toString()); }
+            catch (IOException invalid) { pairing.setError(invalid.getMessage()); return; }
+            String digits = code.getText().toString();
+            if (!WirelessAdb.validCode(digits)) { code.setError("Enter all six digits."); return; }
+            byte[] secret = digits.getBytes(StandardCharsets.US_ASCII);
+            code.getText().clear();
+            prompt.dismiss();
+            update(true, "Pairing…");
+            new Thread(() -> {
+                String result = pair(activity, target, number, secret);
+                activity.runOnUiThread(() -> update(false, result));
+            }, "adb-pair").start();
+        });
+    }
+
+    static String pair(Context context, String target, int number, byte[] secret) {
+        try {
+            WirelessAdb.pair(context, LocalAdb.target(target), number, secret);
+            return "Paired. Enter the connection port from Wireless debugging.";
+        } catch (Exception | LinkageError failure) {
+            return "Pairing failed. Check the pairing port and get a fresh code."
+                    + (target == null ? " If local access is blocked, pair from the listening device." : "");
+        } finally { java.util.Arrays.fill(secret, (byte)0); }
+    }
+
+    private void confirm(boolean on) {
+        String target = address();
+        int number = connectionPort(target);
+        if (number < 0) return;
+        boolean secure = wireless.isChecked();
+        if (on && !secure && number == 5555) {
+            update(false, "Port 5555 is already selected. If closed, use Wireless debugging or an authorized USB connection.");
+            return;
+        }
+        new AlertDialog.Builder(activity)
+                .setTitle((on ? "Enable legacy ADB on " : "Disable legacy ADB on ") + (local ? "this device" : target) + "?")
+                .setMessage((on ? "Port 5555 exposes unencrypted debugging on your network until disabled. Use only a trusted private network. Disable it when finished."
+                        : "Return legacy ADB to USB. Wireless debugging is controlled separately in Settings.")
+                        + " Restarting ADB may disconnect active sessions. Approve the system prompt if shown.")
+                .setPositiveButton(on ? "Enable 5555" : "Disable", (d, i) -> change(target, number, secure, on))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void change(String target, int number, boolean secure, boolean on) {
+        update(true, "Waiting for the sharing device…");
+        new Thread(() -> {
+            boolean replied = false;
+            try {
+                LocalAdb.configure(activity, target, number, secure, on);
+                replied = true;
+            } catch (Exception | LinkageError failure) { /* Restart can close the socket. */ }
+            try { Thread.sleep(1800); } catch (InterruptedException stopped) { return; }
+            boolean open = LocalAdb.available(target);
+            String result = (replied ? "Request sent. " : "Change unconfirmed. ")
+                    + (open ? "Port 5555 is reachable. Select Legacy ADB to use it." : "Port 5555 is unreachable. Verify in Developer options.")
+                    + (secure ? " Wireless debugging may need a new port or pairing." : "");
+            activity.runOnUiThread(() -> update(false, result));
+        }, "adb-mode").start();
+    }
+}

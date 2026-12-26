@@ -35,6 +35,8 @@ public final class DirectAudioService extends Service {
     private DirectPlayer player;
     private final Peer[] slots = new Peer[2]; // Owned by the main thread.
     private volatile Peer[] outputs = new Peer[0];
+    private int localPort;
+    private boolean localWireless;
     private boolean capturing, localCapture, localDuplicate, sourcePaused, pausedForInterruption;
     private AudioControl focus;
     private volatile Socket localSocket;
@@ -321,6 +323,8 @@ public final class DirectAudioService extends Service {
         active = true;
         boolean send = "send".equals(intent.getAction());
         localCapture = send && intent.getBooleanExtra("localCapture", false);
+        localPort = intent.getIntExtra("adbPort", 5555);
+        localWireless = intent.getBooleanExtra("adbWireless", false);
         localDuplicate = localCapture && intent.getBooleanExtra("tvSpeakers", false);
         if (localCapture && !option("captureHere", false)) {
             status = "Enable experimental local ADB audio in Extra first.";
@@ -394,7 +398,8 @@ public final class DirectAudioService extends Service {
                     try (Socket socket = new Socket()) {
                         peer.connection = socket;
                         if (!stopped && !peer.closed)
-                            LocalAdb.listen(this, tv, socket, duplicate, (input, adb) -> {
+                            LocalAdb.listen(this, tv, socket, intent.getIntExtra("adbPort", 5555),
+                                    intent.getBooleanExtra("adbWireless", false), duplicate, (input, adb) -> {
                                 peer.adb = adb;
                                 playPcm(peer, input);
                             });
@@ -410,9 +415,11 @@ public final class DirectAudioService extends Service {
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
             } catch (Exception error) {
                 result = peer.connected ? "Device disconnected."
-                        : duplicate ? "TV speakers require Android 13+, an updated bridge and an app that allows capture."
-                        : tv != null ? "Wake the TV, check ADB debugging and authorize this phone. Android 11+ required."
-                        : bridge ? "Check that the PC is signed in, the TV is awake and both addresses are unchanged."
+                        : tv != null && intent.getBooleanExtra("adbWireless", false)
+                        ? "Wireless debugging failed. Check the connection port. If the device restarted or its key changed, pair again."
+                        : duplicate ? "Sharing device speakers require Android 13+, an updated bridge and an app that allows capture."
+                        : tv != null ? "Wake the sharing device, check the ADB port and approve this device. Android 11+ required."
+                        : bridge ? "Check that the PC is signed in, the sharing device is awake and both addresses are unchanged."
                         : reconnect ? "Saved connection failed. Check Wi-Fi and expiry or pair again."
                         : minutes > 0 ? "Pairing failed. Check Wi-Fi and device storage."
                         : send ? "Check Wi-Fi and Android capture permission."
@@ -547,7 +554,7 @@ public final class DirectAudioService extends Service {
                 if (stopped || revision != captureRevision) continue;
                 main.post(() -> {
                     if (stopped) return;
-                    status = localCapture ? "Local ADB unavailable. Check port 5555 and authorize this device."
+                    status = localCapture ? "Local ADB unavailable. Check the connection port and pairing."
                             : captureMode == CapturePcm.Mode.STANDARD
                             ? "Capture ended. Check permission and start sharing again."
                             : captureMode.label + " capture failed. Try Standard and approve capture again.";
@@ -562,7 +569,7 @@ public final class DirectAudioService extends Service {
         try (Socket socket = new Socket()) {
             localSocket = socket;
             if (stopped || revision != captureRevision) return;
-            LocalAdb.listen(this, null, socket, localDuplicate, (input, adb) -> {
+            LocalAdb.listen(this, null, socket, localPort, localWireless, localDuplicate, (input, adb) -> {
                 byte[] block = new byte[PcmQueue.BYTES];
                 captureStats = "Local ADB · 48 kHz stereo";
                 while (!stopped && revision == captureRevision) {

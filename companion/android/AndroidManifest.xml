@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.tablet.companion" android:versionCode="27" android:versionName="0.9.3">
+    package="local.tablet.companion" android:versionCode="28" android:versionName="0.9.4">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
@@ -32,6 +32,7 @@
         <activity android:name=".BridgeQrActivity" android:exported="true" android:noHistory="true" android:permission="android.permission.DUMP"/>
         <activity android:name=".ScanActivity" android:exported="false"/>
         <activity android:name=".DirectAudioActivity" android:exported="false" android:launchMode="singleTop"/>
+        <receiver android:name=".PairReply" android:exported="false"/>
         <service android:name=".DirectAudioService" android:exported="false"
             android:foregroundServiceType="mediaPlayback|mediaProjection|connectedDevice" android:stopWithTask="false"/>
         <service android:name=".SpeakerService" android:exported="false"

@@ -4,18 +4,18 @@ I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop to
 
 ![cpyshare control with a demo device](docs/cpyshare-control.png)
 
-## Finding controls in 0.9.3
+## Finding controls in 0.9.4
 
 On Linux, open **Preferences** in the main window. The back arrow returns to the session.
 
 - **Device settings** shows the selected device above **Profile**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
 - **General** holds app startup options, shared audio routes, extra tools and a searchable **Help** tab. Both audio tabs lead to the same PC bridge.
 - On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
-- Use **Restart** on the listener to clear delayed audio. On the TV, open **Share → ADB audio** for setup and an address QR. [Direct phone listening](companion/tv/README.md#adb-audio-on-the-phone) works without enabling experimental capture. Only capturing and relaying through local ADB on the source requires an opt-in.
-- Try **Quality** for normal playback or **Stability** to test a bursty connection. [Keep TV speakers playing](companion/tv/README.md#tv-speakers) using Android capture or, on compatible Android 13+ sources, ADB duplication.
+- Use **Restart** on the listener to clear delayed audio. On the sharing device, open **Share → ADB audio** for setup and an address QR. [Direct listening](companion/tv/README.md#adb-audio-on-the-listening-device) works without enabling experimental capture. Only capturing and relaying through local ADB on the source requires an opt-in.
+- Try **Quality** for normal playback or **Stability** to test a bursty connection. [Keep both devices playing](companion/tv/README.md#sharing-device-speakers) using Android capture or, on compatible Android 13+ sources, ADB duplication.
 - To keep a valid [PC pairing lease](docs/direct-audio.md#remember-a-pc-control-pairing), choose **Pause link**, update both sides in place and use **Reconnect**.
 
-If Android shows **Pairing required**, unlock the phone, click **Device settings → Profile → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant phone controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).
+If Android shows **Pairing required**, unlock Android, click **Device settings → Profile → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant companion controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).
 
 Select **?** beside a setting for an explanation. The FAQ works offline on both platforms.
 
@@ -169,7 +169,7 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 
 ## Audio streaming, device names and pairing duration
 
-Install [one Android APK on Fire TV, phones and tablets](companion/tv/README.md). TV opens **Audio streaming**, and phones and tablets open **Mirroring**. Change the launch screen from Audio streaming. Scan a one-use QR code with camera zoom, or [remember one Android receiver](companion/tv/README.md#remember-the-phone-for-later) for up to seven days. Android can [mix two sources or share with two listeners](companion/tv/README.md#use-two-devices). Play and pause in the Android media panel. Choose [Standard, Native mono, Compatibility or Cinema capture](companion/tv/README.md#test-capture-on-the-tv) before sharing. Switch playback presets, mix to mono or reduce isolated clicks while listening. [PC audio bridge](companion/tv/README.md#pc-audio-bridge) routes authorized TV audio to Android, PC speakers or both. Choose **Remember one phone until revoked** for repeat listening. With an Android 11+ TV you can also try **ADB audio → On this device** on the phone without a PC.
+Install [the same APK on compatible Android devices](companion/tv/README.md). A TV opens **Audio streaming**, and phones and tablets open **Mirroring**. Change the launch screen from Audio streaming. Scan a one-use QR code with camera zoom, or [remember one Android receiver](companion/tv/README.md#remember-the-listening-device-for-later) for up to seven days. Android can [mix two sources or share with two listeners](companion/tv/README.md#use-two-devices). Play and pause in the Android media panel. Choose [Standard, Native mono, Compatibility or Cinema capture](companion/tv/README.md#test-capture-on-the-sharing-device) before sharing. Switch playback presets, mix to mono or reduce isolated clicks while listening. [PC audio bridge](companion/tv/README.md#pc-audio-bridge) routes authorized Android audio to Android, PC speakers or both. Choose **Remember one listening device until revoked** for repeat listening. For a compatible Android 11+ sharing device, connect directly via [Wireless debugging or legacy ADB](companion/tv/README.md#set-up-adb-on-the-sharing-device).
 
 Use **Audio streaming** on Android to send permitted media to another Android device or to Linux over a trusted private network. On Linux, open **General → Audio → Receive Android audio over Wi-Fi**. The first-run screen also has a receiver. The sender grants capture access and creates a single-use invitation. No PC is needed between Android devices.
 

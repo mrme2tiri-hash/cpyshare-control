@@ -27,6 +27,71 @@ public class UnifiedTest {
         return null;
     }
 
+    @Test public void wirelessAndLegacyInputsAreDistinct() throws Exception {
+        assertTrue(WirelessAdb.validCode("012345"));
+        for (String invalid : new String[]{"12345", "1234567", "12 345", "12345x"})
+            assertFalse(WirelessAdb.validCode(invalid));
+        assertEquals(1024, WirelessAdb.port("1024"));
+        assertEquals(65535, WirelessAdb.port("65535"));
+        for (String invalid : new String[]{"0", "1023", "-5555", "65536", "123456", "5555:5555", ""}) {
+            try { WirelessAdb.port(invalid); fail(); } catch (java.io.IOException expected) {}
+        }
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            view.onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", "cpyadb/192.168.10.5"));
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View root = dialog.getWindow().getDecorView();
+            assertTrue(((RadioButton)find(root, "Wireless debugging · encrypted")).isChecked());
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            assertTrue(dialog.isShowing());
+            assertNotNull(find(root, "Pair with code first."));
+            assertNull(Shadows.shadowOf(view).getNextStartedService());
+            find(root, "Legacy ADB · unencrypted").performClick();
+            find(root, "Disable legacy ADB").performClick();
+            android.app.AlertDialog confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertNotSame(dialog, confirm);
+            confirm.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            assertNull(Shadows.shadowOf(view).getNextStartedService());
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            Intent request = Shadows.shadowOf(view).getNextStartedService();
+            assertEquals(5555, request.getIntExtra("adbPort", 0));
+            assertFalse(request.getBooleanExtra("adbWireless", true));
+            assertFalse(view.getSharedPreferences("direct", 0).getBoolean("captureHere", false));
+        }
+    }
+
+    @Test public void wirelessSelectionKeepsItsOwnConnectionPort() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            String target = "192.168.10.5";
+            view.getSharedPreferences("wirelessAdb", 0).edit().putString(target, "paired").apply();
+            view.getSharedPreferences("direct", 0).edit().putString("lastTv", target)
+                    .putBoolean("remoteWireless", true).putInt("remoteTlsPort", 38677).apply();
+            view.onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", "cpyadb/" + target));
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View root = dialog.getWindow().getDecorView();
+            find(root, "Legacy ADB · unencrypted").performClick();
+            find(root, "Wireless debugging · encrypted").performClick();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            Intent request = Shadows.shadowOf(view).getNextStartedService();
+            assertEquals(target, request.getStringExtra("tvAddress"));
+            assertEquals(38677, request.getIntExtra("adbPort", 0));
+            assertTrue(request.getBooleanExtra("adbWireless", false));
+        }
+    }
+
+    @Test public void wirelessRejectsPlainAdbBeforeAnyAuthorization() throws Exception {
+        java.io.ByteArrayOutputStream sent = new java.io.ByteArrayOutputStream();
+        java.net.Socket plain = new java.net.Socket() {
+            public java.io.InputStream getInputStream() {
+                return new java.io.ByteArrayInputStream(com.tananaev.adblib.AdbProtocol.generateConnect());
+            }
+            public java.io.OutputStream getOutputStream() { return sent; }
+        };
+        try { WirelessAdb.negotiate(plain); fail(); } catch (java.io.IOException expected) { }
+        assertArrayEquals(com.tananaev.adblib.AdbProtocol.generateConnect(), sent.toByteArray());
+    }
+
     @Test public void adbRouteRequiresExplicitChoice() throws Exception {
         assertEquals("audio_source=output", LocalAdb.audioOptions(false));
         assertEquals("audio_source=playback audio_dup=true", LocalAdb.audioOptions(true));

@@ -10,20 +10,20 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-/** An explicit, authorized legacy ADB connection to one private TV. Audio only. */
+/** An explicit ADB connection to a single sharing device. */
 final class LocalAdb {
     static InetAddress address(String host) throws IOException {
-        if (!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException("Enter the TV IPv4 address");
+        if (!host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) throw new IOException("Enter the sharing device’s IPv4 address");
         String[] parts = host.split("[.]");
         byte[] raw = new byte[4];
         for (int i = 0; i < 4; i++) raw[i] = (byte)Integer.parseInt(parts[i]);
         InetAddress ip = InetAddress.getByAddress(raw);
         if (!ip.isSiteLocalAddress() || !host.equals(ip.getHostAddress()))
-            throw new IOException("Use a private TV address");
+            throw new IOException("Use a private IPv4 address");
         return ip;
     }
 
-    private static synchronized AdbCrypto identity(Context c) throws Exception {
+    static synchronized AdbCrypto identity(Context c) throws Exception {
         File priv = new File(c.getNoBackupFilesDir(), "tv-adb.key");
         File pub = new File(c.getNoBackupFilesDir(), "tv-adb.pub");
         AdbBase64 encoder = bytes -> Base64.encodeToString(bytes, Base64.NO_WRAP);
@@ -86,31 +86,49 @@ final class LocalAdb {
         }
     }
 
-    static boolean available() {
+    static InetAddress target(String host) throws IOException {
+        return host == null ? InetAddress.getByName("127.0.0.1") : address(host);
+    }
+
+    static boolean available(String host) {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", 5555), 1200);
+            socket.connect(new InetSocketAddress(target(host), 5555), 1200);
             return true;
         } catch (IOException unavailable) { return false; }
     }
 
-    // Only an already reachable, explicitly authorized local daemon can change mode.
-    static void configure(Context c, int port, boolean enable) throws Exception {
-        try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", port), 3000);
-            socket.setSoTimeout(55000);
-            try (AdbConnection adb = AdbConnection.create(socket, identity(c))) {
-                if (!adb.connect(50, TimeUnit.SECONDS, false)) throw new IOException("Authorization needed");
-                socket.setSoTimeout(5000);
-                try (AdbStream request = adb.open(enable ? "tcpip:5555" : "usb:")) {
-                    request.read();
-                }
-            }
+    private static AdbConnection connect(Context c, String host, Socket socket, int port, boolean wireless)
+            throws Exception {
+        if (port < 1024 || port > 65535) throw new IOException("Invalid ADB port");
+        socket.connect(new InetSocketAddress(target(host), port), 5000);
+        socket.setTcpNoDelay(true);
+        socket.setSoTimeout(60000);
+        AdbCrypto key = identity(c);
+        Socket transport = wireless ? WirelessAdb.upgrade(c, socket) : socket;
+        AdbConnection adb = AdbConnection.create(transport, key);
+        try {
+            if (!adb.connect(55, TimeUnit.SECONDS, false)) throw new IOException("Authorization needed");
+            transport.setSoTimeout(12000);
+            return adb;
+        } catch (Exception failure) {
+            adb.close();
+            throw failure;
+        }
+    }
+
+    // Only the two confirmed daemon mode requests are exposed. A change can
+    // restart adbd before the reply arrives. Check the port independently.
+    static void configure(Context c, String host, int port, boolean wireless, boolean enable) throws Exception {
+        try (Socket socket = new Socket();
+             AdbConnection adb = connect(c, host, socket, port, wireless);
+             AdbStream request = adb.open(enable ? "tcpip:5555" : "usb:")) {
+            try { request.read(); } catch (IOException disconnected) { }
         }
     }
 
     static final class UnsupportedSpeakers extends IOException {
         UnsupportedSpeakers() {
-            super("Keeping TV speakers on over ADB requires Android 13+ on the TV. Try Share → Android capture on the TV.");
+            super("Keeping speakers on over ADB requires Android 13+ on the sharing device. Try Share → Android capture.");
         }
     }
 
@@ -120,13 +138,9 @@ final class LocalAdb {
 
     interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
-    static void listen(Context c, String host, Socket socket, boolean duplicate, Player player) throws Exception {
-        socket.connect(new InetSocketAddress(host == null ? InetAddress.getByName("127.0.0.1") : address(host), 5555), 5000);
-        socket.setTcpNoDelay(true);
-        socket.setSoTimeout(60000);
-        try (AdbConnection adb = AdbConnection.create(socket, identity(c))) {
-            if (!adb.connect(55, TimeUnit.SECONDS, false)) throw new IOException("Authorize this phone");
-            socket.setSoTimeout(12000);
+    static void listen(Context c, String host, Socket socket, int port, boolean wireless,
+                       boolean duplicate, Player player) throws Exception {
+        try (AdbConnection adb = connect(c, host, socket, port, wireless)) {
             if (duplicate) {
                 try (AdbStream sdk = adb.open("shell:getprop ro.build.version.sdk")) {
                     String version = new String(sdk.read(), StandardCharsets.US_ASCII).trim();
@@ -138,7 +152,7 @@ final class LocalAdb {
             String path = "/data/local/tmp/cpyshare-" + id + ".jar";
             upload(c, adb, path);
             // Bind cleanup to this one child, including when ADB hangs up while
-            // the TV is silent. Never stop other scrcpy sessions on the TV.
+            // the sharing device is silent. Never stop other scrcpy sessions.
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
@@ -156,7 +170,7 @@ final class LocalAdb {
                     }
                     return;
                 }
-                throw new IOException("TV audio unavailable");
+                throw new IOException("Sharing device audio unavailable");
             }
         }
     }

@@ -76,7 +76,7 @@ impl State {
         } else if self.resume {
             "Choose Reconnect to restore controls."
         } else if self.verified {
-            "Pairing required for phone controls. Unlock Android and choose Pair device."
+            "Pairing required for companion controls. Unlock Android and choose Pair device."
         } else if self.update {
             "Update the companion to match this PC."
         } else {

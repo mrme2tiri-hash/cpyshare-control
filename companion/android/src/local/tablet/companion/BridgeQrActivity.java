@@ -23,8 +23,8 @@ public final class BridgeQrActivity extends Activity {
             body.setPadding(32,32,32,32);
             TextView title = new TextView(this);
             title.setText("PC audio bridge  ·  " + invite.address.getHostAddress()
-                    + "\nOn your phone, open Audio streaming → Listen and scan this private code."
-                    + (invite.enroll ? "\nOnly pair your own phone. Access lasts until revoked." : ""));
+                    + "\nOn the listening device, open Audio streaming → Listen and scan this private code."
+                    + (invite.enroll ? "\nOnly pair your own device. Access lasts until revoked." : ""));
             title.setGravity(Gravity.CENTER);
             title.setTextSize(18);
             title.setTextColor(0xffffffff);

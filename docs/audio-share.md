@@ -107,7 +107,7 @@ A working scrcpy mirror only confirms the display connection. Check **Companion 
 | **Controls offline** | Check USB or Wi-Fi. Tap **Retry controls** on Android. If Linux shows **Pair device**, start a fresh pairing. |
 | **Paired over USB** or **Paired over Wi-Fi** | Open **Mirroring** on the phone to use the controls. |
 
-1. Open **Device settings → Profile**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.9.3 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
+1. Open **Device settings → Profile**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Version 0.9.4 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
 2. Wait for **Installed**. The PC checks the installed package on the selected device and compares the SHA-256 of its base APK with the bundled file. A missing, different or unreadable APK keeps audio locked.
 3. Click **Pair device**. cpyshare control opens on the device. This step uses its own eight-digit code, separate from Android’s six-digit ADB code. Click **Copy code** on Linux. Focus the pairing field inside the scrcpy window and press **Ctrl+V**. If the keyboard is in UHID mode, try **Alt+V** or **Super+V** (scrcpy’s paste shortcut). On the device, **Paste code** uses the Android clipboard when it already contains the digits. You can also type the eight digits. Press **Enter**, **Done** or **Pair** within 90 seconds. The keyboard should close. After five incorrect attempts, disconnect and pair again.
 4. Wait for the paired status to show the active connection. The desktop control unlocks when verification, pairing and the optional server are all ready. Pairing alone never starts audio.
@@ -201,9 +201,9 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. No microphone, camera, storage or accessibility permissions are requested.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `ad1d01d48e4983491d8d638f1ca24f7ff3264978a1d2ee6fb5395d9d4e11013d`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `c3f2263a443b89d41a4cfc5be2f678aa2446d47ca1e33f653b87babe5067dd9f`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
-For your own builds install a JDK, zip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
+For your own builds install a JDK, zip, unzip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"
@@ -222,12 +222,39 @@ The output is `companion/build/cpyshare-companion.apk`. The build script reuses 
 Use JDK 21 and Android SDK Platform 35. Set `ROBOLECTRIC_CP` to a Java classpath containing JUnit 4.13.2, Robolectric 4.14.1 and their dependencies, including the `classes.jar` files from the AndroidX Test Monitor and Espresso Idling Resource AARs. Robolectric downloads its Android framework jars on first use. Run from the project root.
 
 ```bash
-mkdir -p companion/build/launch-tests
-cp="third_party/*:$ANDROID_HOME/platforms/android-35/android.jar:$ROBOLECTRIC_CP"
-javac -proc:none -cp "$cp" -d companion/build/launch-tests \
-    companion/android/src/local/tablet/companion/*.java companion/tests/*.java
-java -Xmx2g -cp "companion/build/launch-tests:$cp" org.junit.runner.JUnitCore \
-    local.tablet.companion.LivePcmTest local.tablet.companion.LaunchTest local.tablet.companion.SpeakerServiceTest
+work="$PWD/companion/build/launch-tests"
+mkdir -p "$work"
+(cd third_party/wireless && sha256sum -c SHA256SUMS)
+for lib in third_party/wireless/{spake2-android-2.2.1,libadb-android-3.1.1}.aar; do
+    unzip -p "$lib" classes.jar > "$work/$(basename "$lib" .aar).jar"
+done
+cp="third_party/*:third_party/wireless/*:$work/*:$ROBOLECTRIC_CP"
+javac -proc:none -cp "$cp:$ANDROID_HOME/platforms/android-35/android.jar" -d "$work" \
+    companion/android/src/local/tablet/companion/*.java \
+    companion/android/src/io/github/muntashirakon/adb/*.java companion/tests/*.java
+java -Xmx2g -cp "$work:$cp" org.junit.runner.JUnitCore \
+    local.tablet.companion.LivePcmTest local.tablet.companion.LaunchTest \
+    local.tablet.companion.SpeakerServiceTest local.tablet.companion.UnifiedTest \
+    local.tablet.companion.QualityPcmTest
+```
+
+Use the **OpenJDK** Conscrypt provider from Robolectric for these host tests. The APK uses the Android variant. The optional [Wireless debugging loopback test](../companion/tests/wireless/WirelessTest.java) uses the upstream server role to exercise pairing and both mode requests over TLS. On Linux, set JAVA_HOME to your JDK and continue with the same classpath.
+
+```bash
+(
+  cd "$work"
+  tar xf ../../../third_party/wireless/spake2-java-2.2.1.tar.gz
+  tar xf ../../../third_party/wireless/spake2-c-0d15933.tar.gz
+  lib=spake2-c-0d15933e5ba3e662cb01245a7ac0dc9fca3eac31
+  gcc -O2 -fPIC -I"$lib/include" -c "$lib/sha512.c" "$lib/spake2.c"
+  g++ -include cstdint -shared -fPIC -O2 -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+      -I"$lib/include" spake2-java-2.2.1/android/src/main/cpp/spake2_jni.cpp \
+      sha512.o spake2.o -o libspake2.so
+)
+javac -proc:none -cp "$work:$cp:$ANDROID_HOME/platforms/android-35/android.jar" \
+    -d "$work" companion/tests/wireless/*.java
+java -Djava.library.path="$work" -cp "$work:$cp" org.junit.runner.JUnitCore \
+    local.tablet.companion.WirelessTest
 ```
 
 ## Validation scope

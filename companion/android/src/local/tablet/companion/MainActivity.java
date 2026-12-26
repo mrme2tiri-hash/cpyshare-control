@@ -610,7 +610,7 @@ public final class MainActivity extends Activity {
                     }
                     summary.setText(launch ? launchTransport + " link ready to pair"
                             : updated ? "Companion updated. Pair again to restore controls."
-                            : "Screen mirroring can work without phone controls.");
+                            : "Screen mirroring can work without companion controls.");
                 }
                 render();
             });
