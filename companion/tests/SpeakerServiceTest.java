@@ -121,4 +121,46 @@ public class SpeakerServiceTest {
             track.release();
         }
     }
+
+    @Test public void directAudioPublishesTransportAndStopsCleanly() {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        service.startPlayer();
+        Session player = Session.latest;
+        assertTrue(player.active);
+        assertEquals("Direct audio", player.metadata.getString(MediaMetadata.METADATA_KEY_TITLE));
+        assertEquals(PlaybackState.STATE_PLAYING, player.state.getState());
+        assertEquals(0, player.state.getActions() & PlaybackState.ACTION_SEEK_TO);
+        player.callback.onPause();
+        assertTrue(DirectAudioService.paused);
+        assertEquals(PlaybackState.STATE_PAUSED, player.state.getState());
+        org.robolectric.shadows.ShadowNotificationManager notifications = Shadows.shadowOf(
+                service.getSystemService(android.app.NotificationManager.class));
+        Notification notice = notifications.getNotification(2);
+        assertSame(player.token, notice.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
+        assertEquals(Notification.CATEGORY_TRANSPORT, notice.category);
+        assertEquals("Play", notice.actions[0].title.toString());
+        assertEquals("stop", Shadows.shadowOf(notice.actions[1].actionIntent).getSavedIntent().getAction());
+        service.onStartCommand(new Intent("play"),0,2);
+        assertFalse(DirectAudioService.paused);
+        assertEquals("Pause", notifications.getNotification(2).actions[0].title.toString());
+        service.onStartCommand(new Intent("pause"),0,3);
+        assertTrue(DirectAudioService.paused);
+        player.callback.onPlay();
+        assertEquals(PlaybackState.STATE_PLAYING, player.state.getState());
+        if (Build.VERSION.SDK_INT >= 33)
+            player.callback.onCustomAction(player.state.getCustomActions().get(0).getAction(),null);
+        else player.callback.onStop();
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf());
+        service.onDestroy();
+        assertTrue(player.released && !player.active);
+    }
+
+    @Test public void directPlaybackActionsCannotStartCapture() {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        service.onStartCommand(new Intent("play"),0,1);
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf());
+        assertFalse(DirectAudioService.active);
+        assertNull(Shadows.shadowOf(service).getLastForegroundNotification());
+        service.onDestroy();
+    }
 }

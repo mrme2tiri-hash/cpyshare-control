@@ -29,7 +29,9 @@ public final class DirectAudioActivity extends Activity {
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
-    private Button termux, channel;
+    private Button termux, channel, pause, add;
+    private final Button[] disconnect = new Button[2];
+    private boolean adding;
     private int shareMinutes;
     private long senderExpiry = -1, receiverExpiry = -1;
     private static final String[] CHANNELS = {"Stereo", "Mono mix", "Left only", "Right only"};
@@ -132,6 +134,7 @@ public final class DirectAudioActivity extends Activity {
         if (bundle != null) {
             shareMinutes = bundle.getInt("shareMinutes");
             pending = bundle.getBoolean("pending");
+            adding = bundle.getBoolean("adding");
         }
         tv = isTV(this);
         simple = simple(this);
@@ -168,10 +171,26 @@ public final class DirectAudioActivity extends Activity {
         });
         status = text(body, "Connect on the same trusted Wi-Fi.", 15, accent);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        stop = button(body, "Stop direct audio", true, v -> {
+        LinearLayout transport = box(body, true);
+        pause = button(transport, "Pause", true, v -> command(DirectAudioService.paused ? "play" : "pause", -1));
+        stop = button(transport, "Stop direct audio", true, v -> {
             warning = "";
             stopService(new Intent(this, DirectAudioService.class));
         });
+        add = button(body, "Add listener", false, v -> {
+            if (DirectAudioService.receiving) {
+                adding = !adding;
+                if (!adding) clearInvite();
+                ui.removeCallbacks(refresh);
+                refresh.run();
+                if (adding) invitation.requestFocus();
+            } else command("add", -1);
+        });
+        LinearLayout peers = box(body, true);
+        for (int i = 0; i < 2; i++) {
+            final int index = i;
+            disconnect[i] = button(peers, "", false, v -> command("remove", index));
+        }
         image = new ImageView(this);
         image.setContentDescription("Private audio invitation");
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -233,6 +252,7 @@ public final class DirectAudioActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle bundle) {
         bundle.putInt("shareMinutes", shareMinutes);
         bundle.putBoolean("pending", pending);
+        bundle.putBoolean("adding", adding);
         super.onSaveInstanceState(bundle);
     }
 
@@ -267,11 +287,25 @@ public final class DirectAudioActivity extends Activity {
                 }).setNegativeButton("Cancel", null).show());
     }
 
-    private void listen(String value, int minutes) {
-        start(new Intent(this, DirectAudioService.class).setAction("receive")
-                .putExtra("invite", value).putExtra("minutes", minutes));
+    private void command(String action, int index) {
+        if (DirectAudioService.active)
+            startService(new Intent(this, DirectAudioService.class).setAction(action).putExtra("slot", index));
+    }
+
+    private void clearInvite() {
         invitation.setText("");
+        invitation.setError(null);
         scanFeedback.setVisibility(View.GONE);
+    }
+
+    private void listen(String value, int minutes) {
+        Intent request = new Intent(this, DirectAudioService.class)
+                .putExtra("invite", value).putExtra("minutes", minutes);
+        if (adding) {
+            startService(request.setAction("add"));
+            adding = false;
+        } else start(request.setAction("receive"));
+        clearInvite();
     }
 
     private void addReceiver(LinearLayout body) {
@@ -324,6 +358,10 @@ public final class DirectAudioActivity extends Activity {
             String value = invitation.getText().toString().trim();
             try {
                 AudioInvite code = new AudioInvite(value);
+                if (adding && code.minutes != 0) {
+                    invitation.setError("Use Start sharing audio on the second sender for a one-time invite.");
+                    return;
+                }
                 if (code.minutes == 0) listen(value, 0);
                 else new AlertDialog.Builder(this).setTitle("Remember this sender?")
                         .setMessage("Save for " + AudioPair.label(code.minutes)
@@ -332,6 +370,8 @@ public final class DirectAudioActivity extends Activity {
                         .setNegativeButton("Cancel", null).show();
             } catch (IOException e) { invitation.setError(e.getMessage()); }
         });
+        receiver.removeView(receive);
+        connect.addView(receive);
         if (!tv) termux = button(receiver, "Fire TV audio via Termux", false, v -> termuxGuide());
     }
 
@@ -392,7 +432,7 @@ public final class DirectAudioActivity extends Activity {
         latency.setSelected(!preferQuality);
         style(quality, preferQuality);
         style(latency, !preferQuality);
-        info.setText(preferQuality ? "Uncompressed · adaptive 24–48 ms buffer for steadier sound."
+        info.setText(preferQuality ? "Uncompressed · adaptive 24–120 ms buffer for steadier sound."
                 : "Uncompressed · starts near 8 ms. Best on stable Wi-Fi.");
     }
 
@@ -478,9 +518,21 @@ public final class DirectAudioActivity extends Activity {
         }
     }
 
+    private static void caption(Button button, String text) {
+        if (!text.contentEquals(button.getText())) button.setText(text);
+    }
+
     private final Runnable refresh = new Runnable() {
         public void run() {
             boolean active = DirectAudioService.active;
+            boolean listening = active && DirectAudioService.receiving;
+            int mask = DirectAudioService.occupied;
+            int live = DirectAudioService.ready;
+            boolean canAdd = active && live != 0 && mask != 3;
+            if (adding && (!canAdd || !listening)) {
+                adding = false;
+                clearInvite();
+            }
             String value = DirectAudioService.status;
             String invite = active ? DirectAudioService.invitation : "";
             if (!invite.equals(previous)) {
@@ -500,21 +552,38 @@ public final class DirectAudioActivity extends Activity {
             else if (active && value.startsWith("Sending")) {
                 long last = DirectAudioService.lastSignal;
                 long age = (SystemClock.elapsedRealtime() - last) / 1000;
-                value = (last == 0 ? "Connected · No audio detected yet" : age < 2
+                value = (live == 3 ? "2 listeners · " : "1 listener · ") + (last == 0 ? "Connected · No audio detected yet" : age < 2
                         ? "Audio detected · 48 kHz stereo" : "Last audio detected " + age + " seconds ago")
                         + (tv ? "\nPress Home to play a video. Reopen this app to stop." : "");
             } else if (active && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
+            if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";
+            if (active && !DirectAudioService.notice.isEmpty()) value += "\n" + DirectAudioService.notice;
             if (!value.contentEquals(status.getText())) status.setText(value);
             boolean changed = (stop.getVisibility() == View.VISIBLE) != active;
             stop.setVisibility(active ? View.VISIBLE : View.GONE);
+            caption(stop, listening ? (live == 3 ? "Stop both" : "Stop") : "Stop direct audio");
+            pause.setVisibility(listening ? View.VISIBLE : View.GONE);
+            caption(pause, DirectAudioService.paused ? "Play" : "Pause");
+            add.setVisibility(canAdd ? View.VISIBLE : View.GONE);
+            caption(add, listening ? (adding ? "Cancel adding source" : "Add second source") : "Add second listener");
+            for (int i = 0; i < 2; i++) {
+                boolean connected = (live & (1 << i)) != 0;
+                disconnect[i].setVisibility(active && mask == 3 && (live == 3 || !connected)
+                        ? View.VISIBLE : View.GONE);
+                caption(disconnect[i], connected ? (listening ? "Stop source " : "Stop listener ") + (i+1)
+                        : listening ? "Cancel connection" : "Cancel invite");
+            }
             copy.setVisibility(invite.isEmpty() ? View.GONE : View.VISIBLE);
             if (!active) {
                 savedControls(true);
                 savedControls(false);
             }
             share.setVisibility(active ? View.GONE : View.VISIBLE);
-            connect.setVisibility(active ? View.GONE : View.VISIBLE);
-            receive.setVisibility(active ? View.GONE : View.VISIBLE);
+            connect.setVisibility(!active || adding ? View.VISIBLE : View.GONE);
+            savedSender.setVisibility(active ? View.GONE : View.VISIBLE);
+            caption(receive, adding ? "Listen to both" : "Listen");
+            String hint = adding ? "Second one-time invite" : "Paste the sender’s invite";
+            if (!hint.contentEquals(invitation.getHint())) invitation.setHint(hint);
             if (termux != null) termux.setVisibility(active ? View.GONE : View.VISIBLE);
             receiver.setVisibility(active && !DirectAudioService.receiving ? View.GONE : View.VISIBLE);
             sender.setVisibility(active && invite.isEmpty() ? View.GONE : View.VISIBLE);

@@ -11,6 +11,7 @@ final class QualityPcm {
     }
 
     private static final int FRAMES = LivePcm.BLOCK_BYTES / LivePcm.FRAME_BYTES;
+    static final int MAX_FRAMES = LivePcm.RATE * 120 / 1000;
     private static final int MIN = 9 * FRAMES; // 24 ms
     private static final int STEP = 3 * FRAMES; // 8 ms
     private final Output out;
@@ -38,7 +39,7 @@ final class QualityPcm {
                 out.pause();
                 playing = false;
                 primed = 0;
-                target = Math.min(LivePcm.MAX_FRAMES, target + STEP);
+                target = Math.min(MAX_FRAMES, target + STEP);
                 out.setBufferFrames(target);
                 lastGrowth = now;
             }

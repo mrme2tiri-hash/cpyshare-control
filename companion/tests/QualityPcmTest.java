@@ -32,12 +32,12 @@ public class QualityPcmTest {
         assertEquals(1152,out.target);
         for (int i=1;i<=5;i++) {
             out.underruns++;
-            for (int j=0;j<20;j++) player.play(block, i*1100 + j*3);
+            for (int j=0;j<30;j++) player.play(block, i*1100 + j*3);
         }
         assertEquals(5,out.pauses);
         assertEquals(6,out.starts);
-        assertEquals(2304,out.target);
-        for (int i=1;i<=4;i++) player.play(block, 6000 + i*20100);
+        assertEquals(3072,out.target);
+        for (int i=1;i<=6;i++) player.play(block, 6000 + i*20100);
         assertEquals(1152,out.target);
     }
 
@@ -123,5 +123,36 @@ public class QualityPcmTest {
             } catch (java.io.IOException expected) {}
         }
         assertEquals(0, new AudioInvite("cpy1/"+suffix).minutes);
+    }
+
+    @Test public void slowListenerNeverBlocksOtherQueue() throws Exception {
+        PcmQueue slow = new PcmQueue(), fast = new PcmQueue();
+        byte[] source = new byte[PcmQueue.BYTES], dst = source.clone();
+        for (int i=0; i<100; i++) {
+            source[0] = (byte)i;
+            slow.offer(source, source.length);
+            fast.offer(source, 512);
+            source[0] = -1;
+            assertEquals(512, fast.take(dst));
+            assertEquals(i, dst[0]);
+        }
+        assertEquals(source.length,slow.take(dst));
+        assertEquals(88,dst[0]);
+        slow.close();
+        assertEquals(-1,slow.take(dst));
+        fast.offer(source, 12);
+        assertEquals(12,fast.take(dst));
+    }
+
+    @Test public void sustainedUnderrunsGrowDirectQualityWithinLimit() throws Exception {
+        Fake device = new Fake();
+        QualityPcm player = new QualityPcm(device);
+        byte[] block = new byte[LivePcm.BLOCK_BYTES];
+        for (int i=0;i<20;i++) {
+            device.underruns++;
+            for(int j=0;j<50;j++) player.play(block, 1200*i+j*3);
+        }
+        assertEquals(5760,device.target);
+        assertEquals(2304,LivePcm.MAX_FRAMES);
     }
 }

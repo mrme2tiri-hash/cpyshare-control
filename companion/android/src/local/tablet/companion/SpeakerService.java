@@ -163,6 +163,10 @@ public final class SpeakerService extends Service {
     }
 
     static AudioTrack openTrack() throws IOException {
+        return openTrack(LivePcm.MAX_FRAMES);
+    }
+
+    static AudioTrack openTrack(int capacityFrames) throws IOException {
         AudioFormat pcm = new AudioFormat.Builder().setSampleRate(LivePcm.RATE)
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
@@ -174,7 +178,7 @@ public final class SpeakerService extends Service {
                 .setAllowedCapturePolicy(AudioAttributes.ALLOW_CAPTURE_BY_NONE).build();
         AudioTrack.Builder builder = new AudioTrack.Builder().setAudioFormat(pcm).setAudioAttributes(media)
                 .setTransferMode(AudioTrack.MODE_STREAM)
-                .setBufferSizeInBytes(Math.max(LivePcm.MAX_FRAMES * LivePcm.FRAME_BYTES, minBytes));
+                .setBufferSizeInBytes(Math.max(capacityFrames * LivePcm.FRAME_BYTES, minBytes));
         try {
             return builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
         } catch (UnsupportedOperationException unavailable) {

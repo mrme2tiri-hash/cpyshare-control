@@ -207,4 +207,64 @@ public class UnifiedTest {
         assertEquals(0, AudioPair.expiry(c,true));
         assertTrue(prefs.getAll().isEmpty());
     }
+
+    @Test public void secondSourceUsesSeparateOneTimeCode() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.occupied = DirectAudioService.ready = 1;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            find(root, "Pause").performClick();
+            assertEquals("pause", Shadows.shadowOf(screen.get()).getNextStartedService().getAction());
+            find(root, "Add second source").performClick();
+            screen.get().onActivityResult(25, Activity.RESULT_OK,
+                    new Intent().putExtra("invite", DEMO.replace("cpy1/", "cpy2/60/")));
+            find(root, "Listen to both").performClick();
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+            screen.get().onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", DEMO));
+            find(root, "Listen to both").performClick();
+            Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("add", request.getAction());
+            assertEquals(DEMO, request.getStringExtra("invite"));
+            DirectAudioService.ready = DirectAudioService.occupied = 3;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertNull(find(root,"Add second source"));
+            assertNotNull(find(root,"Stop both"));
+            find(root,"Stop source 2").performClick();
+            Intent remove = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("remove", remove.getAction());
+            assertEquals(1, remove.getIntExtra("slot",-1));
+        } finally {
+            DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+        }
+    }
+
+    @Test public void secondListenerCanBeCancelledWithoutStoppingFirst() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            DirectAudioService.active = true;
+            DirectAudioService.occupied = DirectAudioService.ready = 1;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertNull(find(root, "Pause"));
+            find(root, "Add second listener").performClick();
+            Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("add", request.getAction());
+            assertFalse(request.hasExtra("invite"));
+            DirectAudioService.occupied = 3;
+            DirectAudioService.invitation = DEMO;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertNotNull(find(root, "Copy one-time invite"));
+            find(root, "Cancel invite").performClick();
+            Intent remove = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("remove", remove.getAction());
+            assertEquals(1, remove.getIntExtra("slot",-1));
+            assertEquals(0,DirectAudioService.freeSlot(2));
+            assertEquals(-1,DirectAudioService.freeSlot(3));
+        } finally {
+            DirectAudioService.active = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+            DirectAudioService.invitation = "";
+        }
+    }
 }

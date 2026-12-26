@@ -1,4 +1,4 @@
-# Direct audio and remembered pairing · 0.6.2 test build
+# Direct audio and remembered pairing · 0.6.3 test build
 
 See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -24,6 +24,10 @@ The new direct stream runs independently of scrcpy. Leave existing playback pref
 6. Start a local media track that permits playback capture. Use the Android **Stop direct audio** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 
 Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. Each new stream requires fresh Android consent. One-time invites remain the default. No automatic forwarding, background discovery or PC control is enabled.
+
+### Two devices and media controls
+
+The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a second listener or mixing two senders. Use one fresh invite for each additional device. Only the initial connection can use a saved pairing. The sender shares one capture across independent, bounded queues. If a listener falls behind, its queue discards the oldest samples. On Android each incoming source has a separate track. The local media player controls them together. Pausing discards incoming sound until Play resumes live listening. These changes apply to Android Direct audio. Linux controls and PC Audio Share retain their existing behavior.
 
 ### Optional saved Android connection
 
