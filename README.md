@@ -154,7 +154,7 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 
 ## Direct audio, device names and pairing duration
 
-Install [one Android APK on Fire TV, phones and tablets](companion/tv/README.md). TV opens Simple mode, and phones and tablets open Advanced. Use the camera beside the invite field to scan a one-use QR code. Choose Quality or Low latency before listening. The same guide covers an optional Linux-assisted ADB relay.
+Install [one Android APK on Fire TV, phones and tablets](companion/tv/README.md). TV opens Simple mode, and phones and tablets open Advanced. Use the camera beside the invite field to scan a one-use QR code. Choose Quality or Low latency before listening. The same guide covers an optional Linux-assisted ADB relay. For a compatible Android 11+ TV, the [experimental Termux guide](docs/termux-audio.md) covers audio-only playback directly on your phone without a PC.
 
 Use **Direct audio** on Android to send permitted media to another Android device or to Linux over a trusted private network. On Linux, open **Preferences → Share → Receive Android audio over Wi-Fi**. The first-run screen also has a receiver. The sender grants capture access and creates a single-use invitation. No PC is needed between Android devices.
 

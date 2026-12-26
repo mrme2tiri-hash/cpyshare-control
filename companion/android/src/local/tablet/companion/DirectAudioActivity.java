@@ -259,6 +259,50 @@ public final class DirectAudioActivity extends Activity {
             invitation.setText("");
             scanFeedback.setVisibility(View.GONE);
         });
+        if (!tv) button(receiver, "Fire TV audio via Termux", false, v -> termuxGuide());
+    }
+
+    private void termuxGuide() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout body = box(null, false);
+        body.setPadding(dp(20), dp(12), dp(20), dp(16));
+        scroll.addView(body);
+        text(body, "Experimental · TV running Android 11 or later", 15, accent);
+        text(body, "Termux on this phone plays audio through scrcpy. No PC or TV companion is needed. The TV can mute its speakers. Protected content can still be silent or distorted.", 15, ink);
+        text(body, "Use only your own trusted Wi-Fi. Legacy ADB on port 5555 is unencrypted and authorizes more than audio. Never use public or shared Wi-Fi.", 15, dark ? 0xffffb69d : 0xff963521);
+        text(body, "1. Install Termux on this phone. Paste the setup command into Termux and press Enter. Wait for installation to finish.", 15, ink);
+        button(body, "Termux on F-Droid", false, v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/")));
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(this, "Open f-droid.org/packages/com.termux/ in your browser.", Toast.LENGTH_LONG).show();
+            }
+        });
+        String setup = "pkg update && pkg install x11-repo && pkg update && pkg install android-tools pulseaudio scrcpy";
+        button(body, "Copy setup command", false, v -> copyTermux(setup));
+        text(body, "2. Stop other streams. On Fire TV, find its IP in My Fire TV → About → Network. Enable ADB Debugging in Developer Options. Keep the TV awake.", 15, ink);
+        text(body, "3. Paste the script into Termux’s default Bash shell and press Enter. Enter the TV IP when asked. Approve only this phone on the TV. Start with low phone volume.", 15, ink);
+        button(body, "Copy audio-only script", true, v -> {
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(getAssets().open("termux-audio.sh"), "UTF-8"))) {
+                StringBuilder script = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    if (!line.startsWith("#")) script.append(line).append('\n');
+                }
+                copyTermux(script.toString().trim());
+            } catch (IOException e) {
+                Toast.makeText(this, "Could not read the bundled script.", Toast.LENGTH_LONG).show();
+            }
+        });
+        text(body, "4. In Termux press Ctrl+C or Volume Down + C to stop. Disable ADB Debugging on the TV. A connection you already had open stays open.", 15, ink);
+        new AlertDialog.Builder(this).setTitle("Fire TV audio via Termux").setView(scroll)
+                .setPositiveButton("Close", null).show();
+    }
+
+    private void copyTermux(String text) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Termux", text));
+        Toast.makeText(this, "Copied. Paste into Termux.", Toast.LENGTH_SHORT).show();
     }
 
     private void choose(boolean preferQuality) {

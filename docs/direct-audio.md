@@ -1,4 +1,4 @@
-# Direct audio and remembered pairing · 0.6.0 test build
+# Direct audio and remembered pairing · 0.6.1 test build
 
 See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -9,6 +9,7 @@ See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes
 | Android → Linux, including an audio-only mirror | On Linux turn **Video and input** off, **Play audio** on, then **Start** | Existing scrcpy and authorized ADB |
 | Android → Linux on the local network | **Direct audio** on Android, **Receive Android audio over Wi-Fi** on Linux | Companion on the source, Linux app with pacat |
 | Android → Android directly | **Direct audio** on both | Companion on both devices, no PC required |
+| Fire TV → Termux on Android (experimental) | [Audio-only setup on phone](termux-audio.md) | Android 11+ TV and authorized ADB on a trusted private network |
 | Linux → Android | **Preferences → Share → Audio Share** | Paired companion and optional Audio Share server |
 
 The new direct stream runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.

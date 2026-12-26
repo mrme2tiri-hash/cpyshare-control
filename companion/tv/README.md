@@ -1,4 +1,4 @@
-# cpyshare control 0.6.0 · Fire TV and Android
+# cpyshare control 0.6.1 · Fire TV and Android
 
 Use the **same APK on both devices**. The first launch opens Simple mode on Fire TV and Android TV, and Advanced mode on phones and tablets. Switch with **Advanced** or **Switch to Simple mode**. Each device remembers its own choice. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.0 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.1 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.6.0.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.6.1.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -50,6 +50,10 @@ For crackling, replay the same scene on the phone speaker in Quality mode. Note 
 ## If the TV closes the app
 
 Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is optional and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
+
+## Experimental Termux fallback without a PC
+
+On the phone select **Direct audio → Receive from Android → Fire TV audio via Termux**. The [Termux guide](../../docs/termux-audio.md) explains how to play audio directly on your phone via an authorized Fire TV running Android 11 or later. Leave the direct stream stopped. Only use legacy ADB on a private network you control. The TV can mute its speakers. App-specific restrictions may still apply.
 
 ## Optional Linux-assisted ADB fallback
 

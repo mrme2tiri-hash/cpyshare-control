@@ -27,6 +27,24 @@ public class UnifiedTest {
         return null;
     }
 
+    @Test public void termuxGuideIsManualAndDoesNotStartStreaming() {
+        if (android.os.Build.VERSION.SDK_INT >= 33)
+            Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            find(view.findViewById(android.R.id.content), "Fire TV audio via Termux").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View body = dialog.getWindow().getDecorView();
+            assertNotNull(find(body, "Copy audio-only script"));
+            find(body, "Copy setup command").performClick();
+            CharSequence copied = view.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText();
+            assertTrue(copied.toString().contains("pkg install android-tools pulseaudio scrcpy"));
+            assertFalse(DirectAudioService.active);
+            assertNull(Shadows.shadowOf(view).getNextStartedActivity());
+            dialog.dismiss();
+        }
+    }
+
     @Test public void cameraFillsOnlyValidInvitesWithoutStartingAudio() throws Exception {
         Context c = RuntimeEnvironment.getApplication();
         assertFalse(DirectAudioActivity.simple(c));

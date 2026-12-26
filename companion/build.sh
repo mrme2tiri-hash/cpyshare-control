@@ -28,7 +28,7 @@ javac -classpath "$zxing" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -b
 classes=("$work"/classes/local/tablet/companion/*.class)
 "$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "$zxing"
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
-"$tools/aapt2" link "$work/res.zip" -I "$platform" --manifest "$manifest" -o "$work/base.apk"
+"$tools/aapt2" link "$work/res.zip" -A android/assets -I "$platform" --manifest "$manifest" -o "$work/base.apk"
 zip -qj "$work/base.apk" "$work/dex/classes.dex" ../LICENSE ../NOTICE
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 # Keep the development signing key off Git and reuse it for local updates.
