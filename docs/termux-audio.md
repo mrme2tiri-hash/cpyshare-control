@@ -11,13 +11,25 @@ Use **only your own secure, private network**. Legacy ADB on port 5555 is unencr
 ## Setup on the phone
 
 1. Stop other captures, including **Direct audio**, before starting. Install [Termux from F-Droid](https://f-droid.org/packages/com.termux/) on the phone or tablet. Leave USB and wireless debugging off on the phone.
-2. In cpyshare control 0.6.1 open **Direct audio → Receive from Android → Fire TV audio via Termux**. In Simple mode use **Receive from Android** directly. Tap **Copy setup command**, paste into Termux and press Enter. Alternatively, run the following in Termux without upgrading cpyshare.
+2. In cpyshare control 0.6.2 open **Direct audio → Receive from Android → Fire TV audio via Termux**. In Simple mode use **Receive from Android** directly. Tap **Copy setup command**, paste into Termux and press Enter. Alternatively, run the following in Termux without upgrading cpyshare.
 
 ```bash
-pkg update && pkg install x11-repo && pkg update && pkg install android-tools pulseaudio scrcpy
+pkg update && pkg upgrade && pkg install x11-repo && pkg update && pkg upgrade && pkg install android-tools pulseaudio scrcpy
 ```
 
-The x11-repo package makes scrcpy available. No X server needs to run. Allow the package prompts to finish. If this is an older install, review package updates with `pkg upgrade` if packages are incompatible.
+The x11-repo package makes scrcpy available. No X server needs to run. Review the package upgrade prompts. The upgrade covers the whole Termux environment. You can skip Termux altogether for companion-to-companion audio.
+
+### When FFmpeg fails to link
+
+If FFmpeg reports a missing symbol in `libplacebo.so`, scrcpy cannot finish configuring. Updating the package index alone leaves older runtime libraries installed. In Termux run the following and review the proposed upgrades.
+
+```bash
+pkg update && pkg upgrade
+dpkg --configure -a
+ffmpeg -version && scrcpy --version
+```
+
+If either version check fails, stop before running the audio helper. Check `apt policy libc++ libplacebo ffmpeg scrcpy` for packages held back or an out-of-sync mirror. Avoid deleting app data or downloading replacement libraries manually.
 
 ## Listen
 

@@ -10,11 +10,24 @@ final class AudioInvite {
     private static final Pattern INVITE = Pattern.compile(
             "cpy1/([0-9.]{7,15})/([1-9][0-9]{3,4})/([a-f0-9]{64})/([a-f0-9]{32})");
     final InetAddress address;
-    final int port;
+    final int port, minutes;
     final String pin, secret;
 
+    byte[] request() {
+        return ((minutes == 0 ? "cpy1 " : "cpy2 " + minutes + " ") + secret + "\n")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    }
+
     AudioInvite(String value) throws IOException {
-        Matcher match = INVITE.matcher(value.trim());
+        String code = value.trim();
+        if (code.startsWith("cpy2/")) {
+            String[] fields = code.split("/", 3);
+            if (fields.length != 3 || !fields[1].matches("60|1440|10080"))
+                throw new IOException("Invalid pairing duration.");
+            minutes = Integer.parseInt(fields[1]);
+            code = "cpy1/" + fields[2];
+        } else minutes = 0;
+        Matcher match = INVITE.matcher(code);
         if (!match.matches()) throw new IOException("Paste a complete cpyshare audio invite.");
         String[] parts = match.group(1).split("[.]", -1);
         byte[] raw = new byte[4];

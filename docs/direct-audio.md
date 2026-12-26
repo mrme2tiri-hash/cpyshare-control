@@ -1,4 +1,4 @@
-# Direct audio and remembered pairing · 0.6.1 test build
+# Direct audio and remembered pairing · 0.6.2 test build
 
 See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -23,7 +23,15 @@ The new direct stream runs independently of scrcpy. Leave existing playback pref
 5. On another Android device open **Direct audio** and scan or paste under **Receive from Android**. Select **Quality** or **Low latency**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
 6. Start a local media track that permits playback capture. Use the Android **Stop direct audio** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 
-Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. A new stream needs new Android consent and a new invite. There is no automatic forwarding, background discovery, PC control or stored direct-audio pairing. The sender temporarily listens on one private IPv4 address and random TCP port. Both receivers check the pinned certificate before sending the secret. The receivers play uncompressed stereo PCM at 48 kHz, about 1.54 Mbit/s before overhead.
+Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. Each new stream requires fresh Android consent. One-time invites remain the default. No automatic forwarding, background discovery or PC control is enabled.
+
+### Optional saved Android connection
+
+For repeat Android-to-Android sessions follow [Remember the phone for later](../companion/tv/README.md#remember-the-phone-for-later). Pairing uses a separate, single-use QR format with the duration. Both sides opt in. A new random reconnect credential travels inside the pinned TLS connection and is kept encrypted with Android Keystore on each device. The QR secret is never the saved credential. The sender checks expiry again after authentication. The fixed lease controls admission and does not stop ongoing playback. Android Keystore must be available. The TV needs its previous private IP and port for reconnect. Choose a new pairing if either changes.
+
+### Network and playback
+
+The sender temporarily listens on one private IPv4 address and a random TCP port, reusing the saved port for reconnections. Both receivers check the pinned certificate before sending the secret. The receivers play uncompressed stereo PCM at 48 kHz, about 1.54 Mbit/s before overhead.
 
 Android and individual apps decide what can be captured. Some apps send silence. Device mute, screen lock, another capture session and device-specific power management can also affect capture. This feature cannot force independent volume on every Android build. Normal playback on the sender may continue. If an invite expires, stop and start sharing again. Do not open router ports.
 

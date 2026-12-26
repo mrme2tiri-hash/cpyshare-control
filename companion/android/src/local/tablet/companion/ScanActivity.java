@@ -20,6 +20,11 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
     private Camera camera;
     private SurfaceView surface;
     private TextView message;
+    private LinearLayout zoomBar;
+    private SeekBar zoom;
+    private TextView zoomValue;
+    private ScaleGestureDetector pinch;
+    private float pinchPosition;
     private boolean resumed;
     private int width, height;
 
@@ -64,6 +69,37 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         surface = new SurfaceView(this);
         frame.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         surface.getHolder().addCallback(this);
+        zoomBar = new LinearLayout(this);
+        zoomBar.setGravity(Gravity.CENTER_VERTICAL);
+        zoomBar.setVisibility(View.GONE);
+        body.addView(zoomBar, -1, -2);
+        zoomValue = new TextView(this);
+        zoomValue.setTextColor(Color.WHITE);
+        zoomBar.addView(zoomValue);
+        zoom = new SeekBar(this);
+        zoom.setContentDescription("Camera zoom");
+        zoomBar.addView(zoom, new LinearLayout.LayoutParams(0, -2, 1));
+        zoom.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+            public void onProgressChanged(SeekBar s, int index, boolean user) {
+                if (user) setZoom(index);
+            }
+        });
+        pinch = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScaleBegin(ScaleGestureDetector d) {
+                pinchPosition = zoom.getProgress();
+                return zoomBar.getVisibility() == View.VISIBLE;
+            }
+            @Override public boolean onScale(ScaleGestureDetector d) {
+                pinchPosition = Math.max(0, Math.min(zoom.getMax(),
+                        pinchPosition + (d.getScaleFactor() - 1f) * zoom.getMax()));
+                int index = Math.round(pinchPosition);
+                if (index != zoom.getProgress()) setZoom(index);
+                return true;
+            }
+        });
+        surface.setOnTouchListener((v, event) -> { pinch.onTouchEvent(event); return true; });
         Button cancel = new Button(this);
         cancel.setText("Cancel");
         cancel.setOnClickListener(v -> finish());
@@ -78,7 +114,25 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
     @Override protected void onPause() { resumed = false; close(); super.onPause(); }
     @Override protected void onDestroy() { worker.shutdownNow(); super.onDestroy(); }
 
+    private void setZoom(int index) {
+        if (camera == null) return;
+        try {
+            Camera.Parameters params = camera.getParameters();
+            int level = Math.max(0, Math.min(params.getMaxZoom(), index));
+            if (level != params.getZoom()) {
+                params.setZoom(level);
+                camera.setParameters(params);
+            }
+            zoom.setProgress(level);
+            zoomValue.setText(String.format(java.util.Locale.getDefault(), "  Zoom %.1f×",
+                    params.getZoomRatios().get(level) / 100f));
+        } catch (RuntimeException unsupported) {
+            zoomBar.setVisibility(View.GONE);
+        }
+    }
+
     private void close() {
+        zoomBar.setVisibility(View.GONE);
         Camera current = camera;
         camera = null;
         if (current != null) current.release();
@@ -119,6 +173,11 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
                     Math.round(w * ratio), Math.round(h * ratio), Gravity.CENTER));
             camera.setPreviewDisplay(surface.getHolder());
             camera.startPreview();
+            if (params.isZoomSupported() && params.getMaxZoom() > 0) {
+                zoom.setMax(params.getMaxZoom());
+                zoomBar.setVisibility(View.VISIBLE);
+                setZoom(params.getZoom());
+            }
             request(camera);
         } catch (IOException | RuntimeException error) {
             close();

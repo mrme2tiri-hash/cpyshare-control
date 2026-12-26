@@ -65,13 +65,18 @@ public class UnifiedTest {
     }
 
     @Test public void qrRoundTrip() throws Exception {
-        Bitmap bitmap = ScanActivity.renderCode(DEMO);
+        checkCode(DEMO);
+        checkCode(DEMO.replace("cpy1/", "cpy2/10080/"));
+    }
+
+    private void checkCode(String invite) throws Exception {
+        Bitmap bitmap = ScanActivity.renderCode(invite);
         int size = bitmap.getWidth();
         int[] pixels = new int[size * size];
         bitmap.getPixels(pixels, 0, size, 0, 0, size, size);
         byte[] luma = new byte[pixels.length];
         for (int i=0; i<pixels.length; i++) luma[i]=(byte)pixels[i];
-        assertEquals(DEMO, ScanActivity.decode(luma, size, size));
+        assertEquals(invite, ScanActivity.decode(luma, size, size));
         assertNull(ScanActivity.decode(new byte[size*size], size, size));
     }
 
@@ -120,5 +125,86 @@ public class UnifiedTest {
         assertTrue(DirectAudioService.hasSignal(new byte[]{0,-128}, 2));
         assertTrue(DirectAudioService.hasSignal(new byte[]{33,0}, 2));
         assertFalse(DirectAudioService.hasSignal(new byte[1024], 1024));
+    }
+
+    @Test public void presetsAndAudioControlsStayLive() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertNull(find(root, "Listen"));
+            assertNull(find(root, "Start sharing audio"));
+            find(root, "Low latency").performClick();
+            assertFalse(DirectAudioService.quality);
+            find(root, "Quality").performClick();
+            assertTrue(DirectAudioService.quality);
+            assertNotNull(find(root, "Channels · Stereo"));
+            find(root, "Reduce isolated clicks").performClick();
+            assertTrue(DirectAudioService.reduceClicks);
+            assertTrue(DirectAudioService.active);
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+        } finally {
+            DirectAudioService.active = DirectAudioService.receiving = DirectAudioService.reduceClicks = false;
+        }
+    }
+
+    @Test public void pairingRequiresApprovalAndNeverAutoStarts() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            String pair = DEMO.replace("cpy1/", "cpy2/1440/");
+            screen.get().onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", pair));
+            find(root, "Listen").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(dialog.isShowing());
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals(1440, request.getIntExtra("minutes", 0));
+            assertEquals("receive", request.getAction());
+            dialog.dismiss();
+        }
+    }
+
+    @Test public void savedSenderOffersManualReconnectAndForget() {
+        Context c = RuntimeEnvironment.getApplication();
+        long now = System.currentTimeMillis();
+        c.getSharedPreferences("directSender", 0).edit().putLong("start", now)
+                .putLong("end", now + 3600000).apply();
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            assertNull(find(root, "Share with saved receiver"));
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+            find(root, "Listen to saved sender").performClick();
+            Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertTrue(request.getBooleanExtra("saved", false));
+            assertNull(request.getStringExtra("invite"));
+            find(root, "Forget sender").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(0, AudioPair.expiry(c, false));
+            assertNull(find(root, "Listen to saved sender"));
+        }
+    }
+
+    @Test public void savedCredentialRoundTripAndExpiry() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = c.getSharedPreferences("directReceiver", 0);
+        javax.crypto.SecretKey key = javax.crypto.KeyGenerator.getInstance("AES").generateKey();
+        AudioInvite offer = new AudioInvite(DEMO.replace("cpy1/", "cpy2/60/"));
+        String token = "dd".repeat(16);
+        AudioPair.save(prefs, true, offer, token, key);
+        AudioInvite next = AudioPair.load(prefs, true, key);
+        assertEquals(token, next.secret);
+        assertEquals(offer.address, next.address);
+        assertEquals(offer.port, next.port);
+        assertEquals(offer.pin, next.pin);
+        assertEquals(0, next.minutes);
+        assertFalse(prefs.getAll().toString().contains(token));
+        assertTrue(AudioPair.expiry(c,true) > 0);
+        prefs.edit().putLong("start", 1).putLong("end", 3600001).apply();
+        assertEquals(0, AudioPair.expiry(c,true));
+        assertTrue(prefs.getAll().isEmpty());
     }
 }

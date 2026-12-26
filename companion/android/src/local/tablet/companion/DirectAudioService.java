@@ -24,7 +24,8 @@ public final class DirectAudioService extends Service {
     static volatile long lastSignal;
     static volatile String stats = "";
     private PowerManager.WakeLock cpu;
-    private boolean quality;
+    static volatile boolean receiving, quality, reduceClicks;
+    static volatile int channels;
     private volatile AudioServer server;
     private volatile Socket connection;
     private volatile boolean stopped;
@@ -61,9 +62,14 @@ public final class DirectAudioService extends Service {
         if (active) return START_NOT_STICKY;
         lastSignal = 0;
         stats = "";
-        quality = getSharedPreferences("direct", MODE_PRIVATE).getBoolean("quality", true);
+        android.content.SharedPreferences prefs = getSharedPreferences("direct", MODE_PRIVATE);
+        quality = prefs.getBoolean("quality", true);
+        reduceClicks = prefs.getBoolean("clicks", false);
+        channels = prefs.getInt("channels", ListeningPcm.STEREO);
         active = true;
         boolean send = "send".equals(intent.getAction());
+        receiving = !send;
+        boolean reconnect = intent.getBooleanExtra("saved", false);
         status = send ? "Preparing a private invite…" : "Connecting…";
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
@@ -94,12 +100,16 @@ public final class DirectAudioService extends Service {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
             String result = "Stream ended.";
             try {
-                if (send) sendAudio();
-                else receiveAudio(new AudioInvite(intent.getStringExtra("invite")));
+                AudioInvite saved = reconnect ? AudioPair.load(this, send) : null;
+                if (send) sendAudio(intent.getIntExtra("minutes", 0), saved);
+                else receiveAudio(reconnect ? saved : new AudioInvite(intent.getStringExtra("invite")), reconnect);
             } catch (SocketTimeoutException timeout) {
-                result = send ? "Invite expired. Start a new stream." : "Connection timed out.";
+                result = reconnect ? "Timed out. Start sharing on the saved sender first."
+                        : send ? "Invite expired. Start a new stream." : "Connection timed out.";
             } catch (Exception error) {
-                result = send ? "Check Wi-Fi and Android capture permission, then try again."
+                result = reconnect ? "Saved connection failed. Check Wi-Fi and expiry, or pair again if the address changed."
+                        : intent.getIntExtra("minutes", 0) > 0 ? "Pairing failed. Check Wi-Fi and device storage, or try a one-time invite."
+                        : send ? "Check Wi-Fi and Android capture permission, then try again."
                         : "Stream closed. Check the network and ask for a new invite.";
             } finally {
                 closeNetwork();
@@ -139,15 +149,17 @@ public final class DirectAudioService extends Service {
         return false;
     }
 
-    private void sendAudio() throws Exception {
-        try (AudioServer endpoint = new AudioServer(localAddress())) {
+    private void sendAudio(int minutes, AudioInvite saved) throws Exception {
+        try (AudioServer endpoint = new AudioServer(localAddress(), minutes, saved)) {
             server = endpoint;
             if (stopped) return;
             invitation = endpoint.invite;
-            update("Waiting for one receiver · invite valid for 2 minutes");
+            update(saved == null ? "Waiting for one receiver · invite valid for 2 minutes"
+                    : "Waiting for saved receiver · Tap Listen on your device within 2 minutes");
             try (Socket client = endpoint.accept()) {
                 invitation = "";
                 if (stopped) return;
+                if (saved != null && AudioPair.expiry(this, true) == 0) throw new IOException("Expired");
                 AudioPlaybackCaptureConfiguration capture =
                         new AudioPlaybackCaptureConfiguration.Builder(projection)
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -161,10 +173,20 @@ public final class DirectAudioService extends Service {
                 AudioRecord record = new AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
                         .setAudioFormat(format).setBufferSizeInBytes(Math.max(16384, minimum)).build();
                 try {
+                    OutputStream out = client.getOutputStream();
+                    if (minutes > 0) {
+                        // Only the authenticated listener learns the new reconnect token.
+                        byte[] token = new byte[16];
+                        new java.security.SecureRandom().nextBytes(token);
+                        client.setSoTimeout(6000);
+                        out.write(new byte[]{'P','A','I','R'});
+                        out.write(token);
+                        if (client.getInputStream().read() != 1) throw new IOException("Pairing declined");
+                        AudioPair.save(this, true, new AudioInvite(endpoint.invite), AudioServer.hex(token));
+                    }
                     record.startRecording();
                     if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                         throw new IOException("Capture denied.");
-                    OutputStream out = client.getOutputStream();
                     out.write(new byte[]{'P','C','M','1'});
                     client.setSoTimeout(0);
                     // End promptly when the receiver disconnects, even during silence.
@@ -185,7 +207,7 @@ public final class DirectAudioService extends Service {
         } finally { if (!stopped) invitation = ""; }
     }
 
-    private void receiveAudio(AudioInvite invite) throws Exception {
+    private void receiveAudio(AudioInvite invite, boolean reconnect) throws Exception {
         try (SSLSocket client = (SSLSocket)Link.socket(invite.pin)) {
             connection = client;
             if (stopped) return;
@@ -193,36 +215,48 @@ public final class DirectAudioService extends Service {
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);
             client.startHandshake();
-            client.getOutputStream().write(("cpy1 " + invite.secret + "\n")
-                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            if (reconnect && AudioPair.expiry(this, false) == 0) throw new IOException("Expired");
+            client.getOutputStream().write(invite.request());
             DataInputStream input = new DataInputStream(client.getInputStream());
+            if (invite.minutes > 0) {
+                if (input.readInt() != 0x50414952) throw new IOException("Missing pairing response");
+                byte[] token = new byte[16];
+                input.readFully(token);
+                AudioPair.save(this, false, invite, AudioServer.hex(token));
+                client.getOutputStream().write(1);
+            }
             if (input.readInt() != 0x50434d31) throw new IOException("Invalid format");
             AudioTrack track = SpeakerService.openTrack();
             try {
-                QualityPcm.Output output = new QualityPcm.Output() {
+                ListeningPcm.Output output = new ListeningPcm.Output() {
                     public int write(byte[] pcm, int bytes) {
                         return track.write(pcm, 0, bytes, AudioTrack.WRITE_NON_BLOCKING);
                     }
                     public int underruns() { return track.getUnderrunCount(); }
                     public void setBufferFrames(int frames) { track.setBufferSizeInFrames(frames); }
                     public void start() { track.play(); }
+                    public void flush() { track.flush(); }
                     public void pause() { track.pause(); }
                 };
-                QualityPcm buffered = quality ? new QualityPcm(output) : null;
-                LivePcm live = quality ? null : new LivePcm(output, 192);
+                ListeningPcm player = new ListeningPcm(output);
                 byte[] data = new byte[LivePcm.BLOCK_BYTES];
-                if (!quality) track.play();
-                update("Receiving · 48 kHz stereo · " + (quality ? "Quality" : "Low latency"));
+                boolean previous = !quality;
                 long nextStats = 0;
                 while (!stopped) {
                     input.readFully(data);
                     long now = SystemClock.elapsedRealtime();
-                    if (quality) buffered.play(data, now);
-                    else live.play(data, now);
+                    boolean mode = quality;
+                    player.play(data, now, mode, channels, reduceClicks);
+                    if (mode != previous || nextStats == 0) {
+                        previous = mode;
+                        update("Receiving · 48 kHz · " + (mode ? "Quality" : "Low latency"));
+                        nextStats = 0;
+                    }
                     if (now >= nextStats) {
                         stats = "Output buffer " + Math.round(track.getBufferSizeInFrames() / 48f)
                                 + " ms · Underruns " + output.underruns()
-                                + (quality ? " · Dropped frames " + buffered.droppedFrames() : "");
+                                + (mode ? " · Dropped frames " + player.droppedFrames() : "")
+                                + (reduceClicks ? " · Samples smoothed " + player.repaired() : "");
                         nextStats = now + 1000;
                     }
                 }
@@ -239,6 +273,7 @@ public final class DirectAudioService extends Service {
 
     @Override public void onDestroy() {
         stopped = true;
+        receiving = false;
         active = false;
         invitation = "";
         if (status.startsWith("Sending") || status.startsWith("Receiving") || status.contains("…")

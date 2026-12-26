@@ -28,7 +28,11 @@ public final class DirectAudioActivity extends Activity {
     private ImageButton camera;
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
-    private LinearLayout sender, receiver;
+    private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
+    private Button termux, channel;
+    private int shareMinutes;
+    private long senderExpiry = -1, receiverExpiry = -1;
+    private static final String[] CHANNELS = {"Stereo", "Mono mix", "Left only", "Right only"};
     private boolean tv, simple, pending;
     private String previous, warning = "";
     private SharedPreferences prefs;
@@ -125,6 +129,10 @@ public final class DirectAudioActivity extends Activity {
         fill = dark ? 0xff2a3c53 : 0xffe6eef7;
         onAccent = dark ? 0xff102034 : 0xffffffff;
         super.onCreate(bundle);
+        if (bundle != null) {
+            shareMinutes = bundle.getInt("shareMinutes");
+            pending = bundle.getBoolean("pending");
+        }
         tv = isTV(this);
         simple = simple(this);
         prefs = getSharedPreferences("direct", MODE_PRIVATE);
@@ -202,13 +210,14 @@ public final class DirectAudioActivity extends Activity {
         sender = card(body);
         text(sender, "Send to Android or Linux", 19, ink);
         text(sender, "Allow audio recording and screen capture. Only permitted app audio is sent. No video or microphone.", 14, muted);
-        send = button(sender, "Start sharing audio", tv, v -> {
-            if (pending || DirectAudioService.active) return;
-            pending = true;
-            warning = "";
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) consent();
-            else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RECORD);
-        });
+        share = box(sender, false);
+        savedReceiver = box(share, false);
+        send = button(share, "Start sharing audio", tv, v -> beginSharing(0));
+        button(share, "Pair and remember receiver", false, v ->
+            new AlertDialog.Builder(this).setTitle("Remember one receiver")
+                .setItems(AudioPair.LABELS, (dialog, index) -> beginSharing(AudioPair.MINUTES[index]))
+                .setNegativeButton("Cancel", null).show());
+        text(share, "Start sharing uses a one-time invite. Pairing replaces the saved receiver. Only scan on your own device.", 14, muted);
         copy = button(sender, "Copy one-time invite", false, v -> {
             String secret = DirectAudioService.invitation;
             if (secret.isEmpty()) return;
@@ -221,10 +230,56 @@ public final class DirectAudioActivity extends Activity {
         });
     }
 
+    @Override protected void onSaveInstanceState(Bundle bundle) {
+        bundle.putInt("shareMinutes", shareMinutes);
+        bundle.putBoolean("pending", pending);
+        super.onSaveInstanceState(bundle);
+    }
+
+    private void beginSharing(int minutes) {
+        if (pending || DirectAudioService.active) return;
+        shareMinutes = minutes;
+        pending = true;
+        warning = "";
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) consent();
+        else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RECORD);
+    }
+
+    private void savedControls(boolean sending) {
+        long expiry = AudioPair.expiry(this, sending);
+        if (expiry == (sending ? receiverExpiry : senderExpiry)) return;
+        if (sending) receiverExpiry = expiry; else senderExpiry = expiry;
+        LinearLayout group = sending ? savedReceiver : savedSender;
+        group.removeAllViews();
+        if (expiry == 0) return;
+        String peer = sending ? "receiver" : "sender";
+        text(group, "Saved " + peer + " until " + java.text.DateFormat.getDateTimeInstance(3,3)
+                .format(new java.util.Date(expiry)), 14, accent);
+        button(group, sending ? "Share with saved receiver" : "Listen to saved sender", true, v -> {
+            if (sending) beginSharing(-1);
+            else start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("saved", true));
+        });
+        button(group, "Forget " + peer, false, v -> new AlertDialog.Builder(this)
+                .setTitle("Forget saved " + peer + "?").setMessage("You’ll need another pairing code to reconnect.")
+                .setPositiveButton("Forget", (dialog, which) -> {
+                    AudioPair.forget(this, sending);
+                    savedControls(sending);
+                }).setNegativeButton("Cancel", null).show());
+    }
+
+    private void listen(String value, int minutes) {
+        start(new Intent(this, DirectAudioService.class).setAction("receive")
+                .putExtra("invite", value).putExtra("minutes", minutes));
+        invitation.setText("");
+        scanFeedback.setVisibility(View.GONE);
+    }
+
     private void addReceiver(LinearLayout body) {
         receiver = card(body);
         text(receiver, "Receive from Android", 19, ink);
-        LinearLayout input = box(receiver, true);
+        connect = box(receiver, false);
+        savedSender = box(connect, false);
+        LinearLayout input = box(connect, true);
         invitation = new EditText(this);
         invitation.setHint("Paste the sender’s invite");
         invitation.setTextSize(16);
@@ -244,22 +299,47 @@ public final class DirectAudioActivity extends Activity {
             else requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
         });
         input.addView(camera, dp(50), dp(50));
-        scanFeedback = text(receiver, "", 14, accent);
+        scanFeedback = text(connect, "", 14, accent);
         scanFeedback.setVisibility(View.GONE);
         LinearLayout options = box(receiver, true);
         latency = button(options, "Low latency", false, v -> choose(false));
         quality = button(options, "Quality", false, v -> choose(true));
         info = text(receiver, "", 14, muted);
         choose(prefs.getBoolean("quality", true));
+        channel = button(receiver, "", false, v -> new AlertDialog.Builder(this)
+                .setTitle("Listen through both speakers")
+                .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
+                .setNegativeButton("Cancel", null).show());
+        selectChannel(prefs.getInt("channels", ListeningPcm.STEREO));
+        CheckBox clicks = new CheckBox(this);
+        clicks.setText("Reduce isolated clicks");
+        clicks.setTextColor(ink);
+        clicks.setChecked(prefs.getBoolean("clicks", false));
+        clicks.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("clicks", on).apply();
+            DirectAudioService.reduceClicks = on;
+        });
+        receiver.addView(clicks, -1, dp(48));
         receive = button(receiver, "Listen", true, v -> {
             String value = invitation.getText().toString().trim();
-            try { new AudioInvite(value); }
-            catch (IOException e) { invitation.setError(e.getMessage()); return; }
-            start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("invite", value));
-            invitation.setText("");
-            scanFeedback.setVisibility(View.GONE);
+            try {
+                AudioInvite code = new AudioInvite(value);
+                if (code.minutes == 0) listen(value, 0);
+                else new AlertDialog.Builder(this).setTitle("Remember this sender?")
+                        .setMessage("Save for " + AudioPair.label(code.minutes)
+                                + " and replace any previously saved sender. Reconnect only when you choose Listen.")
+                        .setPositiveButton("Save and listen", (dialog, which) -> listen(value, code.minutes))
+                        .setNegativeButton("Cancel", null).show();
+            } catch (IOException e) { invitation.setError(e.getMessage()); }
         });
-        if (!tv) button(receiver, "Fire TV audio via Termux", false, v -> termuxGuide());
+        if (!tv) termux = button(receiver, "Fire TV audio via Termux", false, v -> termuxGuide());
+    }
+
+    private void selectChannel(int index) {
+        if (index < 0 || index >= CHANNELS.length) index = ListeningPcm.STEREO;
+        channel.setText("Channels · " + CHANNELS[index]);
+        prefs.edit().putInt("channels", index).apply();
+        DirectAudioService.channels = index;
     }
 
     private void termuxGuide() {
@@ -270,7 +350,7 @@ public final class DirectAudioActivity extends Activity {
         text(body, "Experimental · TV running Android 11 or later", 15, accent);
         text(body, "Termux on this phone plays audio through scrcpy. No PC or TV companion is needed. The TV can mute its speakers. Protected content can still be silent or distorted.", 15, ink);
         text(body, "Use only your own trusted Wi-Fi. Legacy ADB on port 5555 is unencrypted and authorizes more than audio. Never use public or shared Wi-Fi.", 15, dark ? 0xffffb69d : 0xff963521);
-        text(body, "1. Install Termux on this phone. Paste the setup command into Termux and press Enter. Wait for installation to finish.", 15, ink);
+        text(body, "1. Install Termux on this phone. Paste the setup command into Termux and press Enter. Review the Termux package upgrades and wait for setup to finish.", 15, ink);
         button(body, "Termux on F-Droid", false, v -> {
             try {
                 startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://f-droid.org/packages/com.termux/")));
@@ -278,7 +358,7 @@ public final class DirectAudioActivity extends Activity {
                 Toast.makeText(this, "Open f-droid.org/packages/com.termux/ in your browser.", Toast.LENGTH_LONG).show();
             }
         });
-        String setup = "pkg update && pkg install x11-repo && pkg update && pkg install android-tools pulseaudio scrcpy";
+        String setup = "pkg update && pkg upgrade && pkg install x11-repo && pkg update && pkg upgrade && pkg install android-tools pulseaudio scrcpy";
         button(body, "Copy setup command", false, v -> copyTermux(setup));
         text(body, "2. Stop other streams. On Fire TV, find its IP in My Fire TV → About → Network. Enable ADB Debugging in Developer Options. Keep the TV awake.", 15, ink);
         text(body, "3. Paste the script into Termux’s default Bash shell and press Enter. Enter the TV IP when asked. Approve only this phone on the TV. Start with low phone volume.", 15, ink);
@@ -307,12 +387,13 @@ public final class DirectAudioActivity extends Activity {
 
     private void choose(boolean preferQuality) {
         prefs.edit().putBoolean("quality", preferQuality).apply();
+        DirectAudioService.quality = preferQuality;
         quality.setSelected(preferQuality);
         latency.setSelected(!preferQuality);
         style(quality, preferQuality);
         style(latency, !preferQuality);
-        info.setText(preferQuality ? "Uncompressed stereo · adaptive 24–48 ms buffer for steadier sound."
-                : "Uncompressed stereo · starts near 8 ms. Best on stable Wi-Fi.");
+        info.setText(preferQuality ? "Uncompressed · adaptive 24–48 ms buffer for steadier sound."
+                : "Uncompressed · starts near 8 ms. Best on stable Wi-Fi.");
     }
 
     private void batterySettings() {
@@ -381,7 +462,8 @@ public final class DirectAudioActivity extends Activity {
         if (request == CAPTURE) {
             pending = false;
             if (result == RESULT_OK && data != null)
-                start(new Intent(this, DirectAudioService.class).setAction("send").putExtra("grant", data));
+                start(new Intent(this, DirectAudioService.class).setAction("send").putExtra("grant", data)
+                        .putExtra("minutes", Math.max(0, shareMinutes)).putExtra("saved", shareMinutes < 0));
             else warning = "Capture cancelled or unavailable.";
         } else if (request == SCAN && result == RESULT_OK && data != null) {
             String value = data.getStringExtra("invite");
@@ -413,7 +495,8 @@ public final class DirectAudioActivity extends Activity {
             if (!active && !warning.isEmpty()) value = warning;
             if (value.isEmpty()) value = "Connect on the same trusted Wi-Fi.";
             if (active && !invite.isEmpty())
-                value = "Scan with the camera beside the invite field, then tap Listen. Private code · 2 minutes.";
+                value = (invite.startsWith("cpy2/") ? "Pair only with your own receiver. " : "")
+                        + "Scan with the camera beside the invite field, then tap Listen. Private code · 2 minutes.";
             else if (active && value.startsWith("Sending")) {
                 long last = DirectAudioService.lastSignal;
                 long age = (SystemClock.elapsedRealtime() - last) / 1000;
@@ -425,8 +508,15 @@ public final class DirectAudioActivity extends Activity {
             boolean changed = (stop.getVisibility() == View.VISIBLE) != active;
             stop.setVisibility(active ? View.VISIBLE : View.GONE);
             copy.setVisibility(invite.isEmpty() ? View.GONE : View.VISIBLE);
-            send.setVisibility(active ? View.GONE : View.VISIBLE);
-            receiver.setVisibility(active ? View.GONE : View.VISIBLE);
+            if (!active) {
+                savedControls(true);
+                savedControls(false);
+            }
+            share.setVisibility(active ? View.GONE : View.VISIBLE);
+            connect.setVisibility(active ? View.GONE : View.VISIBLE);
+            receive.setVisibility(active ? View.GONE : View.VISIBLE);
+            if (termux != null) termux.setVisibility(active ? View.GONE : View.VISIBLE);
+            receiver.setVisibility(active && !DirectAudioService.receiving ? View.GONE : View.VISIBLE);
             sender.setVisibility(active && invite.isEmpty() ? View.GONE : View.VISIBLE);
             if (changed && tv) (active ? stop : send).requestFocus();
             ui.postDelayed(this, 400);

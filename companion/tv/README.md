@@ -1,4 +1,4 @@
-# cpyshare control 0.6.1 · Fire TV and Android
+# cpyshare control 0.6.2 · Fire TV and Android
 
 Use the **same APK on both devices**. The first launch opens Simple mode on Fire TV and Android TV, and Advanced mode on phones and tablets. Switch with **Advanced** or **Switch to Simple mode**. Each device remembers its own choice. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.1 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.2 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.6.1.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.6.2.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -34,9 +34,18 @@ Turn ADB Debugging off again on the TV for direct streaming. If the launcher hid
 ## Listen directly
 
 1. On the TV press **Start sharing audio**. Approve recording and screen capture. Android requires both for playback capture. The app transmits eligible media audio only. It sends no video or microphone data.
-2. On the phone tap **Direct audio · Send or receive**. Tap the camera beside the invite, grant camera permission and point it at the TV. The scanner validates the code and fills in the field locally. Tap **Listen**. On devices without a camera, paste a private invite instead. Each invite works once and expires in two minutes if unused. Keep the QR and text private.
+2. On the phone tap **Direct audio · Send or receive**. Tap the camera beside the invite, grant camera permission and point it at the TV. On cameras with zoom, pinch the preview or move the zoom slider until the entire code is visible. The scanner validates the code and fills in the field locally. Tap **Listen**. On devices without a camera, paste a private invite instead. Each invite works once and expires in two minutes if unused. Keep the QR and text private.
 3. On the TV press Home to play a video. Reopen cpyshare control to see when it last detected audio. Use **Stop direct audio** at either end or the notification to end the connection. Leaving the app can keep audio running.
-4. To change the listening preset, stop the stream and choose a new preset before the next connection.
+4. Tap **Low latency** or **Quality** while listening. The phone switches on the next audio block without reconnecting. There can be a brief change in sound while the buffer fills or catches up.
+
+## Remember the phone for later
+
+1. Install 0.6.2 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+2. On the phone scan the new code, tap **Listen** and confirm **Save and listen**. This saves one sender on the phone and one receiver on the TV. A new pairing replaces the previous entry for that role.
+3. Next time choose **Share with saved receiver** on the TV and approve Android’s capture request. On the phone tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
+4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Forget receiver** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
+
+**Start sharing audio** still creates an ordinary single-use invitation. Use this for Linux receivers, older companions and temporary guests. It keeps existing saved connections intact.
 
 ## Quality and Prime Video
 
@@ -44,6 +53,11 @@ Both presets send the same uncompressed PCM, 48 kHz stereo, 16 bits, about 1.54 
 
 - **Quality** starts with a 24 ms target and primes the track. If playback runs dry it can grow to 48 ms and then step down after stable playback. Short bursts can spill into a separate bounded queue of up to 24 ms.
 - **Low latency** starts near 8 ms and tolerates less network variation. Try this once sound is clean. AudioTrack and the hardware may enforce a different buffer size.
+
+Phone-only controls work during playback. These settings persist on this receiver and leave the transmitted audio intact.
+
+- **Channels → Mono mix** averages the two channels and sends the result to both ears. It can reduce a noisy channel but can also cancel sounds that are out of phase. Use **Left only** and **Right only** to compare the channels and keep the clearer one in both ears.
+- **Reduce isolated clicks** looks for a large single-sample spike between quiet slopes and interpolates it. **Samples smoothed** counts edits across both channels. It can soften a genuine sharp transient. Disable it if it makes the sound worse. It cannot repair sustained distortion, dropouts, or restricted playback. Stereo and no filtering are the defaults.
 
 For crackling, replay the same scene on the phone speaker in Quality mode. Note **Underruns** and **Dropped frames** before and after the noise. Increasing numbers suggest playback starvation or bursts. Try a stronger Wi-Fi connection and test without Bluetooth. If the counters stay flat and only Prime Video is noisy, try Fire TV **Settings → Display & Sounds → Audio → Surround Sound → PCM** if available, or choose stereo in the player. Menu names vary. Restore the original setting if it does not help. Dolby processing, passthrough or app policy can affect capture upstream. The counters alone cannot prove the cause.
 
