@@ -22,6 +22,9 @@ public final class DirectAudioService extends Service {
     static volatile boolean active;
     static volatile String status = "", invitation = "";
     static volatile long lastSignal;
+    static volatile String stats = "";
+    private PowerManager.WakeLock cpu;
+    private boolean quality;
     private volatile AudioServer server;
     private volatile Socket connection;
     private volatile boolean stopped;
@@ -31,8 +34,7 @@ public final class DirectAudioService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     private Notification notification(String text) {
-        Intent destination = getPackageManager().getLeanbackLaunchIntentForPackage(getPackageName());
-        if (destination == null) destination = new Intent(this, DirectAudioActivity.class);
+        Intent destination = new Intent(this, DirectAudioActivity.class);
         PendingIntent open = PendingIntent.getActivity(this, 0,
             destination.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         PendingIntent stop = PendingIntent.getService(this, 0,
@@ -58,6 +60,8 @@ public final class DirectAudioService extends Service {
         }
         if (active) return START_NOT_STICKY;
         lastSignal = 0;
+        stats = "";
+        quality = getSharedPreferences("direct", MODE_PRIVATE).getBoolean("quality", true);
         active = true;
         boolean send = "send".equals(intent.getAction());
         status = send ? "Preparing a private invite…" : "Connecting…";
@@ -71,13 +75,20 @@ public final class DirectAudioService extends Service {
                 projection = getSystemService(MediaProjectionManager.class)
                         .getMediaProjection(Activity.RESULT_OK, grant);
                 projection.registerCallback(new MediaProjection.Callback() {
-                    @Override public void onStop() { if (!stopped) stopSelf(); }
+                    @Override public void onStop() { if (!stopped) { status = "Android ended capture. Start sharing again to approve."; stopSelf(); } }
                 }, main);
             }
         } catch (RuntimeException error) {
             status = "Android denied capture or playback. Try again from the app.";
             stopSelf();
             return START_NOT_STICKY;
+        }
+        if (getSharedPreferences("direct", MODE_PRIVATE).getBoolean("awake", false)) {
+            try {
+                cpu = getSystemService(PowerManager.class).newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK, "cpyshare:direct-audio");
+                cpu.acquire(4 * 60 * 60 * 1000L);
+            } catch (RuntimeException unavailable) { cpu = null; }
         }
         new Thread(() -> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO);
@@ -148,7 +159,7 @@ public final class DirectAudioService extends Service {
                 int minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO,
                         AudioFormat.ENCODING_PCM_16BIT);
                 AudioRecord record = new AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
-                        .setAudioFormat(format).setBufferSizeInBytes(Math.max(8192, minimum)).build();
+                        .setAudioFormat(format).setBufferSizeInBytes(Math.max(16384, minimum)).build();
                 try {
                     record.startRecording();
                     if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
@@ -188,19 +199,32 @@ public final class DirectAudioService extends Service {
             if (input.readInt() != 0x50434d31) throw new IOException("Invalid format");
             AudioTrack track = SpeakerService.openTrack();
             try {
-                LivePcm live = new LivePcm(new LivePcm.Output() {
+                QualityPcm.Output output = new QualityPcm.Output() {
                     public int write(byte[] pcm, int bytes) {
                         return track.write(pcm, 0, bytes, AudioTrack.WRITE_NON_BLOCKING);
                     }
                     public int underruns() { return track.getUnderrunCount(); }
                     public void setBufferFrames(int frames) { track.setBufferSizeInFrames(frames); }
-                }, 192);
+                    public void start() { track.play(); }
+                    public void pause() { track.pause(); }
+                };
+                QualityPcm buffered = quality ? new QualityPcm(output) : null;
+                LivePcm live = quality ? null : new LivePcm(output, 192);
                 byte[] data = new byte[LivePcm.BLOCK_BYTES];
-                track.play();
-                update("Receiving Android audio · 48 kHz stereo");
+                if (!quality) track.play();
+                update("Receiving · 48 kHz stereo · " + (quality ? "Quality" : "Low latency"));
+                long nextStats = 0;
                 while (!stopped) {
                     input.readFully(data);
-                    live.play(data, SystemClock.elapsedRealtime());
+                    long now = SystemClock.elapsedRealtime();
+                    if (quality) buffered.play(data, now);
+                    else live.play(data, now);
+                    if (now >= nextStats) {
+                        stats = "Output buffer " + Math.round(track.getBufferSizeInFrames() / 48f)
+                                + " ms · Underruns " + output.underruns()
+                                + (quality ? " · Dropped frames " + buffered.droppedFrames() : "");
+                        nextStats = now + 1000;
+                    }
                 }
             } finally { track.release(); }
         }
@@ -219,6 +243,8 @@ public final class DirectAudioService extends Service {
         invitation = "";
         if (status.startsWith("Sending") || status.startsWith("Receiving") || status.contains("…")
                 || status.startsWith("Waiting")) status = "Stopped.";
+        stats = "";
+        if (cpu != null && cpu.isHeld()) cpu.release();
         if (projection != null) projection.stop();
         new Thread(this::closeNetwork).start();
         super.onDestroy();

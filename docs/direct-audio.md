@@ -1,4 +1,6 @@
-# Direct audio and remembered pairing · 0.5.0 test build
+# Direct audio and remembered pairing · 0.6.0 test build
+
+See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
 ## Choose the connection
 
@@ -16,8 +18,8 @@ The new direct stream runs independently of scrcpy. Leave existing playback pref
 1. Install the matching companion APK on each Android device (Android 10 or later). Use **Preferences → Share → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
 2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
 3. On the source, select **Direct audio · Send or receive → Start sharing audio**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
-4. Choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
-5. On another Android device open **Direct audio** and paste under **Receive from Android**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
+4. Scan the QR using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
+5. On another Android device open **Direct audio** and scan or paste under **Receive from Android**. Select **Quality** or **Low latency**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
 6. Start a local media track that permits playback capture. Use the Android **Stop direct audio** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 
 Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. A new stream needs new Android consent and a new invite. There is no automatic forwarding, background discovery, PC control or stored direct-audio pairing. The sender temporarily listens on one private IPv4 address and random TCP port. Both receivers check the pinned certificate before sending the secret. The receivers play uncompressed stereo PCM at 48 kHz, about 1.54 Mbit/s before overhead.

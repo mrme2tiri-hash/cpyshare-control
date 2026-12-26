@@ -158,6 +158,7 @@ public final class MainActivity extends Activity {
         mixerRevision++;
         mixing = false;
         for (Channel channel : new Channel[]{deviceVolume, shareVolume}) {
+            if (channel == null) continue;
             channel.pending.set(-1);
             channel.show(null);
         }
@@ -283,6 +284,12 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle bundle) {
         applyTheme();
         super.onCreate(bundle);
+        // Keep explicit PC pairing launches reachable even with Simple selected.
+        if (!getIntent().hasExtra("port") && DirectAudioActivity.simple(this)) {
+            startActivity(new Intent(this, DirectAudioActivity.class));
+            finish();
+            return;
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(page);
         scroll.setOnApplyWindowInsetsListener((v, insets) -> {
@@ -311,6 +318,14 @@ public final class MainActivity extends Activity {
         appearance.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(48)));
         title = label(body, "cpyshare control", 28, ink, true);
         button(body, "Direct audio · Send or receive", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
+        Button simple = button(body, "Switch to Simple mode", v -> {
+            DirectAudioActivity.setSimple(this, true);
+            startActivity(new Intent(this, DirectAudioActivity.class));
+            finish();
+        });
+        simple.setBackground(shape(soft, 12));
+        simple.setTextColor(accent);
+        ((LinearLayout.LayoutParams)simple.getLayoutParams()).topMargin = dp(8);
         summary = label(body, "", 16, muted, false);
         networkWarning = label(body, "", 14, errorColor, true);
         networkWarning.setVisibility(View.GONE);
@@ -403,6 +418,12 @@ public final class MainActivity extends Activity {
         audioStatus = label(sound, "", 14, muted, false);
         shareVolume = new Channel(sound, "share", "PC → device");
         setContentView(scroll);
+        if (DirectAudioActivity.isTV(this)) {
+            scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((old, current) -> {
+                if (old != null) { old.setScaleX(1f); old.setScaleY(1f); old.setElevation(0f); }
+                if (current != null) { current.setScaleX(1.05f); current.setScaleY(1.1f); current.setElevation(dp(8)); }
+            });
+        }
         // Android 11+ needs the window's decor view before looking up the insets controller.
         styleBars();
         begin(getIntent());
@@ -773,7 +794,7 @@ public final class MainActivity extends Activity {
         }
     };
 
-    @Override protected void onResume() { super.onResume(); resumed = true; tick.run(); }
+    @Override protected void onResume() { super.onResume(); if (isFinishing()) return; resumed = true; tick.run(); }
     @Override protected void onPause() { resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
         generation++;

@@ -1,74 +1,215 @@
 package local.tablet.companion;
 
 import android.Manifest;
-import android.app.Activity;
+import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
-import android.graphics.Color;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.media.projection.*;
+import android.net.Uri;
 import android.os.*;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.*;
 import android.widget.*;
 import java.io.IOException;
+import java.util.List;
 
+/** Simple home on TVs and the direct audio screen inside Advanced mode. */
 public final class DirectAudioActivity extends Activity {
-    private static final int CAPTURE = 21, RECORD = 22;
+    private static final int CAPTURE = 21, RECORD = 22, CAMERA = 24, SCAN = 25;
+    private int accent, ink, muted, cardColor, fill, onAccent;
+    private boolean dark;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView status;
+    private TextView status, info, scanFeedback;
     private EditText invitation;
-    private Button send, copy, receive, stop;
+    private ImageButton camera;
+    private ImageView image;
+    private Button send, copy, receive, stop, quality, latency;
+    private LinearLayout sender, receiver;
+    private boolean tv, simple, pending;
+    private String previous, warning = "";
+    private SharedPreferences prefs;
 
-    private TextView text(LinearLayout parent, String message, int size) {
+    static boolean isTV(Context c) {
+        PackageManager pm = c.getPackageManager();
+        return (c.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
+                == Configuration.UI_MODE_TYPE_TELEVISION || pm.hasSystemFeature("amazon.hardware.fire_tv")
+                || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+    }
+
+    static boolean simple(Context c) {
+        return c.getSharedPreferences("appearance", MODE_PRIVATE).getBoolean("simple", isTV(c));
+    }
+
+    static void setSimple(Context c, boolean simple) {
+        c.getSharedPreferences("appearance", MODE_PRIVATE).edit().putBoolean("simple", simple).apply();
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(radius));
+        d.setColor(color);
+        return d;
+    }
+
+    private LinearLayout box(LinearLayout parent, boolean row) {
+        LinearLayout view = new LinearLayout(this);
+        view.setOrientation(row ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        if (row) view.setGravity(Gravity.CENTER_VERTICAL);
+        if (parent != null) parent.addView(view, -1, -2);
+        return view;
+    }
+
+    private LinearLayout card(LinearLayout parent) {
+        LinearLayout view = box(null, false);
+        view.setBackground(shape(cardColor, 18));
+        view.setPadding(dp(16), dp(12), dp(16), dp(16));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(12);
+        parent.addView(view, lp);
+        return view;
+    }
+
+    private TextView text(LinearLayout parent, String message, int size, int color) {
         TextView view = new TextView(this);
         view.setText(message);
         view.setTextSize(size);
-        view.setPadding(0, 20, 0, 18);
+        view.setTextColor(color);
+        if (size >= 19) view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setPadding(0, dp(4), 0, dp(6));
         parent.addView(view);
         return view;
     }
 
-    private Button button(LinearLayout parent, String caption, View.OnClickListener action) {
+    private void style(Button b, boolean primary) {
+        boolean focus = b.hasFocus() && !b.isInTouchMode();
+        GradientDrawable d = shape(primary ? accent : fill, 12);
+        if (focus) d.setStroke(dp(3), dark ? Color.WHITE : 0xff053366);
+        b.setBackground(d);
+        b.setTextColor(primary ? onAccent : ink);
+        b.setAlpha(b.isEnabled() ? 1f : .45f);
+    }
+
+    private Button button(LinearLayout parent, String caption, boolean primary, View.OnClickListener action) {
         Button b = new Button(this);
         b.setText(caption);
+        b.setTextSize(15);
         b.setAllCaps(false);
+        b.setSelected(primary);
+        b.setOnFocusChangeListener((v, focus) -> style(b, b.isSelected()));
         b.setOnClickListener(action);
-        parent.addView(b, -1, -2);
+        style(b, primary);
+        boolean row = parent.getOrientation() == LinearLayout.HORIZONTAL;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(row ? 0 : -1, dp(50), row ? 1 : 0);
+        if (row && parent.getChildCount() > 0) lp.setMarginStart(dp(6));
+        if (!row) lp.topMargin = dp(6);
+        parent.addView(b, lp);
         return b;
     }
 
     @Override public void onCreate(Bundle bundle) {
         int theme = getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
-        boolean dark = theme == 2 || (theme == 0 && (getResources().getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
+        dark = theme == 2 || (theme == 0 && (isTV(this) ||
+                (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES));
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
+        accent = dark ? 0xff9ecbff : 0xff135ea8;
+        ink = dark ? 0xfff0f5ff : 0xff142237;
+        muted = dark ? 0xffb7c8df : 0xff52647a;
+        cardColor = dark ? 0xff192638 : 0xffffffff;
+        fill = dark ? 0xff2a3c53 : 0xffe6eef7;
+        onAccent = dark ? 0xff102034 : 0xffffffff;
         super.onCreate(bundle);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(dark ? Color.rgb(14,22,33) : Color.rgb(244,246,251));
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+        tv = isTV(this);
+        simple = simple(this);
+        prefs = getSharedPreferences("direct", MODE_PRIVATE);
+        LinearLayout root = box(null, true);
+        root.setBackgroundColor(dark ? 0xff0e1621 : 0xfff3f6fa);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        LinearLayout body = new LinearLayout(this);
-        body.setOrientation(LinearLayout.VERTICAL);
-        int gap = Math.round(20 * getResources().getDisplayMetrics().density);
-        body.setPadding(gap,gap,gap,gap);
-        scroll.addView(body);
-        button(body, "‹  Back to cpyshare control", v -> finish());
-        text(body, "Direct audio", 26);
-        text(body, "Use your own private Wi-Fi. Share the invite privately with one receiver. Anyone with it on this network can listen until you stop.", 16);
-        status = text(body, "", 16);
+        ScrollView scroll = new ScrollView(this);
+        root.addView(scroll, new LinearLayout.LayoutParams(0, -1, 1));
+        LinearLayout body = box(null, false);
+        int h = dp(tv ? 40 : 16);
+        body.setPadding(h, dp(tv ? 24 : 14), h, dp(32));
+        scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
+        scroll.addOnLayoutChangeListener((view, a,b,c,d,e,f,g,i) -> {
+            int w = Math.min(dp(tv ? 860 : 620), c - a);
+            if (w > 0 && body.getLayoutParams().width != w) {
+                body.getLayoutParams().width = w;
+                body.requestLayout();
+            }
+        });
+        LinearLayout head = box(body, true);
+        text(head, simple ? "Simple mode" : "Direct audio", 22, ink)
+                .setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.35f));
+        button(head, simple ? "Advanced" : "‹  Back", false, v -> {
+            if (simple) {
+                setSimple(this, false);
+                startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            }
+            finish();
+        });
+        status = text(body, "Connect on the same trusted Wi-Fi.", 15, accent);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        stop = button(body, "Stop direct audio", v -> stopService(new Intent(this, DirectAudioService.class)));
-        text(body, "Send to Android or Linux", 20);
-        text(body, "Android asks for recording and screen capture permission. Only allowed media and game audio is sent. No microphone or video is streamed. Some apps block capture.", 15);
-        send = button(body, "Start sharing audio", v -> {
+        stop = button(body, "Stop direct audio", true, v -> {
+            warning = "";
+            stopService(new Intent(this, DirectAudioService.class));
+        });
+        image = new ImageView(this);
+        image.setContentDescription("Private audio invitation");
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setVisibility(View.GONE);
+        if (tv) {
+            int size = Math.min(dp(330), getResources().getDisplayMetrics().widthPixels * 2 / 5);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+            lp.setMarginEnd(dp(36));
+            root.addView(image, lp);
+            addSender(body);
+            addReceiver(body);
+        } else {
+            addReceiver(body);
+            addSender(body);
+            sender.addView(image, -1, dp(255));
+        }
+        LinearLayout settings = card(body);
+        text(settings, "Background playback", 19, ink);
+        CheckBox awake = new CheckBox(this);
+        awake.setText("Keep CPU awake during a stream");
+        awake.setTextColor(ink);
+        awake.setChecked(prefs.getBoolean("awake", false));
+        awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
+        settings.addView(awake, -1, dp(52));
+        text(settings, "Up to four hours per connection. Uses extra power. Android can still stop apps if memory runs low.", 14, muted);
+        button(settings, "Battery and app settings", false, v -> batterySettings());
+        if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
+        setContentView(root);
+        if (tv) send.requestFocus();
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 23);
+    }
+
+    private void addSender(LinearLayout body) {
+        sender = card(body);
+        text(sender, "Send to Android or Linux", 19, ink);
+        text(sender, "Allow audio recording and screen capture. Only permitted app audio is sent. No video or microphone.", 14, muted);
+        send = button(sender, "Start sharing audio", tv, v -> {
+            if (pending || DirectAudioService.active) return;
+            pending = true;
+            warning = "";
             if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) consent();
             else requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, RECORD);
         });
-        copy = button(body, "Copy one-time invite", v -> {
+        copy = button(sender, "Copy one-time invite", false, v -> {
             String secret = DirectAudioService.invitation;
             if (secret.isEmpty()) return;
             ClipData clip = ClipData.newPlainText("Private audio invite", secret);
@@ -78,63 +219,183 @@ public final class DirectAudioActivity extends Activity {
             getSystemService(ClipboardManager.class).setPrimaryClip(clip);
             Toast.makeText(this, "Invite copied", Toast.LENGTH_SHORT).show();
         });
-        text(body, "Receive from Android", 20);
+    }
+
+    private void addReceiver(LinearLayout body) {
+        receiver = card(body);
+        text(receiver, "Receive from Android", 19, ink);
+        LinearLayout input = box(receiver, true);
         invitation = new EditText(this);
         invitation.setHint("Paste the sender’s invite");
+        invitation.setTextSize(16);
         invitation.setSingleLine(true);
         invitation.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         invitation.setSaveEnabled(false);
-        body.addView(invitation);
-        receive = button(body, "Listen", v -> {
+        input.addView(invitation, new LinearLayout.LayoutParams(0, dp(54), 1));
+        camera = new ImageButton(this);
+        camera.setContentDescription("Scan audio invite with camera");
+        camera.setImageResource(android.R.drawable.ic_menu_camera);
+        camera.setColorFilter(accent);
+        camera.setBackground(shape(fill, 12));
+        camera.setVisibility(getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+                ? View.VISIBLE : View.GONE);
+        camera.setOnClickListener(v -> {
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan();
+            else requestPermissions(new String[]{Manifest.permission.CAMERA}, CAMERA);
+        });
+        input.addView(camera, dp(50), dp(50));
+        scanFeedback = text(receiver, "", 14, accent);
+        scanFeedback.setVisibility(View.GONE);
+        LinearLayout options = box(receiver, true);
+        latency = button(options, "Low latency", false, v -> choose(false));
+        quality = button(options, "Quality", false, v -> choose(true));
+        info = text(receiver, "", 14, muted);
+        choose(prefs.getBoolean("quality", true));
+        receive = button(receiver, "Listen", true, v -> {
             String value = invitation.getText().toString().trim();
             try { new AudioInvite(value); }
             catch (IOException e) { invitation.setError(e.getMessage()); return; }
-            startForegroundService(new Intent(this, DirectAudioService.class)
-                    .setAction("receive").putExtra("invite", value));
+            start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("invite", value));
             invitation.setText("");
+            scanFeedback.setVisibility(View.GONE);
         });
-        setContentView(scroll);
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 23);
     }
 
+    private void choose(boolean preferQuality) {
+        prefs.edit().putBoolean("quality", preferQuality).apply();
+        quality.setSelected(preferQuality);
+        latency.setSelected(!preferQuality);
+        style(quality, preferQuality);
+        style(latency, !preferQuality);
+        info.setText(preferQuality ? "Uncompressed stereo · adaptive 24–48 ms buffer for steadier sound."
+                : "Uncompressed stereo · starts near 8 ms. Best on stable Wi-Fi.");
+    }
+
+    private void batterySettings() {
+        for (Intent intent : new Intent[]{
+                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())),
+                new Intent(Settings.ACTION_APPLICATION_SETTINGS)}) {
+            try { startActivity(intent); return; } catch (RuntimeException ignored) {}
+        }
+        Toast.makeText(this, "This device has no accessible battery settings.", Toast.LENGTH_LONG).show();
+    }
+
+    private void showLastExit(LinearLayout parent) {
+        try {
+            List<ApplicationExitInfo> exits = getSystemService(ActivityManager.class)
+                    .getHistoricalProcessExitReasons(getPackageName(), 0, 1);
+            if (exits.isEmpty()) return;
+            ApplicationExitInfo exit = exits.get(0);
+            String reason;
+            switch (exit.getReason()) {
+                case ApplicationExitInfo.REASON_LOW_MEMORY: reason = "Android reclaimed memory"; break;
+                case ApplicationExitInfo.REASON_ANR: reason = "app stopped responding"; break;
+                case ApplicationExitInfo.REASON_CRASH:
+                case ApplicationExitInfo.REASON_CRASH_NATIVE: reason = "app crashed"; break;
+                default: return;
+            }
+            text(parent, "Last process exit · " + reason + " · " +
+                    java.text.DateFormat.getDateTimeInstance(3,3).format(new java.util.Date(exit.getTimestamp())), 14, muted);
+        } catch (RuntimeException unavailable) { /* Fire OS may omit this API. */ }
+    }
+
+    private void start(Intent intent) {
+        warning = "";
+        try { startForegroundService(intent); }
+        catch (RuntimeException e) { warning = "Android declined to start direct audio."; }
+    }
+
+    private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), SCAN); }
+
     private void consent() {
-        MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
-        Intent grant = Build.VERSION.SDK_INT >= 34
-                ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                : manager.createScreenCaptureIntent();
-        startActivityForResult(grant, CAPTURE);
+        try {
+            MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
+            Intent grant = Build.VERSION.SDK_INT >= 34
+                    ? manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                    : manager.createScreenCaptureIntent();
+            startActivityForResult(grant, CAPTURE);
+        } catch (RuntimeException e) {
+            pending = false;
+            warning = "Android playback capture is unavailable on this device.";
+        }
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
-        if (code == RECORD && results.length > 0) {
-            if (results[0] == PackageManager.PERMISSION_GRANTED) consent();
-            else Toast.makeText(this, "Allow audio recording to share media.", Toast.LENGTH_LONG).show();
+        boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (code == CAMERA) {
+            if (ok) scan(); else invitation.setError("Camera denied. Paste the invite instead.");
+        } else if (code == RECORD) {
+            if (ok) consent();
+            else { pending = false; warning = "Allow audio recording to share media."; }
         }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == CAPTURE && result == RESULT_OK && data != null)
-            startForegroundService(new Intent(this, DirectAudioService.class)
-                    .setAction("send").putExtra("grant", data));
+        if (request == CAPTURE) {
+            pending = false;
+            if (result == RESULT_OK && data != null)
+                start(new Intent(this, DirectAudioService.class).setAction("send").putExtra("grant", data));
+            else warning = "Capture cancelled or unavailable.";
+        } else if (request == SCAN && result == RESULT_OK && data != null) {
+            String value = data.getStringExtra("invite");
+            if (value == null) return;
+            try { new AudioInvite(value); }
+            catch (IOException e) { invitation.setError(e.getMessage()); return; }
+            invitation.setText(value);
+            invitation.setError(null);
+            scanFeedback.setText("Invite scanned · Tap Listen to connect");
+            scanFeedback.setVisibility(View.VISIBLE);
+            receive.requestFocus();
+        }
     }
 
     private final Runnable refresh = new Runnable() {
         public void run() {
             boolean active = DirectAudioService.active;
             String value = DirectAudioService.status;
+            String invite = active ? DirectAudioService.invitation : "";
+            if (!invite.equals(previous)) {
+                previous = invite;
+                boolean show = !invite.isEmpty();
+                if (show) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                image.setImageBitmap(show ? ScanActivity.renderCode(invite) : null);
+                image.setVisibility(show ? View.VISIBLE : View.GONE);
+                image.setKeepScreenOn(show);
+            }
+            if (!active && !warning.isEmpty()) value = warning;
+            if (value.isEmpty()) value = "Connect on the same trusted Wi-Fi.";
+            if (active && !invite.isEmpty())
+                value = "Scan with the camera beside the invite field, then tap Listen. Private code · 2 minutes.";
+            else if (active && value.startsWith("Sending")) {
+                long last = DirectAudioService.lastSignal;
+                long age = (SystemClock.elapsedRealtime() - last) / 1000;
+                value = (last == 0 ? "Connected · No audio detected yet" : age < 2
+                        ? "Audio detected · 48 kHz stereo" : "Last audio detected " + age + " seconds ago")
+                        + (tv ? "\nPress Home to play a video. Reopen this app to stop." : "");
+            } else if (active && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
             if (!value.contentEquals(status.getText())) status.setText(value);
+            boolean changed = (stop.getVisibility() == View.VISIBLE) != active;
             stop.setVisibility(active ? View.VISIBLE : View.GONE);
-            copy.setVisibility(DirectAudioService.invitation.isEmpty() ? View.GONE : View.VISIBLE);
-            send.setEnabled(!active);
-            receive.setEnabled(!active);
-            invitation.setEnabled(!active);
+            copy.setVisibility(invite.isEmpty() ? View.GONE : View.VISIBLE);
+            send.setVisibility(active ? View.GONE : View.VISIBLE);
+            receiver.setVisibility(active ? View.GONE : View.VISIBLE);
+            sender.setVisibility(active && invite.isEmpty() ? View.GONE : View.VISIBLE);
+            if (changed && tv) (active ? stop : send).requestFocus();
             ui.postDelayed(this, 400);
         }
     };
     @Override protected void onResume() { super.onResume(); refresh.run(); }
     @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
+    @Override protected void onStop() {
+        // Release the QR bitmap when another TV app takes the foreground.
+        previous = null;
+        image.setImageDrawable(null);
+        image.setVisibility(View.GONE);
+        image.setKeepScreenOn(false);
+        super.onStop();
+    }
 }

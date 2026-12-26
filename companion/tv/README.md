@@ -1,54 +1,78 @@
-# cpyshare TV · experimental sender
+# cpyshare control 0.6.0 · Fire TV and Android
 
-This standalone APK sends permitted Fire TV media audio to one Android phone, Android tablet or Linux receiver on your private network. The receiver uses the direct audio protocol in the 0.5.0 test build. AudioRelay is not required or protocol-compatible.
+Use the **same APK on both devices**. The first launch opens Simple mode on Fire TV and Android TV, and Advanced mode on phones and tablets. Switch with **Advanced** or **Switch to Simple mode**. Each device remembers its own choice. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
-## Check your TV first
+## Upgrade
 
-Look under **Settings → My Fire TV → About**. Check [Amazon’s device table](https://developer.amazon.com/docs/device-specs/identify-fire-tv-devices) for Android API 29 or later. Fire OS 8 is a candidate. Fire OS 7 and earlier lack Android 10 playback capture. Vega OS cannot use this APK. Even a compatible Android version may have vendor restrictions. This is a hardware test build.
+The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](https://developer.amazon.com/docs/device-specs/identify-fire-tv-devices). Fire OS 7 and earlier lack Android 10 playback capture. Vega OS cannot use Android APKs. Capture permission and power management depend on the firmware.
 
-## Install from Fedora
+1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
+2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.0 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
 
-Download the TV APK and the 0.5.0 Android companion APK. Install the companion on the phone. For an existing PC control pairing, the APK on the phone must also match the one bundled with your Linux app.
+### Optional install from Fedora
 
-1. On the TV enable **ADB Debugging** in Developer Options temporarily. Find the TV's private IP address in **About → Network**. Use only a trusted home network. Never forward port 5555.
-2. Run the following in a terminal. Enter the TV address when prompted and approve the connection on the TV. The two getprop commands show the model and Android API level. If the level is below 29, skip installation.
+If you use ADB, briefly enable ADB Debugging under Developer Options on your own secure network. Never forward port 5555. Approve only your PC. Do not use legacy ADB on public or shared Wi-Fi.
 
 ```bash
 cd ~/Downloads
 read -rp 'Fire TV private IPv4 address: ' tv
 adb connect "$tv:5555"
-adb -s "$tv:5555" shell getprop ro.product.model
 adb -s "$tv:5555" shell getprop ro.build.version.sdk
 ```
 
-3. For API 29 and above, run these commands.
+For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-tv-0.5.0-tv1.apk
-adb -s "$tv:5555" shell am start -n local.cpyshare.tv/local.tablet.companion.TvActivity
+adb -s "$tv:5555" install -r cpyshare-control-0.6.0.apk
+adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
 
-4. Turn ADB Debugging off again on Fire TV. For future launches use the app library or **Settings → Applications → Manage Installed Applications → cpyshare TV → Launch application**. No ADB connection or PC is needed while listening.
+Turn ADB Debugging off again on the TV for direct streaming. If the launcher hides the icon, open **Settings → Applications → Manage Installed Applications → cpyshare control → Launch application**.
 
-## Listen
+## Listen directly
 
-1. Open cpyshare TV and select **Start sharing audio**. Approve audio recording and screen capture. Android needs both permissions for media playback capture. No video or microphone is transmitted.
-2. Use a phone QR reader that can copy plain text locally. Copy the complete text beginning with `cpy1/`. The invitation contains a secret, so do not search for it online, post a screenshot or share it. The invite works once and expires in two minutes if unused.
-3. On the phone tap **cpyshare control → Direct audio · Send or receive**, paste the text into **Receive from Android**, and tap **Listen**. Start at low volume.
-4. After the TV says **Receiver connected**, press Home and play a video that permits capture. Test with the phone speaker first. Bluetooth headphones add another possible source of delay. The TV can keep playing locally. Use the TV speaker controls if you need private listening.
-5. Return to cpyshare TV to see the last detected audio or press **Stop sharing**. Stop on the phone with **Stop direct audio**. A new connection requires fresh consent and a new QR code.
+1. On the TV press **Start sharing audio**. Approve recording and screen capture. Android requires both for playback capture. The app transmits eligible media audio only. It sends no video or microphone data.
+2. On the phone tap **Direct audio · Send or receive**. Tap the camera beside the invite, grant camera permission and point it at the TV. The scanner validates the code and fills in the field locally. Tap **Listen**. On devices without a camera, paste a private invite instead. Each invite works once and expires in two minutes if unused. Keep the QR and text private.
+3. On the TV press Home to play a video. Reopen cpyshare control to see when it last detected audio. Use **Stop direct audio** at either end or the notification to end the connection. Leaving the app can keep audio running.
+4. To change the listening preset, stop the stream and choose a new preset before the next connection.
 
-## Diagnose the result
+## Quality and Prime Video
 
-- **No permission prompt or no QR** — verify the Android version, permissions and private IPv4 connection. Device firmware may lack a working MediaProjection consent screen.
-- **QR appears but connection fails** — check guest Wi-Fi isolation and retry with a new invite. Use a QR scanner that copies text exactly.
-- **Connected, no audio detected** — try an allowed local video or YouTube and compare it with the target app. If available, try temporary PCM stereo output in Fire TV audio settings, then revert if it makes no difference. Android applications and device firmware can exclude audio from capture. The indicator detects samples above roughly −60 dBFS. Very quiet material can register as silence.
-- **Audio detected, phone silent** — check phone media volume and output routing.
-- **Sound lags** — compare phone speaker, wired and Bluetooth outputs. Note whether delay is constant or grows. There is no guarantee of exact lip sync.
+Both presets send the same uncompressed PCM, 48 kHz stereo, 16 bits, about 1.54 Mbit/s before overhead. The presets change buffering on the receiving Android device. The displayed output buffer is only part of the end-to-end delay.
 
-## Build from source
+- **Quality** starts with a 24 ms target and primes the track. If playback runs dry it can grow to 48 ms and then step down after stable playback. Short bursts can spill into a separate bounded queue of up to 24 ms.
+- **Low latency** starts near 8 ms and tolerates less network variation. Try this once sound is clean. AudioTrack and the hardware may enforce a different buffer size.
 
-Use the same SDK 35 and Java setup as the companion. From the repository root run `bash companion/build.sh --tv`. The output is `companion/build/cpyshare-tv.apk`. This package has its own app ID, `local.cpyshare.tv`. The ordinary companion build uses `bash companion/build.sh`.
+For crackling, replay the same scene on the phone speaker in Quality mode. Note **Underruns** and **Dropped frames** before and after the noise. Increasing numbers suggest playback starvation or bursts. Try a stronger Wi-Fi connection and test without Bluetooth. If the counters stay flat and only Prime Video is noisy, try Fire TV **Settings → Display & Sounds → Audio → Surround Sound → PCM** if available, or choose stereo in the player. Menu names vary. Restore the original setting if it does not help. Dolby processing, passthrough or app policy can affect capture upstream. The counters alone cannot prove the cause.
 
-QR encoding uses [Project Nayuki QR Code generator v1.8.0](https://github.com/nayuki/QR-Code-generator/tree/v1.8.0/java/src/main/java/io/nayuki/qrcodegen), MIT license, in `qr/`. License notices are retained in the four Java source files. Android capture is subject to [Android playback capture policy](https://developer.android.com/media/platform/av-capture).
+## If the TV closes the app
+
+Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is optional and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
+
+## Optional Linux-assisted ADB fallback
+
+Use this only with an already authorized TV running Android 11 or later that supports scrcpy audio. This manual path does not run the TV companion. Linux runs scrcpy and forwards audio to your phone. The TV can mute its local output. Stop previous capture and mirrors first. Do not use this for protected content that prevents capture.
+
+1. On the Linux PC install cpyshare control or have Python 3.10+, OpenSSL, ADB and scrcpy with raw WAV support available. The tested version is 5.0.1. Install `qrencode` for the terminal QR code, for example `sudo dnf install qrencode` on Fedora. Otherwise the helper prints a private invite to paste.
+2. Authorize the TV in ADB on your secure private network. Keep the PC connected. Prefer USB or verified Wireless debugging. Legacy port 5555 exposes unencrypted ADB traffic.
+3. From the extracted source directory, run the following. Select only your TV from the list. The bind address is the Linux PC's private Wi-Fi or Ethernet IPv4 address.
+
+```bash
+export PATH="$HOME/.local/lib/cpyshare-control/bin:$PATH"
+adb devices
+ip -br -4 addr
+read -rp 'Exact TV entry from adb devices: ' serial
+read -rp 'Linux PC private IPv4 address: ' pc
+python3 tools/adb_audio_relay.py --serial "$serial" --bind "$pc"
+```
+
+4. Scan the terminal QR code with the same camera button or transfer the invite privately. Tap **Listen**. The helper accepts one authenticated receiver on a temporary private TCP port and starts scrcpy only after verifying the invite. A firewall or guest isolation can block it. Never forward the port to the internet. Audio passes through a private named pipe and is not saved.
+5. Press Ctrl+C to stop the relay. Disconnect ADB and disable debugging when finished. No automatic fallback or background ADB grant occurs.
+
+## Build and references
+
+Run `bash companion/build.sh` with SDK 35. Output is `companion/build/cpyshare-companion.apk`. The app uses ZXing Core 3.5.3 (Apache 2.0) offline for both QR rendering and scanning. The build verifies the bundled JAR against its pinned SHA-256. A locally generated key cannot update an APK signed by another key. See the [companion setup guide](../../docs/audio-share.md).
+
+See [Android capture policy](https://developer.android.com/media/platform/av-capture), [Amazon audio guidance](https://developer.amazon.com/docs/fire-tv/dolby-integration-guidelines) and [scrcpy audio support](https://github.com/Genymobile/scrcpy/blob/master/doc/audio.md).

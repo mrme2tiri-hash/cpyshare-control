@@ -16,27 +16,20 @@ done
 manifest=android/AndroidManifest.xml
 output=build/cpyshare-companion.apk
 sources=(android/src/local/tablet/companion/*.java)
-if [[ ${1:-} == --tv ]]; then
-    manifest=tv/AndroidManifest.xml
-    output=build/cpyshare-tv.apk
-    sources+=(tv/TvActivity.java tv/qr/*.java)
-elif (( $# )); then
-    echo "Usage: ./build.sh [--tv]" >&2
-    exit 1
-fi
+if (( $# )); then echo "Usage: ./build.sh (one APK for Android and TV)" >&2; exit 1; fi
+# https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
+zxing=../third_party/zxing-core-3.5.3.jar
+echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum -c -
 mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/classes" "$work/dex"
-javac -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
+javac -classpath "$zxing" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
 classes=("$work"/classes/local/tablet/companion/*.class)
-if [[ $manifest == tv/* ]]; then
-    classes+=("$work"/classes/io/nayuki/qrcodegen/*.class)
-fi
-"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}"
+"$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "$zxing"
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
 "$tools/aapt2" link "$work/res.zip" -I "$platform" --manifest "$manifest" -o "$work/base.apk"
-zip -qj "$work/base.apk" "$work/dex/classes.dex"
+zip -qj "$work/base.apk" "$work/dex/classes.dex" ../LICENSE ../NOTICE
 "$tools/zipalign" -f -p 4 "$work/base.apk" "$work/aligned.apk"
 # Keep the development signing key off Git and reuse it for local updates.
 keys="${XDG_DATA_HOME:-$HOME/.local/share}/cpyshare-control"
