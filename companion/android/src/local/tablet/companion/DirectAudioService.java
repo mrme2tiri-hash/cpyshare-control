@@ -26,7 +26,9 @@ public final class DirectAudioService extends Service {
     private PowerManager.WakeLock cpu;
     static volatile boolean receiving, quality, reduceClicks;
     static volatile int channels;
-    static volatile boolean paused;
+    static volatile boolean paused, cinema;
+    static volatile String captureStats = "";
+    private CapturePcm.Mode captureMode;
     static volatile int occupied, ready;
     static volatile String notice = "";
     private DirectPlayer player;
@@ -37,13 +39,19 @@ public final class DirectAudioService extends Service {
 
     private static final class Peer {
         final int index;
-        final PcmQueue queue = new PcmQueue();
+        final PcmQueue queue;
+        final AudioTiming arrivals = new AudioTiming();
+        volatile long slowWrites;
         volatile AudioServer server;
         volatile Socket connection;
         volatile boolean closed;
         volatile boolean connected;
         String stats = "";
-        Peer(int index) { this.index = index; }
+        Peer(int index, boolean receiving, boolean large) {
+            this.index = index;
+            queue = receiving ? new PcmQueue(112, LivePcm.BLOCK_BYTES)
+                    : large ? new PcmQueue(48, PcmQueue.BYTES) : new PcmQueue();
+        }
 
         void close() {
             closed = true;
@@ -83,7 +91,10 @@ public final class DirectAudioService extends Service {
     void setPaused(boolean value) {
         if (stopped || player == null || paused == value) return;
         paused = value;
-        if (value) publishedEpoch++;
+        if (value) {
+            publishedEpoch++;
+            for (Peer peer : slots) if (peer != null) peer.queue.clear();
+        }
         player.publish(value);
         announce();
     }
@@ -120,7 +131,7 @@ public final class DirectAudioService extends Service {
         if (live != 0) {
             String count = live == 3 ? "2" : "1";
             String next = receiving ? "Receiving · " + count + (live == 3 ? " sources" : " source")
-                    + " · " + (quality ? "Quality" : "Low latency")
+                    + " · " + (cinema ? "Cinema" : quality ? "Quality" : "Low latency")
                     : "Sending · " + count + (live == 3 ? " listeners" : " listener");
             if (live != mask) next += " · Connecting…";
             if (!status.equals(next)) {
@@ -162,6 +173,9 @@ public final class DirectAudioService extends Service {
         lastSignal = 0;
         stats = "";
         android.content.SharedPreferences prefs = getSharedPreferences("direct", MODE_PRIVATE);
+        captureStats = "";
+        captureMode = CapturePcm.Mode.from(prefs.getString("captureMode", ""));
+        cinema = prefs.getBoolean("cinema", false);
         quality = prefs.getBoolean("quality", true);
         reduceClicks = prefs.getBoolean("clicks", false);
         channels = prefs.getInt("channels", ListeningPcm.STEREO);
@@ -207,7 +221,7 @@ public final class DirectAudioService extends Service {
     private void startPeer(Intent intent, boolean additional) {
         int index = freeSlot(occupied);
         if (index < 0 || stopped) return;
-        Peer peer = new Peer(index);
+        Peer peer = new Peer(index, receiving, captureMode == CapturePcm.Mode.CINEMA);
         slots[index] = peer;
         notice = "";
         refreshPeers();
@@ -332,7 +346,9 @@ public final class DirectAudioService extends Service {
                 while (!stopped && !peer.closed) {
                     int n = peer.queue.take(packet);
                     if (n < 0) break;
+                    long before = SystemClock.elapsedRealtime();
                     out.write(packet, 0, n);
+                    if (SystemClock.elapsedRealtime() - before > 25) peer.slowWrites++;
                 }
             }
         }
@@ -346,31 +362,76 @@ public final class DirectAudioService extends Service {
                     .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                     .addMatchingUsage(AudioAttributes.USAGE_GAME)
                     .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build();
-            AudioFormat format = new AudioFormat.Builder().setSampleRate(48000)
-                    .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
-            int minimum = AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_STEREO,
-                    AudioFormat.ENCODING_PCM_16BIT);
+            CapturePcm pcm = new CapturePcm(captureMode);
+            int mask = captureMode.channels == 1 ? AudioFormat.CHANNEL_IN_MONO : AudioFormat.CHANNEL_IN_STEREO;
+            AudioFormat format = new AudioFormat.Builder().setSampleRate(captureMode.rate)
+                    .setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
+            int minimum = AudioRecord.getMinBufferSize(captureMode.rate, mask, AudioFormat.ENCODING_PCM_16BIT);
             AudioRecord record = new AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
-                    .setAudioFormat(format).setBufferSizeInBytes(Math.max(16384, minimum)).build();
+                    .setAudioFormat(format).setBufferSizeInBytes(captureMode.bufferBytes(minimum)).build();
             try {
+                if (record.getChannelCount() != captureMode.channels || record.getSampleRate() != captureMode.rate)
+                    throw new IOException("Unexpected capture format");
                 record.startRecording();
                 if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
                     throw new IOException("Capture denied.");
-                byte[] data = new byte[PcmQueue.BYTES];
+                AudioTiming timing = new AudioTiming();
+                long nextStats = 0;
                 while (!stopped) {
-                    int n = record.read(data, 0, data.length, AudioRecord.READ_BLOCKING);
-                    if (n <= 0 || n % 4 != 0) throw new IOException("Capture stopped.");
-                    if (hasSignal(data, n)) lastSignal = SystemClock.elapsedRealtime();
-                    for (Peer peer : outputs) peer.queue.offer(data, n);
+                    int n = record.read(pcm.input, 0, pcm.input.length, AudioRecord.READ_BLOCKING);
+                    long now = SystemClock.elapsedRealtime();
+                    timing.read(now);
+                    int bytes = pcm.convert(n);
+                    if (hasSignal(pcm.output, bytes)) lastSignal = now;
+                    Peer[] listeners = outputs;
+                    for (Peer peer : listeners) peer.queue.offer(pcm.output, bytes);
+                    if (now >= nextStats) {
+                        StringBuilder report = new StringBuilder("Capture · ").append(captureMode.label)
+                                .append(" · ").append(timing.summary())
+                                .append("\nLarge jumps · ").append(captureMode.channels == 1 ? "Mono " : "L ")
+                                .append(pcm.jumpsL);
+                        if (captureMode.channels == 2) report.append(" · R ").append(pcm.jumpsR);
+                        for (Peer peer : listeners) {
+                            report.append("\nSend ").append(peer.index + 1).append(" · Slow writes ")
+                                    .append(peer.slowWrites).append(" · Dropped frames ")
+                                    .append(peer.queue.droppedFrames());
+                        }
+                        main.post(() -> { if (!stopped) captureStats = report.toString(); });
+                        nextStats = now + 1000;
+                    }
                 }
             } finally { record.release(); }
         } catch (Exception failure) {
             main.post(() -> {
                 if (stopped) return;
-                status = "Capture ended. Check permission and start sharing again.";
+                status = captureMode == CapturePcm.Mode.STANDARD
+                        ? "Capture ended. Check permission and start sharing again."
+                        : captureMode.label + " capture failed. Try Standard and approve capture again.";
                 stopSelf();
             });
+        }
+    }
+
+    private void readNetwork(Peer peer, DataInputStream input) {
+        audioPriority();
+        byte[] data = new byte[LivePcm.BLOCK_BYTES];
+        try {
+            while (!stopped && !peer.closed) {
+                input.readFully(data);
+                peer.arrivals.read(SystemClock.elapsedRealtime());
+                if (!paused) peer.queue.offer(data, data.length);
+            }
+        } catch (IOException ended) {
+            // Closing the queue wakes playback, including while paused or priming.
+        } finally { peer.queue.close(); }
+    }
+
+    private static void writeCinema(AudioTrack track, byte[] block) throws IOException {
+        int offset = 0;
+        while (offset < block.length) {
+            int n = track.write(block, offset, block.length - offset, AudioTrack.WRITE_BLOCKING);
+            if (n <= 0 || n % LivePcm.FRAME_BYTES != 0) throw new IOException("Playback stopped");
+            offset += n;
         }
     }
 
@@ -408,32 +469,58 @@ public final class DirectAudioService extends Service {
                 ListeningPcm player = new ListeningPcm(output);
                 byte[] data = new byte[LivePcm.BLOCK_BYTES];
                 connected(peer);
+                new Thread(() -> readNetwork(peer, input), "direct-read-" + peer.index).start();
                 long nextStats = 0, epoch = publishedEpoch;
                 float gain = 1f;
-                boolean previous = quality;
+                boolean previous = quality, movie = cinema, priming = true;
+                int lastUnderruns = output.underruns();
                 while (!stopped && !peer.closed) {
-                    input.readFully(data);
                     long current = publishedEpoch;
-                    if (epoch != current) {
+                    boolean selected = cinema;
+                    if (epoch != current || movie != selected) {
                         track.pause();
                         track.flush();
+                        peer.queue.clear();
                         player = new ListeningPcm(output);
+                        movie = selected;
+                        priming = true;
                         epoch = current;
                         nextStats = 0;
                     }
-                    // Drain live audio while paused. Never build up a replay backlog.
-                    if (paused) continue;
-                    // Preserve the first track's level during an unsuccessful join.
+                    int bytes = peer.queue.poll(data, movie && priming ? PcmQueue.CINEMA_PRIME : 1);
+                    if (bytes < 0) throw new EOFException("Stream ended");
+                    if (bytes == 0 || paused || epoch != publishedEpoch || movie != cinema) continue;
                     float volume = (ready | (1 << peer.index)) == 3 ? 0.5f : 1f;
                     if (gain != volume) { track.setVolume(volume); gain = volume; }
                     long now = SystemClock.elapsedRealtime();
                     boolean mode = quality;
-                    player.play(data, now, mode, channels, reduceClicks);
+                    if (movie) {
+                        // The independent reader absorbs bursts while AudioTrack paces writes.
+                        player.process(data, channels, reduceClicks);
+                        if (priming) {
+                            track.setBufferSizeInFrames(1152);
+                            writeCinema(track, data);
+                            track.play();
+                            priming = false;
+                            lastUnderruns = output.underruns();
+                        } else {
+                            writeCinema(track, data);
+                            int underruns = output.underruns();
+                            if (underruns > lastUnderruns && peer.queue.depth() < 4) {
+                                track.pause();
+                                priming = true;
+                            }
+                            lastUnderruns = underruns;
+                        }
+                    } else player.play(data, now, mode, channels, reduceClicks);
                     if (mode != previous || now >= nextStats) {
                         previous = mode;
-                        String metrics = "Buffer " + Math.round(track.getBufferSizeInFrames() / 48f)
+                        String metrics = "Network · " + peer.arrivals.summary()
+                                + " · Queue " + Math.round(peer.queue.depth() * 128 / 48f)
+                                + " ms · Lost frames " + peer.queue.droppedFrames()
+                                + "\nOutput · " + Math.round(track.getBufferSizeInFrames() / 48f)
                                 + " ms · Underruns " + output.underruns()
-                                + (mode ? " · Dropped frames " + player.droppedFrames() : "")
+                                + (!movie && mode ? " · Dropped frames " + player.droppedFrames() : "")
                                 + (reduceClicks ? " · Samples smoothed " + player.repaired() : "");
                         main.post(() -> {
                             if (stopped || peer.closed) return;
@@ -455,6 +542,7 @@ public final class DirectAudioService extends Service {
             player = null;
             stopForeground(STOP_FOREGROUND_REMOVE);
         }
+        captureStats = "";
         ready = occupied = 0;
         paused = false;
         notice = "";

@@ -29,7 +29,7 @@ public final class DirectAudioActivity extends Activity {
     private ImageView image;
     private Button send, copy, receive, stop, quality, latency;
     private LinearLayout sender, receiver, connect, share, savedSender, savedReceiver;
-    private Button termux, channel, pause, add;
+    private Button termux, channel, pause, add, captureButton, cinema;
     private final Button[] disconnect = new Button[2];
     private boolean adding;
     private int shareMinutes;
@@ -225,11 +225,28 @@ public final class DirectAudioActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 23);
     }
 
+    private void captureCaption() {
+        CapturePcm.Mode mode = CapturePcm.Mode.from(prefs.getString("captureMode", ""));
+        captureButton.setText("Capture · " + mode.label);
+    }
+
     private void addSender(LinearLayout body) {
         sender = card(body);
         text(sender, "Send to Android or Linux", 19, ink);
         text(sender, "Allow audio recording and screen capture. Only permitted app audio is sent. No video or microphone.", 14, muted);
         share = box(sender, false);
+        captureButton = button(share, "", false, v -> {
+            CapturePcm.Mode[] modes = CapturePcm.Mode.values();
+            String[] options = new String[modes.length];
+            for (int i = 0; i < modes.length; i++)
+                options[i] = modes[i].label + " · " + modes[i].description;
+            new AlertDialog.Builder(this).setTitle("Capture on this device")
+                    .setItems(options, (dialog, index) -> {
+                        prefs.edit().putString("captureMode", modes[index].name()).apply();
+                        captureCaption();
+                    }).setNegativeButton("Cancel", null).show();
+        });
+        captureCaption();
         savedReceiver = box(share, false);
         send = button(share, "Start sharing audio", tv, v -> beginSharing(0));
         button(share, "Pair and remember receiver", false, v ->
@@ -338,8 +355,9 @@ public final class DirectAudioActivity extends Activity {
         LinearLayout options = box(receiver, true);
         latency = button(options, "Low latency", false, v -> choose(false));
         quality = button(options, "Quality", false, v -> choose(true));
+        cinema = button(options, "Cinema", false, v -> choose(true, true));
         info = text(receiver, "", 14, muted);
-        choose(prefs.getBoolean("quality", true));
+        choose(prefs.getBoolean("quality", true), prefs.getBoolean("cinema", false));
         channel = button(receiver, "", false, v -> new AlertDialog.Builder(this)
                 .setTitle("Listen through both speakers")
                 .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
@@ -425,14 +443,20 @@ public final class DirectAudioActivity extends Activity {
         Toast.makeText(this, "Copied. Paste into Termux.", Toast.LENGTH_SHORT).show();
     }
 
-    private void choose(boolean preferQuality) {
-        prefs.edit().putBoolean("quality", preferQuality).apply();
+    private void choose(boolean preferQuality) { choose(preferQuality, false); }
+
+    private void choose(boolean preferQuality, boolean movie) {
+        prefs.edit().putBoolean("quality", preferQuality).putBoolean("cinema", movie).apply();
         DirectAudioService.quality = preferQuality;
-        quality.setSelected(preferQuality);
-        latency.setSelected(!preferQuality);
-        style(quality, preferQuality);
-        style(latency, !preferQuality);
-        info.setText(preferQuality ? "Uncompressed · adaptive 24–120 ms buffer for steadier sound."
+        DirectAudioService.cinema = movie;
+        cinema.setSelected(movie);
+        quality.setSelected(!movie && preferQuality);
+        latency.setSelected(!movie && !preferQuality);
+        style(cinema, movie);
+        style(quality, quality.isSelected());
+        style(latency, latency.isSelected());
+        info.setText(movie ? "Cinema · queues about 150 ms before playback. Adds delay."
+                : preferQuality ? "Uncompressed · adaptive 24–120 ms buffer for steadier sound."
                 : "Uncompressed · starts near 8 ms. Best on stable Wi-Fi.");
     }
 
@@ -553,7 +577,8 @@ public final class DirectAudioActivity extends Activity {
                 long last = DirectAudioService.lastSignal;
                 long age = (SystemClock.elapsedRealtime() - last) / 1000;
                 value = (live == 3 ? "2 listeners · " : "1 listener · ") + (last == 0 ? "Connected · No audio detected yet" : age < 2
-                        ? "Audio detected · 48 kHz stereo" : "Last audio detected " + age + " seconds ago")
+                        ? "Audio detected" : "Last audio detected " + age + " seconds ago")
+                        + "\n" + DirectAudioService.captureStats
                         + (tv ? "\nPress Home to play a video. Reopen this app to stop." : "");
             } else if (active && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
             if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";

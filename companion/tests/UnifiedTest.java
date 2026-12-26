@@ -267,4 +267,24 @@ public class UnifiedTest {
             DirectAudioService.invitation = "";
         }
     }
+
+    @Test public void captureSelectionAndCinemaAreIndependent() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            find(root, "Capture · Standard").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            android.widget.ListView list = dialog.getListView();
+            assertEquals(4, list.getAdapter().getCount());
+            list.performItemClick(null,2,2);
+            ShadowLooper.idleMainLooper();
+            assertNotNull(find(root,"Capture · Native mono"));
+            assertFalse(DirectAudioService.cinema);
+            find(root,"Cinema").performClick();
+            assertTrue(DirectAudioService.cinema);
+            assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
+            find(root,"Quality").performClick();
+            assertFalse(DirectAudioService.cinema);
+            assertNotNull(find(root,"Capture · Native mono"));
+        }
+    }
 }

@@ -155,4 +155,79 @@ public class QualityPcmTest {
         assertEquals(5760,device.target);
         assertEquals(2304,LivePcm.MAX_FRAMES);
     }
+
+    @Test public void captureDefaultsAreBitExactAndCinemaReservesMoreSpace() {
+        assertEquals(CapturePcm.Mode.STANDARD, CapturePcm.Mode.from("unknown"));
+        for (CapturePcm.Mode mode : new CapturePcm.Mode[]{CapturePcm.Mode.STANDARD, CapturePcm.Mode.CINEMA}) {
+            CapturePcm pcm = new CapturePcm(mode);
+            new java.util.Random(1).nextBytes(pcm.input);
+            byte[] original = pcm.input.clone();
+            assertEquals(1024, pcm.convert(1024));
+            assertArrayEquals(original, pcm.output);
+        }
+        assertEquals(16384,CapturePcm.Mode.STANDARD.bufferBytes(1024));
+        assertEquals(48000,CapturePcm.Mode.CINEMA.bufferBytes(1024));
+        assertEquals(65536,CapturePcm.Mode.CINEMA.bufferBytes(65536));
+    }
+
+    @Test public void captureMonoCopiesSignedSamplesAndChecksFrameAlignment() {
+        CapturePcm pcm = new CapturePcm(CapturePcm.Mode.MONO);
+        pcm.input[0]=0; pcm.input[1]=-128;
+        pcm.input[2]=-1; pcm.input[3]=127;
+        assertEquals(8,pcm.convert(4));
+        assertArrayEquals(new byte[]{0,-128,0,-128,-1,127,-1,127},
+                java.util.Arrays.copyOf(pcm.output,8));
+        assertEquals(1,pcm.jumpsL);
+        assertEquals(0,pcm.jumpsR);
+        try { pcm.convert(3); fail("Unaligned capture accepted"); }
+        catch (IllegalArgumentException expected) {}
+    }
+
+    @Test public void compatibilityPreservesClockAndChannelSeparation() {
+        CapturePcm pcm = new CapturePcm(CapturePcm.Mode.COMPATIBILITY);
+        int frames = 0, sent = 0;
+        while (frames < 44100) {
+            int n = Math.min(44100-frames, frames%2 == 0 ? 235 : 79);
+            for (int i=0;i<n;i++) {
+                pcm.input[4*i+1] = 32;
+                pcm.input[4*i+3] = -64;
+            }
+            int bytes = pcm.convert(n*4);
+            assertTrue(bytes <= PcmQueue.BYTES);
+            for (int i=0;i<bytes;i+=4) {
+                assertEquals(32,pcm.output[i+1]);
+                assertEquals(-64,pcm.output[i+3]);
+            }
+            sent += bytes/4;
+            frames += n;
+        }
+        assertEquals(48000,sent);
+        assertEquals(0,pcm.jumpsR);
+    }
+
+    @Test public void diagnosticBoundariesAndCinemaPriming() throws Exception {
+        AudioTiming timing = new AudioTiming();
+        timing.read(0); timing.read(25); timing.read(51);
+        assertEquals(1,timing.gaps);
+        assertEquals(26,timing.peak);
+        CapturePcm pcm = new CapturePcm(CapturePcm.Mode.STANDARD);
+        pcm.input[3]=-128;
+        pcm.convert(4);
+        pcm.input[3]=127;
+        pcm.convert(4);
+        assertEquals(1,pcm.jumpsR);
+        assertEquals(0,pcm.jumpsL);
+        PcmQueue queue = new PcmQueue(112,512);
+        byte[] block = new byte[512];
+        for (int i=0;i<55;i++) queue.offer(block,512);
+        assertEquals(0,queue.poll(block,PcmQueue.CINEMA_PRIME));
+        queue.offer(block,512);
+        assertEquals(512,queue.poll(block,PcmQueue.CINEMA_PRIME));
+        for (int i=0;i<60;i++) queue.offer(block,512);
+        assertEquals(3*128,queue.droppedFrames());
+        queue.clear();
+        assertEquals(0,queue.depth());
+        queue.close();
+        assertEquals(-1,queue.poll(block,1));
+    }
 }

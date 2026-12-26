@@ -1,4 +1,4 @@
-# cpyshare control 0.6.3 · Fire TV and Android
+# cpyshare control 0.6.4 · Fire TV and Android
 
 Use the **same APK on both devices**. The first launch opens Simple mode on Fire TV and Android TV, and Advanced mode on phones and tablets. Switch with **Advanced** or **Switch to Simple mode**. Each device remembers its own choice. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. On Fire TV install the same APK. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.3 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.6.4 source. Open **Preferences → Share**, update the companion if needed and pair again. Existing leases are tied to the APK version. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$tv:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$tv:5555" install -r cpyshare-control-0.6.3.apk
+adb -s "$tv:5555" install -r cpyshare-control-0.6.4.apk
 adb -s "$tv:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$tv:5555"
 ```
@@ -36,7 +36,7 @@ Turn ADB Debugging off again on the TV for direct streaming. If the launcher hid
 1. On the TV press **Start sharing audio**. Approve recording and screen capture. Android requires both for playback capture. The app transmits eligible media audio only. It sends no video or microphone data.
 2. On the phone tap **Direct audio · Send or receive**. Tap the camera beside the invite, grant camera permission and point it at the TV. On cameras with zoom, pinch the preview or move the zoom slider until the entire code is visible. The scanner validates the code and fills in the field locally. Tap **Listen**. On devices without a camera, paste a private invite instead. Each invite works once and expires in two minutes if unused. Keep the QR and text private.
 3. On the TV press Home to play a video. Reopen cpyshare control to see when it last detected audio. Use **Stop direct audio** at either end or the notification to end the connection. Leaving the app can keep audio running.
-4. Tap **Low latency** or **Quality** while listening. The phone switches on the next audio block without reconnecting. There can be a brief change in sound while the buffer fills or catches up.
+4. Tap **Low latency**, **Quality** or **Cinema** while listening. The phone switches without reconnecting. There can be a brief change in sound while the buffer fills or catches up.
 
 ## Android media controls
 
@@ -52,16 +52,31 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the phone for later
 
-1. Install 0.6.3 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.6.4 on both devices. On the TV choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the phone scan the new code, tap **Listen** and confirm **Save and listen**. This saves one sender on the phone and one receiver on the TV. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the TV and approve Android’s capture request. On the phone tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Forget receiver** on the TV to revoke access and **Forget sender** on the phone to clear its entry. If the TV changes IP address, the saved port is unavailable, or a key is lost, pair again.
 
 **Start sharing audio** still creates an ordinary single-use invitation. Use this for Linux receivers, older companions and temporary guests. It keeps existing saved connections intact.
 
-## Quality and Prime Video
+## Test capture on the TV
 
-Both presets send the same uncompressed PCM, 48 kHz stereo, 16 bits, about 1.54 Mbit/s before overhead. The presets change buffering on the receiving Android device. The displayed output buffer is only part of the end-to-end delay.
+In **Send to Android or Linux**, open **Capture · Standard** before starting. The TV remembers your selection. Stop and start sharing to change capture modes. Android still requires permission. You can reuse an unexpired saved connection.
+
+| TV setting | Request to Android | What changes |
+| --- | --- | --- |
+| Standard (default) | 48 kHz stereo | Original capture format, unchanged samples |
+| Native mono | 48 kHz, one channel | Android supplies mono. The app copies it to both ears. This can sound different from choosing Left only on the phone. |
+| Compatibility | 44.1 kHz stereo | Converts to 48 kHz with linear interpolation before sending. Useful for comparing Android audio paths. |
+| Cinema | 48 kHz stereo | Reserves at least 250 ms of capture space and about 256 ms of outgoing queue capacity per listener. Neither buffer waits to fill. |
+
+All modes send uncompressed 16-bit stereo PCM at 48 kHz, about 1.54 Mbit/s per listener before overhead. The Linux receiver uses the existing format. Devices can reject a requested capture format. Return to Standard if the TV reports a failure. No setting overrides an app's capture restrictions.
+
+## Playback on the phone
+
+The phone remembers its own preset independently of the TV. Each connection has separate network and playback workers. The displayed output buffer is only part of the end-to-end delay.
+
+- **Cinema** waits for about 150 ms of incoming audio before playing and lets the sound device pace playback. After severe starvation it can refill again. It adds delay and may worsen lip sync. Switch back to Quality live if needed.
 
 - **Quality** starts with a 24 ms target and primes the track. If playback repeatedly runs dry the target can grow in 8 ms steps to 120 ms and then step down after stable playback. More buffering adds delay. Short bursts can spill into a separate bounded queue of up to 24 ms.
 - **Low latency** starts near 8 ms and tolerates less network variation. Try this once sound is clean. AudioTrack and the hardware may enforce a different buffer size.
@@ -71,7 +86,22 @@ Phone-only controls work during playback. These settings persist on this receive
 - **Channels → Mono mix** averages the two channels and sends the result to both ears. It can reduce a noisy channel but can also cancel sounds that are out of phase. Use **Left only** and **Right only** to compare the channels and keep the clearer one in both ears.
 - **Reduce isolated clicks** looks for a large single-sample spike between quiet slopes and interpolates it. **Samples smoothed** counts edits across both channels. It can soften a genuine sharp transient. Disable it if it makes the sound worse. It cannot repair sustained distortion, dropouts, or restricted playback. Stereo and no filtering are the defaults.
 
-If **Left only** sounds clearer, keep it selected. A rising underrun count means the player ran out of samples. Dropped frames count overflow in the Quality playback queue. These counters do not identify the original cause of a noisy channel. For crackling, replay the same scene on the phone speaker in Quality mode. Note **Underruns** and **Dropped frames** before and after the noise. Increasing numbers suggest playback starvation or bursts. Try a stronger Wi-Fi connection and test without Bluetooth. If the counters stay flat and only Prime Video is noisy, try Fire TV **Settings → Display & Sounds → Audio → Surround Sound → PCM** if available, or choose stereo in the player. Menu names vary. Restore the original setting if it does not help. Dolby processing, passthrough or app policy can affect capture upstream. The counters alone cannot prove the cause.
+## Diagnose crackling
+
+1. Compare the same 30–60 seconds at low volume with one phone. Start with **Standard** on the TV, **Quality** on the phone, **Left only** if that was clearer, and click reduction off. Note the counters before and after the scene.
+2. Keep the receiver settings fixed and try **Native mono** on the TV. Both channels are identical in this mode. Try **Compatibility** next if needed. If one format sounds clean, keep it.
+3. For gaps or dropped frames, switch to **Cinema** on the phone during playback. Separately test **Cinema** on the TV if capture stalls or outgoing queues overflow. Compare the sound and delay.
+4. Reopen Direct audio on the TV before stopping to see its cumulative counters. Compare the changes during the noisy scene with a known clean clip. Share the counters only. Keep invitations private.
+
+| Counter | Meaning |
+| --- | --- |
+| Capture gaps / max | Intervals over 25 ms between completed capture reads and the longest interval. Scheduling can also cause pauses. |
+| Large jumps | Adjacent input samples differ by at least 32,768 counts in one channel before conversion or filtering. Loud transients also count. This is a clue, not a crackle detector. |
+| Send, per listener | Writes taking over 25 ms and frames discarded when that listener’s outgoing queue filled. |
+| Network, per source | Intervals over 25 ms between received blocks, maximum gap, current queue depth and frames lost to local queue overflow. These numbers include sender stalls and scheduling delays. They do not measure Wi-Fi packet loss. |
+| Output | Android buffer size, underruns, Quality spill-buffer drops and optional filter edits. Local processing counters can restart after pause or Cinema changes. |
+
+The app keeps counters in memory. It does not record clips. Clean TV speakers can coexist with distorted playback capture. If only Prime Video crackles and timing counters stay steady, try an available stereo audio track. Neither a channel difference nor a high jump count proves the cause.
 
 ## If the TV closes the app
 

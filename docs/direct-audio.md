@@ -1,4 +1,4 @@
-# Direct audio and remembered pairing · 0.6.3 test build
+# Direct audio and remembered pairing · 0.6.4 test build
 
 See the [Fire TV guide](../companion/tv/README.md) for Simple and Advanced modes, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -20,7 +20,7 @@ The new direct stream runs independently of scrcpy. Leave existing playback pref
 2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
 3. On the source, select **Direct audio · Send or receive → Start sharing audio**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
 4. Scan the QR using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
-5. On another Android device open **Direct audio** and scan or paste under **Receive from Android**. Select **Quality** or **Low latency**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
+5. On another Android device open **Direct audio** and scan or paste under **Receive from Android**. Select **Quality**, **Low latency** or **Cinema**. On Linux expand **Preferences → Share → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
 6. Start a local media track that permits playback capture. Use the Android **Stop direct audio** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 
 Each invite admits one receiver, expires after two minutes waiting, and closes after five failed connections. The waiting period ends once a receiver joins. Stop to end the stream. Each new stream requires fresh Android consent. One-time invites remain the default. No automatic forwarding, background discovery or PC control is enabled.
@@ -32,6 +32,10 @@ The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a s
 ### Optional saved Android connection
 
 For repeat Android-to-Android sessions follow [Remember the phone for later](../companion/tv/README.md#remember-the-phone-for-later). Pairing uses a separate, single-use QR format with the duration. Both sides opt in. A new random reconnect credential travels inside the pinned TLS connection and is kept encrypted with Android Keystore on each device. The QR secret is never the saved credential. The sender checks expiry again after authentication. The fixed lease controls admission and does not stop ongoing playback. Android Keystore must be available. The TV needs its previous private IP and port for reconnect. Choose a new pairing if either changes.
+
+### Capture modes and diagnostics
+
+Open **Capture · Standard** on the sender before starting a stream. Standard and Cinema request 48 kHz stereo, Compatibility requests 44.1 kHz stereo and Native mono requests one channel at 48 kHz. All use the same PCM1 stream on the wire. The receiver’s Cinema preset can be switched independently while connected. See [TV setup and diagnostic counters](../companion/tv/README.md#test-capture-on-the-tv).
 
 ### Network and playback
 
