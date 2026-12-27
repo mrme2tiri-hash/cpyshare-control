@@ -1,4 +1,4 @@
-# cpyshare control 0.10.0 · Android audio streaming
+# cpyshare control 0.11.0 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.10.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.11.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.10.0.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.11.0.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -40,7 +40,13 @@ Turn ADB Debugging off again on the sharing device for direct streaming. If the 
 
 ## Android media controls
 
-When listening, open the Android media panel or use the controls in **Audio streaming**. Play and Pause apply to all incoming audio on this device. While paused, the listening device keeps both connections open and discards incoming samples. Play returns to the live sound. It does not pause the sharing device or the video app. Stop ends all incoming connections. Android controls which actions appear on the lock screen and on headsets.
+When listening, open the Android media panel or use the top row in **Audio streaming**. Play and Pause apply to all incoming audio on this device. While paused, the listening device keeps both connections open and discards incoming samples. Play returns to the live sound. It does not pause the sharing device or the video app. Stop ends all incoming connections. Android controls which actions appear on the lock screen and on headsets.
+
+In **Audio mixer → Source media controls**, **Play** and **Pause** send separate commands to the sharing device. **Previous**, **Next**, **Rewind** and **Fast-forward** depend on the active player. Everyone listening to that source will hear the change.
+
+Direct ADB and updated PC bridges support these controls. For Android capture, the sender must enable **Extra → Allow remote media controls** before sharing. Leave this off for guests. Older connections can continue streaming without the controls.
+
+With direct ADB, opening the controls or tapping **Refresh media info** requests a snapshot of the active player. A temporary helper on the sharing device reads available title, artist, artwork and playback position. Some devices restrict media session access. The controls work independently of the snapshot.
 
 ## Audio mixer
 
@@ -58,7 +64,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.10.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.11.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -125,9 +131,9 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 **Show diagnostics** reports the excess over the playback target and the requested speed. A speed of 1.020× recovers about 20 ms per second under steady input. If Android rejects speed control, **Software sync** blends short, matching sections of stereo audio to gradually shorten playback. The app tries Android speed control again when a new output opens. The queue measures waiting audio on the listener. It cannot measure lip sync with the sharing device’s screen.
 
-Tap **Sync now** to skip queued audio immediately and refill from the live stream. With two sources, select one. Holding **Restart** still offers the same option.
+If audio lags behind the picture or responds late to Play or Pause on the sharing device, tap **Synchronization → Sync now** to skip queued audio immediately and refill from the live stream. With two sources, select one. Holding **Restart** still offers the same option.
 
-To do this once automatically, enable **Extra · App preferences → Sync once after connecting**. It is off by default because it can skip part of a word or song. The listener checks the first 30 seconds after each connection, including codec changes. It makes one decision after four seconds of steady input and playback. It clears the queue only if both samples show at least 120 ms above target and the excess remains at the time of the reset. A pause or manual sync cancels the startup check. Changing playback presets does not rearm it.
+**Extra → Audio processing → Sync once after connecting** defaults to on and respects an earlier opt-out. Disable it if you want to avoid skipping part of a word or song. The listener checks the first 30 seconds after each connection, including codec changes and speaker changes on direct ADB or a saved PC bridge. It makes one decision after four seconds of steady input and playback. It clears the queue only if both samples show at least 120 ms above target and the excess remains at the time of the reset. A pause or manual sync cancels the startup check. Changing playback presets does not rearm it.
 
 ## Restart and interruptions
 
@@ -158,6 +164,8 @@ Give the device an optional name. **Listen** saves the address, name and selecte
 ### Enable or disable legacy port 5555
 
 If ADB debugging already opens port 5555, choose **Legacy ADB · unencrypted**, enter 5555 and approve the system prompt. **Check port 5555** only checks local reachability. A blocked loopback connection does not tell you whether another device can connect.
+
+If the sharing device already has legacy ADB enabled, choose its address in **Find nearby** and select **Try legacy ADB**. This checks only whether port 5555 is reachable. Use **Test connection** to verify authorization. Legacy traffic is unencrypted. Prefer Wireless debugging and use legacy only on a trusted private network.
 
 On a listening device, expand **Manage legacy ADB** to see the port controls. To switch modes, enter the **current** connection port in the paired Wireless debugging form or enter an existing, authorized classic ADB port under Legacy ADB. Choose **Enable legacy port 5555** and confirm. Android may disconnect existing sessions. Check the result, select **Legacy ADB** explicitly and enter 5555. The app never falls back to plaintext on its own.
 

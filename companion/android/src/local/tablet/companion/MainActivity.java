@@ -45,6 +45,7 @@ public final class MainActivity extends Activity {
     private int themeChoice;
     private int ink, muted, accent, actionText, cardColor, soft, page, errorColor;
     private Button appearance;
+    private android.widget.CheckBox echoOverride;
 
     private void applyTheme() {
         themeChoice = getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
@@ -401,9 +402,18 @@ public final class MainActivity extends Activity {
         new Toggle(sound, "Keep volume above 0", "floor");
         floorHint = label(sound, "", 14, muted, false);
         deviceVolume = new Channel(sound, "device", "Device → PC");
-        label(sound, "Audio Share", 19, ink, true);
+        LinearLayout integration = line(sound);
+        integration.setGravity(Gravity.CENTER_VERTICAL);
+        label(integration, "Audio Share integration", 19, ink, true)
+                .setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(this, integration, "echo", accent);
         serverStatus = label(sound, "", 14, muted, false);
         installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
+        echoOverride = new android.widget.CheckBox(this);
+        echoOverride.setText("Disable echo protection once · I know what I’m doing");
+        echoOverride.setTextColor(ink);
+        echoOverride.setMinHeight(dp(48));
+        sound.addView(echoOverride);
         new Toggle(sound, "Share on PC", "share");
         new Toggle(sound, "PC → Device", "audio");
         audioStatus = label(sound, "", 14, muted, false);
@@ -615,7 +625,10 @@ public final class MainActivity extends Activity {
     }
 
     private void choose(String key, boolean value) {
-        if (!key.equals("audio")) {
+        if (key.equals("share") && value && echoOverride.isChecked()) {
+            echoOverride.setChecked(false);
+            command("share.override");
+        } else if (!key.equals("audio")) {
             command(key + (value ? ".on" : ".off"));
         } else if (value) {
             if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")
@@ -647,6 +660,21 @@ public final class MainActivity extends Activity {
         summary.setText("The PC control session ended.");
         message.setText("");
         render();
+    }
+
+    // An authenticated systemd invocation identifies one PC sharing session.
+    // Consuming it once lets the listener opt out without stopping the server.
+    private void followShare() {
+        if (!resumed || !online || state == null || !state.has("share")) return;
+        if (!state.optBoolean("share")) {
+            if (SpeakerService.active) stopService(new Intent(this, SpeakerService.class));
+            return;
+        }
+        String id = state.optString("shareSession");
+        android.content.SharedPreferences prefs = getSharedPreferences("appearance", MODE_PRIVATE);
+        if (id.isEmpty() || id.equals(prefs.getString("playedShare", ""))) return;
+        prefs.edit().putString("playedShare", id).apply();
+        if (!SpeakerService.active) choose("audio", true);
     }
 
     private void renderAudio() {
@@ -743,7 +771,9 @@ public final class MainActivity extends Activity {
             installAudio.setEnabled(enabled && !installing);
             installAudio.setText(installing ? "Installing on PC…" : "Install Audio Share on PC");
             String error = state.optString("installError");
-            serverStatus.setText(installed ? "Choose cpyshare Speakers for the app on the PC. Both controls work while mirroring."
+            echoOverride.setVisibility(installed && !state.optBoolean("share") ? View.VISIBLE : View.GONE);
+            serverStatus.setText(state.optBoolean("echoOverride") ? "Echo protection off for this session."
+                    : installed ? "Choose cpyshare Speakers only for the PC apps you want to share."
                     : installing ? "Downloading and verifying Audio Share on the PC."
                     : error.isEmpty() ? "Install the server on the paired Linux PC to enable playback." : error);
             editVideo.setEnabled(enabled);
@@ -801,6 +831,7 @@ public final class MainActivity extends Activity {
                         confirm(cmd, data.optString("confirm"));
                     } else {
                         state = data;
+                        followShare();
                         if (data.optBoolean("webcamRequested")) {
                             Toast.makeText(this, "Check the PC to review webcam setup.", Toast.LENGTH_LONG).show();
                         }
@@ -857,6 +888,7 @@ public final class MainActivity extends Activity {
         if (isFinishing()) return;
         resumed = true;
         refreshControls();
+        if (online && token != null) command("status");
         tick.run();
     }
     @Override protected void onPause() { resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }

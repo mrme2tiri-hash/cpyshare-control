@@ -144,7 +144,7 @@ public class LaunchTest {
             android.view.ViewGroup cards = (android.view.ViewGroup) mirror.getParent();
             assertEquals(cards.indexOfChild(mirror) + 1, cards.indexOfChild(streaming));
             assertSame(find(root, "Audio").getParent(), find(root, "Edit audio settings").getParent());
-            assertSame(find(root, "Audio").getParent(), find(root, "Audio Share").getParent());
+            assertSame(find(root, "Audio").getParent(), find(root, "Audio Share integration").getParent().getParent());
             assertSame(find(root, "Video").getParent(), find(root, "Edit video settings").getParent());
             assertSame(find(root, "Mic & camera").getParent(), find(root, "Install Webcam on PC").getParent());
             assertSame(find(root, "Mic & camera").getParent(), find(root, "Microphone").getParent().getParent());
@@ -164,6 +164,25 @@ public class LaunchTest {
             state.put("server", true).put("installing", false);
             render.invoke(activity);
             assertFalse(button.isShown());
+
+            // Android can stop listening without triggering another start on the next poll.
+            java.lang.reflect.Method follow = MainActivity.class.getDeclaredMethod("followShare");
+            follow.setAccessible(true);
+            state.put("share", true).put("shareSession", "first");
+            follow.invoke(activity);
+            org.robolectric.shadows.ShadowActivity started = org.robolectric.Shadows.shadowOf(activity);
+            assertEquals(SpeakerService.class.getName(), started.getNextStartedService().getComponent().getClassName());
+            follow.invoke(activity);
+            assertNull(started.getNextStartedService());
+            state.put("shareSession", "second");
+            follow.invoke(activity);
+            assertNotNull(started.getNextStartedService());
+            state.put("share", false);
+            SpeakerService.active = true;
+            try {
+                follow.invoke(activity);
+                assertEquals(SpeakerService.class.getName(), started.getNextStoppedService().getComponent().getClassName());
+            } finally { SpeakerService.active = false; }
         }
     }
 

@@ -24,6 +24,8 @@ struct State {
     paired: bool,
     server: bool,
     running: bool,
+    listening: bool,
+    override_echo: bool,
     pin: String,
     transport: String,
     endpoint: String,
@@ -91,11 +93,18 @@ impl State {
 
     fn hint(&self) -> &str {
         if self.running {
-            "Sharing cpyshare Speakers. Turn on PC → device in the companion to listen."
+            match (self.listening, self.override_echo) {
+                (true, true) => "Listening on Android · Echo protection off",
+                (false, true) => "Sharing · Listener inactive · Echo protection off",
+                (true, false) => {
+                    "Listening on Android. Route individual apps to cpyshare Speakers."
+                }
+                _ => "Sharing. Resume with PC → Device on Android.",
+            }
         } else if !self.server {
             "Download the Audio Share server from GitHub to this PC (x86-64 Linux)."
         } else if self.ready() {
-            "Ready. Turn on playback here, then on the device."
+            "Turn on sharing to start listening on the paired device."
         } else {
             "Playback unlocks after installation and pairing."
         }
@@ -476,10 +485,13 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     let forget = gtk::Button::with_label("Forget pairing");
     forget.set_visible(false);
     pairing.append(&forget);
-    let title = label("Audio Share");
+    let title = label("Audio Share integration");
     title.add_css_class("heading");
     title.set_margin_top(6);
-    page.append(&title);
+    let heading = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    heading.append(&title);
+    heading.append(&crate::dashboard::help("echo"));
+    page.append(&heading);
     let install_audio = gtk::Button::with_label("Install Audio Share");
     install_audio.add_css_class("suggested-action");
     install_audio.set_visible(false);
@@ -560,10 +572,25 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
         }
     });
     let weak = Rc::downgrade(&panel);
+    let bypass = gtk::CheckButton::with_label("I know what I’m doing");
+    bypass.set_tooltip_text(Some(
+        "Disable echo protection for the next start only. Feedback can be loud.",
+    ));
+    let advanced = gtk::Expander::new(Some("Override echo protection for next start"));
+    advanced.set_child(Some(&bypass));
+    page.append(&advanced);
     on_off::connect(&panel.audio, move |_, enabled| {
         if let Some(p) = weak.upgrade() {
             if !enabled || p.state.borrow().ready() {
-                p.run(if enabled { "start" } else { "stop" });
+                let action = if !enabled {
+                    "stop"
+                } else if bypass.is_active() {
+                    bypass.set_active(false);
+                    "start-override"
+                } else {
+                    "start"
+                };
+                p.run(action);
             }
         }
     });

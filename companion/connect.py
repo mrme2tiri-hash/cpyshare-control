@@ -26,7 +26,7 @@ import threading
 import time
 
 CONTROLS = frozenset(
-    {"status", "recover", "share.install", "webcam.install", "preset.latency", "preset.quality",
+    {"status", "recover", "share.override", "share.install", "webcam.install", "preset.latency", "preset.quality",
      "camera.front", "camera.back", "rotate.0", "rotate.90", "rotate.180", "rotate.270"}
     | {f"{control}.{value}" for control in
        ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback", "duplicate",
@@ -268,6 +268,7 @@ RELEASE_APKS = {
     "01fbffc91180212acffd9ca148938e945003fc24338c5087aefb935cc34edafe",
     "3b8fe4f27324ec6b8189b50e0057aefe038802641d9e2901f18dd09cdc5670e2",
     "ebfeaf73215f7169ea667d45a0609e02faca31573a7512932c62864bcde76351",
+    "dd47a26ae34ad65709d0dc938cdbaead573d1a32a0499cbbd74ed474ced753c9",
 }
 
 
@@ -738,11 +739,15 @@ class Handler(socketserver.StreamRequestHandler):
                         reply(client, {"error": "Check the PC or retry in a few seconds."})
                         return
                     srv.next_webcam_request = time.monotonic() + 10
-                if command in ("share.on", "share.off"):
+                if command in ("share.on", "share.override", "share.off"):
+                    if command == "share.override" and verb != "confirm.share.override":
+                        reply(client, {"confirm": "Disable echo protection for this run? Audio may feed back loudly. Check your routing and lower the volume first."})
+                        return
                     if command == "share.on" and not verb.startswith("confirm."):
                         reply(client, {"confirm": "Start Audio Share on the PC? Only apps routed to cpyshare Speakers will be shared."})
                         return
-                    control("start" if command == "share.on" else "stop", srv.device)
+                    action = {"share.on": "start", "share.override": "start-override", "share.off": "stop"}[command]
+                    control(action, srv.device, from_android=True)
                     verb = "status"
                 binding = srv.usb or srv.target.device_id
                 if verb == "confirm.share.install":
@@ -757,7 +762,11 @@ class Handler(socketserver.StreamRequestHandler):
                     result["installError"] = srv.audio_install.error
                     result["share"] = False
                     with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
-                        result["share"] = properties(AUDIO_UNIT).get("ActiveState") == "active"
+                        audio = properties(AUDIO_UNIT)
+                        result["share"] = audio.get("ActiveState") == "active"
+                        if result["share"]:
+                            result["shareSession"] = audio.get("InvocationID", "")
+                            result["echoOverride"] = echo_disabled(audio)
                 reply(client, result)
         elif verb == "listen":
             state = run("systemctl", "--user", "show", "cpyshare-audio-share.service",
@@ -769,11 +778,15 @@ class Handler(socketserver.StreamRequestHandler):
             else:
                 try:
                     srv.listener = client
+                    with contextlib.suppress(OSError):
+                        LINK_STATE.with_name("listening").touch()
                     stream_audio(client, srv.closed, srv.auth.expired)
                 except (OSError, ValueError):
                     # Once raw PCM starts, never append an error message to it.
                     return
                 finally:
+                    with contextlib.suppress(OSError):
+                        LINK_STATE.with_name("listening").unlink(missing_ok=True)
                     srv.listener = None
                     srv.listening.release()
         else:
@@ -858,7 +871,7 @@ def install(endpoint):
 
 
 def properties(unit):
-    result = run("systemctl", "--user", "show", unit, "--property=ActiveState,StatusText")
+    result = run("systemctl", "--user", "show", unit, "--property=ActiveState,StatusText,InvocationID")
     return dict(line.split("=", 1) for line in result.splitlines() if "=" in line)
 
 
@@ -911,6 +924,14 @@ def verified_link(device=None):
         raise RuntimeError("Waiting for the paired device.")
     if not installed(endpoint):
         raise RuntimeError("Install and verify cpyshare control first.")
+    return endpoint
+
+
+def echo_disabled(audio):
+    try:
+        return bool(audio.get("InvocationID")) and LINK_STATE.with_name("echo-off").read_text() == audio["InvocationID"]
+    except OSError:
+        return False
 
 
 def inspect(device):
@@ -920,7 +941,8 @@ def inspect(device):
     connected = link.get("ActiveState") in ("activating", "active")
     lease = load_lease(device)
     result = dict(expires=lease["expires"] if lease else 0, connected=connected, verified=False, paired=False, attached=False,
-                  running=running, server=os.access(SERVER, os.X_OK), pin="", detail="")
+                  running=running, listening=running and LINK_STATE.with_name("listening").exists(),
+                  override_echo=running and echo_disabled(audio), server=os.access(SERVER, os.X_OK), pin="", detail="")
     if audio.get("ActiveState") == "failed":
         result["detail"] = audio.get("StatusText") or "Audio Share failed. Check the user journal."
     elif link.get("ActiveState") == "failed":
@@ -1170,7 +1192,22 @@ def start_link(target, minutes=0, resume=False):
             START_ENV.unlink(missing_ok=True)
 
 
-def control(action, device, selected="", minutes=0):
+def start_audio(override):
+    # The helper reads this one-shot request only during startup. Serialize
+    # simultaneous starts from the PC and the paired Android controller.
+    with LINK_STATE.with_name("audio.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        request = LINK_STATE.with_name("echo-request")
+        request.unlink(missing_ok=True)
+        try:
+            if override:
+                request.write_text(str(time.monotonic() + 20))
+            service("start", AUDIO_UNIT)
+        finally:
+            request.unlink(missing_ok=True)
+
+
+def control(action, device, selected="", minutes=0, *, from_android=False):
     if action == "stop":
         service("stop", AUDIO_UNIT)
     elif action in ("disconnect", "pause", "forget"):
@@ -1212,11 +1249,17 @@ def control(action, device, selected="", minutes=0):
             start_link(target, minutes)
         else:
             raise RuntimeError("Install the companion on this device first.")
-    elif action == "start":
-        verified_link(device)
+    elif action in ("start", "start-override"):
+        endpoint = verified_link(device)
         if not os.access(SERVER, os.X_OK):
             raise RuntimeError("Choose Preferences → Device settings → Audio → Install Audio Share on the PC first.")
-        service("start", AUDIO_UNIT)
+        start_audio(action == "start-override")
+        if not from_android:
+            # Android checks the authenticated status and service invocation
+            # before starting playback. Never place secrets in launch extras.
+            with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
+                run("adb", "-s", endpoint, "shell", "am", "start", "-n", COMPONENT,
+                    "--ez", "pcControls", "true", timeout=5)
     elif action != "inspect":
         raise RuntimeError("Unsupported action.")
     return inspect(device)

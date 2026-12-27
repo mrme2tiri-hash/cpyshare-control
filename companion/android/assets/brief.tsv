@@ -2,7 +2,7 @@ pair	Pair once from Device settings → Profile on Linux to enable companion con
 transport	Unlock the sharing device and approve debugging only for a device you trust.
 duplicate	Keep both speakers playing on Android 13+. Some apps block duplication.
 floor	If muting the device silences the PC, keep its media volume one step above zero.
-share	Route the PC app to cpyshare Speakers, then enable PC → Device.
+share	Start sharing on the PC and route the app to cpyshare Speakers. PC → Device controls listening.
 bridge	Use the PC as a bridge between an authorized Android source and your listener.
 forget	Forget the bridge on the listener and revoke access on the PC.
 direct	Start sharing on the sender, then scan its private invite on the listener.
@@ -26,3 +26,7 @@ sync	Gradually reduces accumulated delay. Try turning it off if sound wavers or 
 adbListen	Listen without installing cpyshare on the TV. Debugging authorization is required. The optional TV app helps with setup.
 discovery	Enable Wireless debugging on the other device or enter its address manually.
 mixer	Adjust each source independently. Changing speaker routing briefly reconnects that source.
+echo	Keep physical speakers or headphones as the PC default. Route only selected apps to cpyshare Speakers to avoid feedback.
+startupSync	Skips excess delay once playback stabilizes after a connection, codec change or speaker switch. May skip a little audio.
+syncNow	If sound lags or reacts late to Play or Pause on the sharing device, clear queued audio. Playback may briefly pause.
+media	Control the sharing device directly. Play and Pause here affect everyone listening to this source.

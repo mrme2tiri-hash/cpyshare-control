@@ -28,6 +28,10 @@ final class AdbSetup {
     }
 
     AdbSetup(Activity a, String address, int discoveredPort, Start start) {
+        this(a, address, discoveredPort, false, start);
+    }
+
+    AdbSetup(Activity a, String address, int discoveredPort, boolean tryLegacy, Start start) {
         activity = a;
         local = address == null;
         prefs = a.getSharedPreferences("direct", Context.MODE_PRIVATE);
@@ -63,7 +67,14 @@ final class AdbSetup {
         if (!local) form.addView(codecs);
         duplicate = new CheckBox(a);
         duplicate.setText("Keep sharing device speakers on (Android 13+)");
-        if (!local) form.addView(duplicate);
+        if (!local) {
+            form.addView(duplicate);
+            TextView warning = new TextView(a);
+            warning.setText("Some apps restrict audio duplication. If sound is missing, turn this option off.");
+            warning.setVisibility(View.GONE);
+            duplicate.setOnCheckedChangeListener((v, on) -> warning.setVisibility(on ? View.VISIBLE : View.GONE));
+            form.addView(warning);
+        }
         if (!local) action("Manage legacy ADB", this::toggleLegacy);
         enable = action("Enable legacy port 5555", v -> confirm(true));
         disable = action("Disable legacy ADB", v -> confirm(false));
@@ -88,7 +99,11 @@ final class AdbSetup {
         });
         // Preserve the route of existing saved addresses. A new endpoint starts encrypted.
         boolean old = saved && (!local || prefs.contains("localWireless"));
-        group.check((discoveredPort > 0 || !old || prefs.getBoolean(prefix + "Wireless", false) ? wireless : legacy).getId());
+        group.check((!tryLegacy && (discoveredPort > 0 || !old || prefs.getBoolean(prefix + "Wireless", false)) ? wireless : legacy).getId());
+        if (tryLegacy) {
+            port.setText("5555");
+            status.setText("Port 5555 is reachable. Test connection to verify ADB authorization.");
+        }
         AlertDialog.Builder builder = new AppDialog(a)
                 .setTitle(local ? "ADB on this sharing device" : "Connect to sharing device")
                 .setView(scroll).setNegativeButton("Close", null);
@@ -136,9 +151,9 @@ final class AdbSetup {
 
     private void discover(Start start) {
         if (busy) return;
-        new SharingDevices.Scan(activity, (ip, number) -> {
+        new SharingDevices.Scan(activity, (ip, number, legacy) -> {
             dialog.dismiss();
-            new AdbSetup(activity, ip, number, start);
+            new AdbSetup(activity, ip, number, legacy, start);
         }).start();
     }
 

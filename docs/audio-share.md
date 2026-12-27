@@ -30,7 +30,7 @@ journalctl --user -b -o cat --no-pager | grep '^Device audio:' | tail -5
 Use **Device settings → Audio** on Linux or **Audio** in the paired companion. Both adjust the same live Linux streams from 0 to 100%. A nonzero adjustment also unmutes that stream. These controls leave Android media volume and the PC’s master volume alone. The meter shows recent peak signal on a −60 to 0 dBFS scale. Zero volume or a silent source produces an empty meter.
 
 - **Device → PC** becomes active when scrcpy opens the selected device’s playback stream. Start or restart the mirror after updating. If YouTube works but Spotify is silent with **Duplicate audio ON**, the app may exclude Android playback capture. Turn duplication OFF or select the PC in Spotify Connect. A slider cannot restore missing samples.
-- **PC → device** becomes active when Audio Share creates cpyshare Speakers for the paired profile. The slider scales all apps routed to that output. Route the desired apps using the Linux sound settings or pavucontrol. Start the Android receiver to listen.
+- **PC → device** becomes active when Audio Share creates cpyshare Speakers for the paired profile. The slider scales all apps routed to that output. Route the desired apps using the Linux sound settings or pavucontrol. The updated Android companion starts listening once per PC sharing session.
 
 ## 1. Install or update
 
@@ -107,7 +107,7 @@ A working scrcpy mirror only confirms the display connection. Check **Companion 
 | **Controls offline** | Check USB or Wi-Fi. Tap **Retry controls** on Android. If Linux shows **Pair device**, start a fresh pairing. |
 | **Paired over USB** or **Paired over Wi-Fi** | Open **Mirroring** on the phone to use the controls. |
 
-1. Open **Device settings → Profile**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Companion 0.10.0 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
+1. Open **Device settings → Profile**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Companion 0.11.0 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
 2. Wait for **Installed**. The PC checks the installed package on the selected device and compares the SHA-256 of its base APK with the bundled file. A missing, different or unreadable APK keeps audio locked.
 3. Click **Pair device**. cpyshare control opens on the device. This step uses its own eight-digit code, separate from Android’s six-digit ADB code. Click **Copy code** on Linux. Focus the pairing field inside the scrcpy window and press **Ctrl+V**. If the keyboard is in UHID mode, try **Alt+V** or **Super+V** (scrcpy’s paste shortcut). On the device, **Paste code** uses the Android clipboard when it already contains the digits. You can also type the eight digits. Press **Enter**, **Done** or **Pair** within 90 seconds. The keyboard should close. After five incorrect attempts, disconnect and pair again.
 4. Wait for the paired status to show the active connection. The desktop control unlocks when verification, pairing and the optional server are all ready. Pairing alone never starts audio.
@@ -116,10 +116,14 @@ Choose **Theme** in the upper corner of the Android app. **System** follows Andr
 
 ## 5. Play the first sound
 
-1. Enable **Share PC audio** on Linux or **Share on PC** in cpyshare control. These operate the same PC service. Start with the device volume low. Turn **PC → device ON** in the companion and allow notifications.
+1. Enable **Share PC audio** on Linux or **Share on PC** in cpyshare control. These operate the same PC service. Start with the device volume low. Linux opens the paired companion, which starts listening once for this sharing session. Allow notifications. If Android blocks the launch, open the companion and turn **PC → Device** on.
 2. Play music in a Linux app. Open a second terminal and run `pavucontrol`.
-3. Under **Playback**, change that app’s output to **cpyshare Speakers**. A silent or paused app may only appear once it starts playing. Keep your regular speakers or headphones as default and leave scrcpy on them. The service stops if the device output becomes the default or receives scrcpy playback.
-4. To finish, move the app back to its original output and switch **PC → device OFF** on Linux. **Disconnect** also ends the companion session and stops its audio service. Stopping the mirror alone leaves the companion available.
+3. Under **Playback**, change that app’s output to **cpyshare Speakers**. A silent or paused app may only appear once it starts playing. Keep your regular speakers or headphones as default and leave scrcpy on them. By default the service stops if cpyshare Speakers becomes the default output or receives scrcpy playback.
+4. To finish, move the app back to its original output and switch **Share PC audio** off on Linux. **Disconnect** also ends the companion session and stops its audio service. Stopping the mirror alone leaves the companion available.
+
+Turning **PC → Device** off on Android leaves sharing active on Linux. It stays off until you turn it back on or start a new sharing session on the PC.
+
+**Echo protection** prevents mirrored sound from being sent back to its source. For custom routing only, **Audio Share integration** offers a one-session override. Select **I know what I’m doing** before starting. Check the routing and lower your volume first. Feedback can be loud. The next normal start restores protection.
 
 ### Android media controls
 
@@ -199,9 +203,9 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 ## Android build and verification
 
-The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. No microphone, camera, storage or accessibility permissions are requested.
+The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. The separate Audio streaming screen requests camera access for QR scanning and audio recording permission for Android playback capture. PC listening needs neither permission.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `ebfeaf73215f7169ea667d45a0609e02faca31573a7512932c62864bcde76351`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `dd47a26ae34ad65709d0dc938cdbaead573d1a32a0499cbbd74ed474ced753c9`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
 For your own builds install a JDK, zip, unzip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
 

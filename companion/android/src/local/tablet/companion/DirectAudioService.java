@@ -65,7 +65,16 @@ public final class DirectAudioService extends Service {
     }
 
     private void sourceCommand(Peer peer, int key) {
-        if (stopped || peer.closed || !option("mediaKeys", true)) return;
+        if (stopped || peer.closed) return;
+        int manual = AudioControl.mediaKey(key);
+        if (manual != 0) {
+            if (option("remoteMedia", false)) {
+                if (key == 'p' || key == 's') sourcePaused = false;
+                AudioControl.dispatch(this, manual);
+            }
+            return;
+        }
+        if (!option("mediaKeys", true)) return;
         peer.remotePaused = key != 'G';
         if (key == 'G') {
             if (sourcePaused) AudioControl.dispatch(this, true);
@@ -83,7 +92,8 @@ public final class DirectAudioService extends Service {
         long next = 0;
         while (!stopped && !peer.closed) {
             int key = input.read();
-            if (key != 'P' && key != 'G' && key != 'S') return;
+            if (key != 'P' && key != 'G' && key != 'S'
+                    && !(AudioControl.remote(socket) && AudioControl.mediaKey(key) != 0)) return;
             long now = SystemClock.elapsedRealtime();
             if (now < next) continue;
             next = now + 100;
@@ -144,6 +154,10 @@ public final class DirectAudioService extends Service {
         volatile boolean muted;
         volatile String name = "";
         boolean direct, bridge;
+        volatile boolean remote;
+        volatile NowPlaying info;
+        volatile boolean loading;
+        final int id = android.view.View.generateViewId();
         int route;
 
         float gain(boolean dual) {
@@ -174,7 +188,7 @@ public final class DirectAudioService extends Service {
         void send(int command) {
             try {
                 Socket socket = connection;
-                if (adb != null) LocalAdb.media(adb, command == 'G');
+                if (adb != null) LocalAdb.media(adb, command);
                 else if (socket instanceof SSLSocket && AudioControl.supported((SSLSocket)socket))
                     socket.getOutputStream().write(command);
             } catch (Exception unavailable) { }
@@ -310,6 +324,25 @@ public final class DirectAudioService extends Service {
         String action = intent == null ? null : intent.getAction();
         if (action == null || "stop".equals(action)) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if ("media".equals(action)) {
+            int index = intent.getIntExtra("slot", -1);
+            Peer peer = index >= 0 && index < slots.length ? slots[index] : null;
+            int key = intent.getIntExtra("key", 0);
+            if (!active) stopSelf();
+            else if (receiving && peer != null && peer.connected && !peer.closed
+                    && peer.mix.id == intent.getIntExtra("source", -1)) {
+                if (key == '?' && peer.adb != null && !peer.mix.loading) {
+                    peer.mix.loading = true;
+                    new Thread(() -> {
+                        try { peer.mix.info = NowPlaying.read(this, peer.adb); }
+                        finally { peer.mix.loading = false; }
+                    }, "source-details").start();
+                } else if (AudioControl.mediaKey(key) != 0 && (peer.adb != null || peer.mix.remote)) {
+                    controls.execute(() -> { if (!peer.closed) peer.send(key); });
+                }
+            }
             return START_NOT_STICKY;
         }
         if ("route".equals(action)) {
@@ -563,7 +596,7 @@ public final class DirectAudioService extends Service {
             peer.connected = true;
             if (receiving) {
                 long now = SystemClock.elapsedRealtime();
-                if (!paused && option("startupSync", false)) peer.startupUntil = now + 30000;
+                if (!paused && option("startupSync", true)) peer.startupUntil = now + 30000;
                 if (peer.adb != null) {
                     peer.recovery.resume(now);
                     main.postDelayed(() -> checkAdb(peer), 1000);
@@ -619,7 +652,7 @@ public final class DirectAudioService extends Service {
                     announce();
                 }
             });
-            try (Socket client = endpoint.accept()) {
+            try (Socket client = endpoint.accept(option("remoteMedia", false))) {
                 peer.connection = client;
                 if (stopped || peer.closed) return;
                 if (saved != null && AudioPair.expiry(this, true) == 0) throw new IOException("Expired");
@@ -768,7 +801,7 @@ public final class DirectAudioService extends Service {
             client.connect(new InetSocketAddress(invite.address, invite.port), 4000);
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);
-            AudioControl.offer(client);
+            AudioControl.offer(client, true);
             client.startHandshake();
             if (invite.bridge) client.setSoTimeout(25000);
             if (reconnect && AudioPair.expiry(this, false) == 0) throw new IOException("Expired");
@@ -797,6 +830,7 @@ public final class DirectAudioService extends Service {
             }
             if (response != 0x50434d31) throw new IOException("Invalid format");
             if (invite.bridge) client.setSoTimeout(6000);
+            peer.mix.remote = AudioControl.remote(client);
             playPcm(peer, input);
         }
     }
@@ -924,7 +958,7 @@ public final class DirectAudioService extends Service {
                             || revision != peer.revision || selected != mode || sync != autoSync
                             || epoch != publishedEpoch || peer.startupUntil <= SystemClock.elapsedRealtime()) return;
                     peer.startupUntil = 0;
-                    if (decision == AudioRecovery.Startup.Decision.SYNC && option("startupSync", false)
+                    if (decision == AudioRecovery.Startup.Decision.SYNC && option("startupSync", true)
                             && peer.queue.depth() * 128 / 48 >= target + 120) {
                         restart(peer.index, false, true);
                         temporaryNotice("Synced source " + (peer.index + 1) + " after connecting.");

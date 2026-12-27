@@ -29,6 +29,36 @@ class CompanionTests(unittest.TestCase):
 
         self.assertEqual(topics("brief.tsv", 2), topics("help.tsv", 3))
 
+    def test_echo_override_is_one_use_and_bound_to_the_invocation(self):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"XDG_RUNTIME_DIR": root, "INVOCATION_ID": "abc"}):
+            folder = Path(root) / "cpyshare-control-companion"
+            folder.mkdir()
+            with patch.object(bridge, "LINK_STATE", folder / "link.json"), patch.object(bridge, "service") as service:
+                service.side_effect = lambda *args: self.assertTrue(AUDIO["echo_override"]())
+                bridge.start_audio(True)
+                self.assertTrue(bridge.echo_disabled({"InvocationID": "abc"}))
+                self.assertFalse(bridge.echo_disabled({"InvocationID": "def"}))
+                self.assertFalse(AUDIO["echo_override"]())
+                (folder / "echo-request").write_text("0")
+                self.assertFalse(AUDIO["echo_override"]())
+                service.side_effect = lambda *args: self.assertFalse(AUDIO["echo_override"]())
+                bridge.start_audio(False)
+                self.assertFalse((folder / "echo-request").exists())
+
+    def test_pc_launch_only_targets_the_verified_device(self):
+        with patch.object(bridge, "verified_link", return_value="verified") as verified, \
+                patch.object(os, "access", return_value=True), patch.object(bridge, "start_audio") as start, \
+                patch.object(bridge, "run") as run, patch.object(bridge, "inspect"):
+            bridge.control("start", "tablet")
+            verified.assert_called_once_with("tablet")
+            start.assert_called_once_with(False)
+            run.assert_called_once_with("adb", "-s", "verified", "shell", "am", "start", "-n",
+                                        bridge.COMPONENT, "--ez", "pcControls", "true", timeout=5)
+            run.reset_mock()
+            bridge.control("start-override", "tablet", from_android=True)
+            start.assert_called_with(True)
+            run.assert_not_called()
+
     def test_one_time_expiring_code(self):
         pair = bridge.Pairing()
         self.assertFalse(pair.accepts("invalid"))
@@ -168,6 +198,8 @@ class CompanionTests(unittest.TestCase):
             self.assertIn("error", request("pair " + srv.auth.code))
             self.assertIn("error", request(token + " confirm.shell"))
             self.assertIn("confirm", request(token + " share.on"))
+            self.assertIn("confirm", request(token + " share.override"))
+            self.assertTrue(request("wrong confirm.share.override")["expired"])
             run.assert_not_called()
             run.return_value = '{"confirm": "Reopen video?"}'
             self.assertIn("confirm", request(token + " cursor.off"))

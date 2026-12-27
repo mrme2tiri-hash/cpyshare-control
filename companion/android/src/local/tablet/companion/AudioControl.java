@@ -12,23 +12,46 @@ import java.io.*;
 final class AudioControl {
     private static final String PROTOCOL = "cpyshare-media/1";
 
-    static void offer(SSLSocket socket) {
+    private static final String REMOTE = "cpyshare-media/2";
+
+    static boolean remote(SSLSocket socket) {
+        try { return REMOTE.equals(socket.getApplicationProtocol()); }
+        catch (UnsupportedOperationException ignored) { return false; }
+    }
+
+    static void offer(SSLSocket socket, boolean remote) {
         try {
             SSLParameters params = socket.getSSLParameters();
-            params.setApplicationProtocols(new String[]{PROTOCOL});
+            params.setApplicationProtocols(remote ? new String[]{REMOTE, PROTOCOL} : new String[]{PROTOCOL});
             socket.setSSLParameters(params);
         } catch (UnsupportedOperationException ignored) { }
     }
 
     static boolean supported(SSLSocket socket) {
-        try { return PROTOCOL.equals(socket.getApplicationProtocol()); }
+        try { return remote(socket) || PROTOCOL.equals(socket.getApplicationProtocol()); }
         catch (UnsupportedOperationException ignored) { return false; }
     }
 
+    // Manual transport keys are distinct from interruption P/G/S messages.
+    static int mediaKey(int command) {
+        switch (command) {
+            case 'p': return KeyEvent.KEYCODE_MEDIA_PLAY;
+            case 's': return KeyEvent.KEYCODE_MEDIA_PAUSE;
+            case 'b': return KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+            case 'n': return KeyEvent.KEYCODE_MEDIA_NEXT;
+            case 'r': return KeyEvent.KEYCODE_MEDIA_REWIND;
+            case 'f': return KeyEvent.KEYCODE_MEDIA_FAST_FORWARD;
+            default: return 0;
+        }
+    }
+
     static void dispatch(Context context, boolean play) {
+        dispatch(context, play ? KeyEvent.KEYCODE_MEDIA_PLAY : KeyEvent.KEYCODE_MEDIA_PAUSE);
+    }
+
+    static void dispatch(Context context, int key) {
         try {
             AudioManager audio = context.getSystemService(AudioManager.class);
-            int key = play ? KeyEvent.KEYCODE_MEDIA_PLAY : KeyEvent.KEYCODE_MEDIA_PAUSE;
             audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key));
             audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
         } catch (RuntimeException unavailable) { }

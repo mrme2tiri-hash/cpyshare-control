@@ -33,17 +33,37 @@ public final class DirectAudioActivity extends Activity {
     private final Button[] codec = new Button[2];
     private final Button[] disconnect = new Button[2];
     private LinearLayout tabs, bridgeSection, codecs, peers;
-    private LinearLayout mixer;
+    private LinearLayout mixer, synchronization;
     private final SourceRow[] sources = new SourceRow[2];
 
     private final class SourceRow {
         final LinearLayout body;
         final TextView name;
         final SeekBar volume;
-        final Button mute, speakers;
+        final Button mute, speakers, expand, details;
+        final LinearLayout media;
+        final TextView track;
+        final ImageView artwork;
+        NowPlaying last;
+        final int slot;
+
+        void sendKey(int key) {
+            if (mix != null && DirectAudioService.active)
+                startService(new Intent(DirectAudioActivity.this, DirectAudioService.class)
+                        .setAction("media").putExtra("slot", slot).putExtra("source", mix.id).putExtra("key", key));
+        }
+
+        void key(LinearLayout row, String title, int key) {
+            Button control = button(row, title, false, v -> sendKey(key));
+            control.setPadding(dp(3), 0, dp(3), 0);
+            control.setSingleLine(true);
+            control.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            control.setContentDescription(title + " · Source " + (slot + 1));
+        }
         DirectAudioService.Mix mix;
 
         SourceRow(int index) {
+            slot = index;
             body = box(mixer, false);
             name = text(body, "", 15, ink);
             volume = new SeekBar(DirectAudioActivity.this);
@@ -57,6 +77,35 @@ public final class DirectAudioActivity extends Activity {
                 }
             });
             speakers = button(actions, "Speakers", false, v -> route(index, mix));
+            media = box(null, false);
+            media.setVisibility(View.GONE);
+            expand = button(body, "Source media controls", false, v -> {
+                boolean show = media.getVisibility() != View.VISIBLE;
+                media.setVisibility(show ? View.VISIBLE : View.GONE);
+                ((Button)v).setText(show ? "Hide media controls" : "Source media controls");
+                if (show && mix != null && mix.direct) sendKey('?');
+            });
+            body.addView(media, -1, -2);
+            heading(media, "Sharing device", "media");
+            LinearLayout now = box(media, true);
+            artwork = new ImageView(DirectAudioActivity.this);
+            artwork.setVisibility(View.GONE);
+            now.addView(artwork, dp(60), dp(60));
+            track = text(now, "", 14, muted);
+            track.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            track.setPadding(dp(6), dp(4), 0, dp(6));
+            LinearLayout play = box(media, true);
+            key(play, "Play", 'p');
+            key(play, "Pause", 's');
+            LinearLayout skip = box(media, true);
+            skip.setPadding(0, dp(6), 0, 0);
+            key(skip, "Previous", 'b');
+            key(skip, "Next", 'n');
+            LinearLayout seek = box(media, true);
+            seek.setPadding(0, dp(6), 0, 0);
+            key(seek, "Rewind", 'r');
+            key(seek, "Fast-forward", 'f');
+            details = button(media, "Refresh media info", false, v -> sendKey('?'));
             volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onStartTrackingTouch(SeekBar bar) {}
                 public void onStopTrackingTouch(SeekBar bar) {}
@@ -70,9 +119,29 @@ public final class DirectAudioActivity extends Activity {
         }
 
         void update(int index, DirectAudioService.Mix current) {
+            if (current != mix) {
+                media.setVisibility(View.GONE);
+                caption(expand, "Source media controls");
+                artwork.setVisibility(View.GONE);
+                artwork.setImageBitmap(null);
+                last = null;
+            }
             mix = current;
             body.setVisibility(mix == null ? View.GONE : View.VISIBLE);
             if (mix == null) return;
+            expand.setVisibility(mix.direct || mix.remote ? View.VISIBLE : View.GONE);
+            details.setVisibility(mix.direct ? View.VISIBLE : View.GONE);
+            if (media.getVisibility() == View.VISIBLE) {
+                NowPlaying info = mix.info;
+                details.setEnabled(!mix.loading);
+                track.setText(!mix.direct ? "Commands affect the sharing device."
+                        : mix.loading ? "Reading media info…" : info == null ? "" : info.caption);
+                if (last != info) {
+                    last = info;
+                    artwork.setImageBitmap(info == null ? null : info.art);
+                    artwork.setVisibility(info != null && info.art != null ? View.VISIBLE : View.GONE);
+                }
+            }
             String source = "Source " + (index + 1) + " · " + mix.name;
             name.setText(source + " · " + mix.level + "%" + (mix.muted ? " · Muted" : ""));
             volume.setContentDescription(source + " volume");
@@ -83,12 +152,22 @@ public final class DirectAudioActivity extends Activity {
         }
     }
 
+    private AppDialog speakerDialog(String title) {
+        AppDialog dialog = new AppDialog(this);
+        LinearLayout header = box(null, false);
+        header.setPadding(dp(20), dp(14), dp(20), dp(6));
+        text(header, title, 19, ink);
+        text(header, "Some apps restrict audio duplication. If sound is missing, choose This device only.", 14, muted);
+        dialog.setCustomTitle(header);
+        return dialog;
+    }
+
     private void route(int index, DirectAudioService.Mix mix) {
         if (mix == null) return;
         String both = "This device + sharing device (Android 13+)";
         String[] choices = mix.bridge ? new String[]{"This device only", "This device + PC", both, both + " + PC"}
                 : new String[]{"This device only", both};
-        new AppDialog(this).setTitle("Speakers · Reconnect source " + (index + 1) + "?")
+        speakerDialog("Speakers · Reconnect source " + (index + 1) + "?")
                 .setSingleChoiceItems(choices, mix.bridge ? mix.route : mix.route / 2, (dialog, i) -> {
                     dialog.dismiss();
                     if (DirectAudioService.mixes[index] == mix && DirectAudioService.active)
@@ -362,15 +441,17 @@ public final class DirectAudioActivity extends Activity {
         });
         syncRow.addView(sync, new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, syncRow, "sync", accent);
+        LinearLayout startup = box(settings, true);
+        option(startup, "Sync once after connecting", "startupSync", true);
+        Help.question(this, startup, "startupSync", accent);
         heading(settings, "Interruptions & recovery", "interrupt");
         option(settings, "Pause source when interrupted", "interrupt", true);
         option(settings, "Pause source on Stop", "pauseStop", true);
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
+        option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);
-        option(settings, "Sync once after connecting", "startupSync", false);
-        text(settings, "Skips excess queued audio once after playback stabilizes. Also applies after codec changes.", 14, muted);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);
@@ -555,14 +636,16 @@ public final class DirectAudioActivity extends Activity {
         more.setPadding(0, dp(6), 0, 0);
         cinema = button(more, "Cinema", false, v -> choose(QualityPcm.Mode.CINEMA));
         stability = button(more, "Stability", false, v -> choose(QualityPcm.Mode.STABILITY));
-        info = text(receiver, "", 14, muted);
-        choose(DirectAudioService.savedMode(prefs));
         channel = button(receiver, "", false, v -> new AppDialog(this)
                 .setTitle("Listen through both speakers")
                 .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
                 .setNegativeButton("Cancel", null).show());
         selectChannel(prefs.getInt("channels", ListeningPcm.STEREO));
-        syncNow = button(receiver, "Sync now", false, v -> {
+        info = text(receiver, "", 14, muted);
+        choose(DirectAudioService.savedMode(prefs));
+        synchronization = box(receiver, false);
+        heading(synchronization, "Synchronization", "syncNow");
+        syncNow = button(synchronization, "Sync now", false, v -> {
             int live = DirectAudioService.ready;
             if (live == 3) {
                 new AppDialog(this).setTitle("Clear queued audio for which source?")
@@ -614,8 +697,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void bridgeChoice(String code, boolean enroll) {
-        new AppDialog(this)
-                .setTitle(enroll ? "Save this PC bridge until revoked?" : "PC audio bridge")
+        speakerDialog(enroll ? "Save this PC bridge until revoked?" : "PC audio bridge")
                 .setItems(new String[]{"This device only", "This device + PC speakers",
                         "This device + sharing device (Android 13+)", "This device + sharing device (Android 13+) + PC"}, (dialog, index) -> {
                     boolean pc = (index & 1) != 0, tvAudio = index >= 2;
@@ -649,7 +731,9 @@ public final class DirectAudioActivity extends Activity {
         check.setChecked(prefs.getBoolean(key, fallback));
         check.setMinHeight(dp(48));
         check.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(key, on).apply());
-        parent.addView(check, -1, -2);
+        if (parent.getOrientation() == LinearLayout.HORIZONTAL)
+            parent.addView(check, new LinearLayout.LayoutParams(0, -2, 1));
+        else parent.addView(check, -1, -2);
     }
 
     private void restart(boolean details) {
@@ -734,7 +818,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void localAdb() {
-        SharingDevices.show(this, prefs, (ip, port) -> new AdbSetup(this, ip, port, this::start));
+        SharingDevices.show(this, prefs, (ip, port, legacy) -> new AdbSetup(this, ip, port, legacy, this::start));
     }
 
     private void localAdb(String addressText) {
@@ -940,7 +1024,7 @@ public final class DirectAudioActivity extends Activity {
             if (!hint.contentEquals(invitation.getHint())) invitation.setHint(hint);
             diagnostics.setVisibility(active && live != 0 ? View.VISIBLE : View.GONE);
             boolean remembered = (!active || adding) && SavedBridge.exists(DirectAudioActivity.this);
-            syncNow.setVisibility(listening && live != 0 && !DirectAudioService.paused ? View.VISIBLE : View.GONE);
+            synchronization.setVisibility(listening && live != 0 && !DirectAudioService.paused ? View.VISIBLE : View.GONE);
             codecs.setVisibility(listening && (live & DirectAudioService.adbSources) != 0
                     ? View.VISIBLE : View.GONE);
             peers.setVisibility(active && mask == 3 ? View.VISIBLE : View.GONE);

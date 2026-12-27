@@ -26,7 +26,10 @@ echo "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536  android/
 mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work/classes" "$work/dex"
+mkdir "$work/classes" "$work/dex" "$work/media" "$work/assets"
+javac -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/media" android/media/MediaSnapshot.java
+"$tools/d8" --min-api 29 --lib "$platform" --output "$work/media" "$work/media/MediaSnapshot.class"
+(cd "$work/media" && zip -q ../assets/media.jar classes.dex)
 wireless=../third_party/wireless
 (cd "$wireless" && sha256sum -c SHA256SUMS)
 deps=("$zxing" "$adb" "$wireless"/bcprov-jdk15to18-1.83.jar)
@@ -43,7 +46,7 @@ javac -classpath "$classpath" -encoding UTF-8 -source 8 -target 8 -Xlint:-option
 classes=("$work"/classes/local/tablet/companion/*.class "$work"/classes/io/github/muntashirakon/adb/*.class)
 "$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "${deps[@]}"
 "$tools/aapt2" compile --dir android/res -o "$work/res.zip"
-"$tools/aapt2" link "$work/res.zip" -A android/assets -I "$platform" --manifest "$manifest" -o "$work/base.apk"
+"$tools/aapt2" link "$work/res.zip" -A android/assets -A "$work/assets" -I "$platform" --manifest "$manifest" -o "$work/base.apk"
 zip -qj "$work/base.apk" "$work"/dex/classes*.dex ../LICENSE ../NOTICE ../third_party/adblib-LICENSE ../third_party/scrcpy-LICENSE \
     "$wireless"/{GPL-3,LGPL-3,bcprov-LICENSE,boringssl-LICENSE,conscrypt-NOTICE}
 (cd "$work" && zip -q base.apk lib/*/*.so)

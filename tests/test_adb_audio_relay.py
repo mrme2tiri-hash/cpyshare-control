@@ -61,6 +61,48 @@ class TestRelay(unittest.TestCase):
                              [("adb", "-s", "tv", "shell", "input", "keyevent", key)
                               for key in ("127", "126", "127")])
 
+    def test_negotiates_controls_with_new_and_old_listeners(self):
+        import socket
+        import ssl
+        from concurrent.futures import ThreadPoolExecutor
+
+        tls, _, material = relay.connect.credentials()
+        for protocols in ([relay.REMOTE_PROTOCOL, relay.MEDIA_PROTOCOL], [relay.MEDIA_PROTOCOL], []):
+            client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            client.check_hostname = False
+            client.load_verify_locations(cadata=material["cert"])
+            client.set_alpn_protocols(protocols)
+            with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
+                listener.bind(("127.0.0.1", 0))
+                listener.listen()
+                result = pool.submit(relay.accept, listener, tls, "test")
+                with socket.create_connection(listener.getsockname(), timeout=4) as raw, client.wrap_socket(raw) as sock:
+                    sock.sendall(b"cpy1 test\n")
+                    with result.result(timeout=4) as peer:
+                        self.assertEqual(protocols[0] if protocols else None, peer.selected_alpn_protocol())
+                        peer.sendall(b"PCM1")
+                        self.assertEqual(b"PCM1", relay.connect.receive(sock, 4))
+
+    def test_source_controls_require_negotiation_and_preserve_order(self):
+        client = Mock()
+        client.selected_alpn_protocol.return_value = relay.MEDIA_PROTOCOL
+        client.recv.return_value = b"p"
+        with self.assertRaises(ConnectionError):
+            relay.MediaControl(client, "tv").poll()
+        client.selected_alpn_protocol.return_value = relay.REMOTE_PROTOCOL
+        client.recv.side_effect = [b"p", b"s", b"x"]
+        with patch.object(relay.connect, "run") as run, patch.object(relay.time, "monotonic", side_effect=[1, 2]):
+            controls = relay.MediaControl(client, "tv")
+            try:
+                controls.poll()
+                controls.poll()
+                with self.assertRaises(ConnectionError):
+                    controls.poll()
+                controls.worker.shutdown()
+            finally:
+                controls.close()
+            self.assertEqual([call.args[-1] for call in run.call_args_list], ["126", "127"])
+
     def test_restart_retains_one_pcm_header(self):
         client = Mock()
         client.selected_alpn_protocol.return_value = None

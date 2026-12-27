@@ -171,6 +171,22 @@ def capture_environment():
     return env
 
 
+def echo_override():
+    folder = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/" + str(os.getuid()))) / "cpyshare-control-companion"
+    marker = folder / "echo-off"
+    request = folder / "echo-request"
+    try:
+        marker.unlink(missing_ok=True)
+        expires = float(request.read_text())
+        request.unlink()
+        if 0 < expires - time.monotonic() <= 20 and os.environ.get("INVOCATION_ID"):
+            marker.write_text(os.environ["INVOCATION_ID"])
+            return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
 def serve():
     host = HOST
     if not os.access(SERVER, os.X_OK):
@@ -207,7 +223,9 @@ def serve():
             time.sleep(0.1)
         if stopping:
             return
-        check_route(sink)
+        override = echo_override()
+        if not override:
+            check_route(sink)
         serial = str(sink.get("properties", {}).get("object.serial", ""))
         if not serial.isdecimal():
             raise RuntimeError("This output requires PipeWire with pipewire-pulse.")
@@ -230,7 +248,8 @@ def serve():
             current = owned_sink(module)
             if not current or str(current.get("properties", {}).get("object.serial")) != serial:
                 raise RuntimeError("cpyshare Speakers was disconnected.")
-            check_route(current)
+            if not override:
+                check_route(current)
             time.sleep(0.8)
     finally:
         if child is not None and child.poll() is None:

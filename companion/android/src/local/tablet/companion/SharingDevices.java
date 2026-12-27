@@ -37,12 +37,12 @@ final class SharingDevices {
         edit.apply();
     }
 
-    interface Select { void open(String ip, int port); }
+    interface Select { void open(String ip, int port, boolean legacy); }
 
     static void show(Activity a, SharedPreferences prefs, Select select) {
         migrate(prefs);
         List<String> addresses = new ArrayList<>(saved(prefs));
-        if (addresses.isEmpty()) { select.open("", 0); return; }
+        if (addresses.isEmpty()) { select.open("", 0, false); return; }
         List<String> rows = new ArrayList<>();
         for (String ip : addresses) {
             String name = prefs.getString(key(ip) + "Name", "");
@@ -52,7 +52,7 @@ final class SharingDevices {
         }
         rows.add("Add sharing device");
         new AppDialog(a).setTitle("Sharing devices").setItems(rows.toArray(new String[0]),
-                (d, i) -> select.open(i == addresses.size() ? "" : addresses.get(i), 0))
+                (d, i) -> select.open(i == addresses.size() ? "" : addresses.get(i), 0, false))
                 .setPositiveButton("Find nearby", (d, i) -> new Scan(a, select).start())
                 .setNegativeButton("Cancel", null).show();
     }
@@ -108,9 +108,32 @@ final class SharingDevices {
             AppDialog results = new AppDialog(owner);
             results.setTitle("Nearby sharing devices");
             if (ips.isEmpty()) results.setMessage("No other sharing devices found. Check Wireless debugging and Wi-Fi, or enter the address manually.");
-            else results.setItems(rows.toArray(new String[0]), (d,i) -> select.open(ips.get(i), found.get(ips.get(i))));
-            results.setPositiveButton("Enter manually", (d,i) -> select.open("", 0))
+            else results.setItems(rows.toArray(new String[0]), (d,i) -> choose(ips.get(i), found.get(ips.get(i))));
+            results.setPositiveButton("Enter manually", (d,i) -> select.open("", 0, false))
                     .setNegativeButton("Close", null).show();
+        }
+
+        private void choose(String ip, int port) {
+            new AppDialog(owner).setTitle(ip).setItems(new String[]{
+                    "Wireless debugging · " + port + " · Encrypted",
+                    "Try legacy ADB · 5555 · Unencrypted"}, (d, index) -> {
+                if (index == 0) { select.open(ip, port, false); return; }
+                AlertDialog checking = new AppDialog(owner).setTitle("Checking legacy port 5555")
+                        .setMessage("Checking reachability only. Use legacy ADB only on a trusted network.")
+                        .setNegativeButton("Cancel", null).show();
+                new Thread(() -> {
+                    boolean reachable = LocalAdb.available(ip);
+                    ui.post(() -> {
+                        if (!checking.isShowing() || owner.isFinishing() || owner.isDestroyed()) return;
+                        checking.dismiss();
+                        if (reachable) select.open(ip, port, true);
+                        else new AppDialog(owner).setTitle("Port 5555 is unreachable")
+                                .setMessage("Check the sharing device or use encrypted Wireless debugging.")
+                                .setPositiveButton("Wireless debugging", (v,i) -> select.open(ip, port, false))
+                                .setNegativeButton("Cancel", null).show();
+                    });
+                }, "legacy-port-check").start();
+            }).setNegativeButton("Cancel", null).show();
         }
 
         public void onServiceFound(NsdServiceInfo info) {

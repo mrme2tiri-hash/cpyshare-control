@@ -96,13 +96,15 @@ final class AudioServer implements Closeable {
         }
     }
 
-    Socket accept() throws IOException {
+    Socket accept() throws IOException { return accept(false); }
+
+    Socket accept(boolean remote) throws IOException {
         for (int tries = 0; tries < 5 && System.nanoTime() < deadline; tries++) {
             listener.setSoTimeout((int)Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
             Socket socket = listener.accept();
             peer = socket;
             try {
-                AudioControl.offer((SSLSocket)socket);
+                AudioControl.offer((SSLSocket)socket, remote);
                 socket.setSoTimeout(3500);
                 socket.setTcpNoDelay(true);
                 byte[] answer = new byte[expected.length];

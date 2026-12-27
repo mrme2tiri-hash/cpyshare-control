@@ -86,6 +86,53 @@ public class UnifiedTest {
         }
     }
 
+    @Test public void mediaControlsTargetOnlyTheSelectedSource() throws Exception {
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY, AudioControl.mediaKey('p'));
+        assertEquals(KeyEvent.KEYCODE_MEDIA_PAUSE, AudioControl.mediaKey('s'));
+        assertEquals(0, AudioControl.mediaKey('P'));
+        assertEquals("Title\nArtist\n1:02 / 4:32", NowPlaying.parse(new org.json.JSONObject()
+                .put("title", "Title").put("artist", "Artist").put("position", 62000).put("duration", 272000)).caption);
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioService.Mix a = new DirectAudioService.Mix(), b = new DirectAudioService.Mix();
+            b.remote = true;
+            DirectAudioService.mixes[0] = a;
+            DirectAudioService.mixes[1] = b;
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.occupied = DirectAudioService.ready = 3;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            View root = screen.get().findViewById(android.R.id.content);
+            find(root, "Source media controls").performClick();
+            View play = find(root, "Play");
+            assertNotNull(play);
+            play.performClick();
+            find((View)play.getParent(), "Pause").performClick();
+            for (int key : new int[]{'p', 's'}) {
+                Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+                assertEquals("media", request.getAction());
+                assertEquals(1, request.getIntExtra("slot", -1));
+                assertEquals(b.id, request.getIntExtra("source", -1));
+                assertEquals(key, request.getIntExtra("key", -1));
+            }
+        } finally {
+            DirectAudioService.mixes[0] = DirectAudioService.mixes[1] = null;
+            DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+        }
+    }
+
+    @Test public void discoveredLegacyChoiceKeepsWirelessPortSeparate() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            new AdbSetup(screen.get(), "192.168.10.5", 36543, true, i -> fail());
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View form = dialog.getWindow().getDecorView();
+            assertTrue(((RadioButton)find(form, "Legacy ADB · unencrypted")).isChecked());
+            assertNotNull(find(form, "5555"));
+            find(form, "Wireless debugging · encrypted").performClick();
+            assertNotNull(find(form, "36543"));
+            dialog.dismiss();
+        }
+    }
+
     @Test public void wirelessAndLegacyInputsAreDistinct() throws Exception {
         assertTrue(WirelessAdb.validCode("012345"));
         for (String invalid : new String[]{"12345", "1234567", "12 345", "12345x"})
@@ -413,9 +460,9 @@ public class UnifiedTest {
             assertFalse(((CheckBox)find(root, "Switch to PCM if Opus fails")).isChecked());
             assertTrue(((CheckBox)find(root, "Reconnect stalled ADB audio")).isChecked());
             CheckBox startup = (CheckBox)find(root, "Sync once after connecting");
-            assertFalse(startup.isChecked());
+            assertTrue(startup.isChecked());
             startup.performClick();
-            assertTrue(view.getSharedPreferences("direct", 0).getBoolean("startupSync", false));
+            assertFalse(view.getSharedPreferences("direct", 0).getBoolean("startupSync", true));
             assertFalse(sync.isChecked());
             DirectAudioService.active = DirectAudioService.receiving = true;
             DirectAudioService.occupied = DirectAudioService.ready = 3;

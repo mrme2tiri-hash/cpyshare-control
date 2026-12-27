@@ -39,9 +39,9 @@ final class LocalAdb {
                 .put(tag.getBytes(StandardCharsets.US_ASCII)).putInt(value).array();
     }
 
-    private static void upload(Context c, AdbConnection adb, String path) throws Exception {
+    static void upload(Context c, AdbConnection adb, String path, String asset) throws Exception {
         try (AdbStream sync = adb.open("sync:");
-             InputStream jar = c.getAssets().open("scrcpy-server.jar")) {
+             InputStream jar = c.getAssets().open(asset)) {
             byte[] name = (path + ",33152").getBytes(StandardCharsets.US_ASCII);
             sync.write(header("SEND", name.length));
             sync.write(name);
@@ -110,8 +110,10 @@ final class LocalAdb {
         };
     }
 
-    static void media(AdbConnection adb, boolean play) throws Exception {
-        try (AdbStream key = adb.open("shell:input keyevent " + (play ? 126 : 127))) {
+    static void media(AdbConnection adb, int command) throws Exception {
+        int code = command == 'G' ? 126 : command == 'S' || command == 'P' ? 127 : AudioControl.mediaKey(command);
+        if (code == 0) return;
+        try (AdbStream key = adb.open("shell:input keyevent " + code)) {
             try { key.read(); } catch (IOException closed) { }
         }
     }
@@ -184,7 +186,7 @@ final class LocalAdb {
             }
             String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
             String path = "/data/local/tmp/cpyshare-" + id + ".jar";
-            upload(c, adb, path);
+            upload(c, adb, path, "scrcpy-server.jar");
             // Bind cleanup to this one child, including when ADB hangs up while
             // the sharing device is silent. Never stop other scrcpy sessions.
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "

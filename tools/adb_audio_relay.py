@@ -5,6 +5,7 @@ import base64
 import json
 import threading
 import contextlib
+from concurrent.futures import ThreadPoolExecutor
 import hmac
 import ipaddress
 import os
@@ -32,6 +33,8 @@ else:
 RESTART = threading.Event()
 STOP = threading.Event()
 MEDIA_PROTOCOL = "cpyshare-media/1"
+REMOTE_PROTOCOL = "cpyshare-media/2"
+MEDIA_KEYS = {b"p": "126", b"s": "127", b"b": "88", b"n": "87", b"r": "89", b"f": "90"}
 
 
 def media_key(serial, play=False):
@@ -40,19 +43,43 @@ def media_key(serial, play=False):
 
 
 class MediaControl:
-    """Only negotiated, authenticated audio clients can pause or resume this source."""
+    """Only negotiated, authenticated clients can control this source."""
 
     def __init__(self, client, serial):
         self.client = client
         self.serial = serial
-        self.enabled = client.selected_alpn_protocol() == MEDIA_PROTOCOL
+        protocol = client.selected_alpn_protocol()
+        self.remote = protocol == REMOTE_PROTOCOL
+        self.enabled = self.remote or protocol == MEDIA_PROTOCOL
         self.paused = False
         self.next_key = 0
+        self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="source-media") if self.remote else None
+        self.capacity = threading.BoundedSemaphore(2)
+
+    def close(self):
+        if self.worker:
+            self.worker.shutdown(cancel_futures=True)
+
+    def dispatch(self, code):
+        try:
+            with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
+                connect.run("adb", "-s", self.serial, "shell", "input", "keyevent", code, timeout=2)
+        finally:
+            self.capacity.release()
 
     def poll(self):
         if not self.enabled or not (self.client.pending() or select.select([self.client], [], [], 0)[0]):
             return
         command = self.client.recv(1)
+        if self.remote and command in MEDIA_KEYS:
+            now = time.monotonic()
+            # Keep slow ADB commands off the PCM forwarding loop.
+            if now >= self.next_key and self.capacity.acquire(blocking=False):
+                self.next_key = now + 0.1
+                if command in (b"p", b"s"):
+                    self.paused = False
+                self.worker.submit(self.dispatch, MEDIA_KEYS[command])
+            return
         if command not in (b"P", b"S", b"G"):
             raise ConnectionError("Listener disconnected.")
         now = time.monotonic()
@@ -139,7 +166,11 @@ def stop(proc):
 
 
 def relay(client, serial, executable, also_pc=False, duplicate=False):
-    controls = MediaControl(client, serial)
+    with contextlib.closing(MediaControl(client, serial)) as controls:
+        forward(client, serial, executable, also_pc, duplicate, controls)
+
+
+def forward(client, serial, executable, also_pc, duplicate, controls):
     first = True
     while True:
         RESTART.clear()
@@ -178,7 +209,7 @@ def capture(executable, serial, also_pc, duplicate, idle):
 
 
 def accept(listener, tls, secret):
-    tls.set_alpn_protocols([MEDIA_PROTOCOL])
+    tls.set_alpn_protocols([REMOTE_PROTOCOL, MEDIA_PROTOCOL])
     proof = ("cpy1 " + secret + "\n").encode("ascii")
     deadline = time.monotonic() + 120
     for _ in range(5):
