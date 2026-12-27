@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hmac
 import ipaddress
 import os
+import re
 from pathlib import Path
 import secrets
 import select
@@ -34,12 +35,52 @@ RESTART = threading.Event()
 STOP = threading.Event()
 MEDIA_PROTOCOL = "cpyshare-media/1"
 REMOTE_PROTOCOL = "cpyshare-media/2"
+DETAIL_PROTOCOL = "cpyshare-media/3"
 MEDIA_KEYS = {b"p": "126", b"s": "127", b"b": "88", b"n": "87", b"r": "89", b"f": "90"}
 
 
 def media_key(serial, play=False):
     with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
         connect.run("adb", "-s", serial, "shell", "input", "keyevent", "126" if play else "127", timeout=2)
+
+
+def media_details(serial):
+    """Send only the current player fields. The full report may include private history and extras."""
+    try:
+        report = connect.run("adb", "-s", serial, "shell",
+                             "dumpsys -t 3 media_session; echo uptime=$(cut -d' ' -f1 /proc/uptime)", timeout=4)
+    except (OSError, RuntimeError, subprocess.SubprocessError, UnicodeError):
+        return b'{"error":"bridge"}'
+    if "Permission Denial" in report or "Permission denied" in report:
+        return b'{"dump":"Permission Denial"}'
+    best, priority = [], -1
+    for section in re.split(r"(?m)^[ \t]*package(?:Name)?=", report)[1:]:
+        package = re.match(r"[\w.]+", section)
+        if not package or package[0] == "local.tablet.companion" or "active=false" in section:
+            continue
+        fields = ["package=" + package[0][:256]]
+        rank = -1
+        for line in section.splitlines():
+            line = line.strip()
+            if line.startswith("state=PlaybackState"):
+                values = {}
+                for key, value in re.findall(r"\b(state|position|updated|speed)=(?:[A-Z_]+\()?(-?[0-9.]+)", line):
+                    values.setdefault(key, value[:24])
+                fields.append("state=PlaybackState " + ", ".join(k + "=" + v for k, v in values.items()))
+                rank = {"3": 4, "6": 3, "2": 2}.get(values.get("state"), 1)
+            elif line.startswith("metadata:") and "description=" in line:
+                details = line.split("description=", 1)[1].split(", ", 2)
+                fields.append("metadata: description=" + ", ".join(details[:2])[:512])
+                rank = max(0, rank)
+            elif re.fullmatch(r"duration=-?[0-9]+", line):
+                fields.append(line[:32])
+        if rank > priority:
+            priority, best = rank, fields
+    clock = re.search(r"(?m)^uptime=([0-9.]+)$", report)
+    if clock:
+        best.append(clock[0])
+    data = json.dumps({"dump": "\n".join(best)}).encode()
+    return data if len(data) <= 49152 else b'{"error":"bridge"}'
 
 
 class MediaControl:
@@ -49,7 +90,12 @@ class MediaControl:
         self.client = client
         self.serial = serial
         protocol = client.selected_alpn_protocol()
-        self.remote = protocol == REMOTE_PROTOCOL
+        self.details = protocol == DETAIL_PROTOCOL
+        self.remote = self.details or protocol == REMOTE_PROTOCOL
+        self.reader = ThreadPoolExecutor(max_workers=1, thread_name_prefix="media-info") if self.details else None
+        self.pending = None
+        self.next_read = 0
+        self.refresh = False
         self.enabled = self.remote or protocol == MEDIA_PROTOCOL
         self.paused = False
         self.next_key = 0
@@ -57,6 +103,8 @@ class MediaControl:
         self.capacity = threading.BoundedSemaphore(2)
 
     def close(self):
+        if self.reader:
+            self.reader.shutdown(wait=False, cancel_futures=True)
         if self.worker:
             self.worker.shutdown(cancel_futures=True)
 
@@ -67,10 +115,28 @@ class MediaControl:
         finally:
             self.capacity.release()
 
+    def send_audio(self, chunk):
+        if not self.details:
+            self.client.sendall(chunk)
+            return
+        now = time.monotonic()
+        if self.pending is not None and self.pending.done():
+            data = self.pending.result()
+            self.client.sendall(struct.pack("!i", -len(data)) + data)
+            self.pending = None
+        if self.pending is None and (now >= self.next_read or self.refresh and now >= self.next_read - 2.5):
+            self.pending = self.reader.submit(media_details, self.serial)
+            self.next_read = now + 3
+            self.refresh = False
+        self.client.sendall(struct.pack("!i", len(chunk)) + chunk)
+
     def poll(self):
         if not self.enabled or not (self.client.pending() or select.select([self.client], [], [], 0)[0]):
             return
         command = self.client.recv(1)
+        if self.details and command == b"?":
+            self.refresh = True
+            return
         if self.remote and command in MEDIA_KEYS:
             now = time.monotonic()
             # Keep slow ADB commands off the PCM forwarding loop.
@@ -182,7 +248,7 @@ def forward(client, serial, executable, also_pc, duplicate, controls):
                 first = False
                 print("Sending stereo audio.", flush=True)
             controls.poll()
-            client.sendall(chunk)
+            controls.send_audio(chunk)
         if not RESTART.is_set():
             return
         print("Playing after bridge restart.", flush=True)
@@ -209,7 +275,7 @@ def capture(executable, serial, also_pc, duplicate, idle):
 
 
 def accept(listener, tls, secret):
-    tls.set_alpn_protocols([REMOTE_PROTOCOL, MEDIA_PROTOCOL])
+    tls.set_alpn_protocols([DETAIL_PROTOCOL, REMOTE_PROTOCOL, MEDIA_PROTOCOL])
     proof = ("cpy1 " + secret + "\n").encode("ascii")
     deadline = time.monotonic() + 120
     for _ in range(5):

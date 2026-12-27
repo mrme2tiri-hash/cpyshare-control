@@ -9,13 +9,17 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Bundle;
 
-/** One Android transport for all local Direct audio tracks. No remote controls. */
+/** Source transport and independent local stream actions in one Android media session. */
 final class DirectPlayer {
-    private static final String STOP = "local.tablet.companion.STOP_DIRECT";
+    private static final String STOP = "server.stop", PAUSE = "server.pause", RESUME = "server.play";
     private static final int END = android.R.drawable.ic_menu_close_clear_cancel;
+    private static final int PLAY = android.R.drawable.ic_media_play, HOLD = android.R.drawable.ic_media_pause;
+    private static final int NEXT = android.R.drawable.ic_media_next, PREVIOUS = android.R.drawable.ic_media_previous;
     private final DirectAudioService owner;
     private final MediaSession session;
     private final PendingIntent open;
+    private DirectAudioService.Mix source;
+    private String title, artist;
 
     DirectPlayer(DirectAudioService service) {
         owner = service;
@@ -23,49 +27,99 @@ final class DirectPlayer {
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         session = new MediaSession(service, "Direct audio");
         session.setSessionActivity(open);
-        session.setMetadata(new MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, "Direct audio")
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Live Android audio")
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, -1).build());
         session.setCallback(new MediaSession.Callback() {
-            @Override public void onPlay() { owner.setPaused(false); }
-            @Override public void onPause() { owner.setPaused(true); }
-            @Override public void onStop() { owner.stopSelf(); }
+            @Override public void onPlay() {
+                if (source == null) owner.setPaused(false); else owner.sourceKey(source, 'p');
+            }
+            @Override public void onPause() {
+                if (source == null) owner.setPaused(true); else owner.sourceKey(source, 's');
+            }
+            @Override public void onSkipToPrevious() { owner.sourceKey(source, 'b'); }
+            @Override public void onSkipToNext() { owner.sourceKey(source, 'n'); }
+            @Override public void onRewind() { owner.sourceKey(source, 'r'); }
+            @Override public void onFastForward() { owner.sourceKey(source, 'f'); }
+            @Override public void onStop() { owner.stopServer(); }
             @Override public void onCustomAction(String action, Bundle extras) {
                 if (STOP.equals(action)) onStop();
+                else if (PAUSE.equals(action) || RESUME.equals(action)) owner.pauseServer(PAUSE.equals(action));
             }
         });
-        publish(false);
+        publish(null, false);
         session.setActive(true);
     }
 
-    void publish(boolean paused) {
-        PlaybackState.Builder state = new PlaybackState.Builder()
-                .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
-                        | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP)
-                .setState(paused ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_PLAYING,
-                        PlaybackState.PLAYBACK_POSITION_UNKNOWN, paused ? 0f : 1f);
-        if (Build.VERSION.SDK_INT >= 33) state.addCustomAction(STOP, "Stop audio", END);
-        session.setPlaybackState(state.build());
+    private int serverIcon(String name, int fallback) {
+        int resource = owner.getResources().getIdentifier("server_" + name, "drawable", owner.getPackageName());
+        return resource != 0 ? resource : fallback;
+    }
+
+    void publish(DirectAudioService.Mix mix, boolean paused) {
+        source = mix;
+        NowPlaying info = mix == null ? null : mix.info;
+        String label = mix == null ? "Direct audio" : "Source " + (mix.slot + 1);
+        title = info != null && !info.title.isEmpty() ? info.title
+                : info != null && !info.app.isEmpty() ? info.app : label;
+        artist = info != null && !info.artist.isEmpty() ? info.artist : mix == null ? "Live Android audio" : "Sharing device";
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, info == null ? -1 : info.duration);
+        if (info != null && info.art != null) metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, info.art);
+        session.setMetadata(metadata.build());
+
+        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+                | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
+        if (mix != null) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT;
+        boolean held = mix == null ? paused : mix.sourcePaused;
+        int state = held ? PlaybackState.STATE_PAUSED : PlaybackState.STATE_PLAYING;
+        if (info != null && info.state != 0 && info.state != PlaybackState.STATE_PLAYING
+                && info.state != PlaybackState.STATE_PAUSED) state = info.state;
+        PlaybackState.Builder playback = new PlaybackState.Builder().setActions(actions)
+                .setState(state, info == null ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : info.currentPosition(),
+                        state != PlaybackState.STATE_PLAYING ? 0f : info == null ? 1f : info.speed);
+        if (mix != null) playback.addCustomAction(paused ? RESUME : PAUSE,
+                paused ? "Resume server" : "Pause server",
+                paused ? serverIcon("play", PLAY) : serverIcon("pause", HOLD));
+        if (mix != null || Build.VERSION.SDK_INT >= 33)
+            playback.addCustomAction(STOP, mix == null ? "Stop audio" : "Stop server", serverIcon("stop", END));
+        session.setPlaybackState(playback.build());
     }
 
     private Notification.Action button(int icon, String label, String action) {
-        PendingIntent command = PendingIntent.getService(owner, 2, new Intent(owner, DirectAudioService.class)
-                .setAction(action), PendingIntent.FLAG_IMMUTABLE);
+        Intent intent = new Intent(owner, DirectAudioService.class).setAction(action);
+        int request = 2;
+        if (action.startsWith("source.")) {
+            request = source.id;
+            intent.putExtra("slot", source.slot).putExtra("source", source.id)
+                    .putExtra("key", (int)action.charAt(action.length() - 1));
+        }
+        PendingIntent command = PendingIntent.getService(owner, request, intent, PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Action.Builder(Icon.createWithResource(owner, icon), label, command).build();
     }
 
     Notification notification(boolean paused, String text) {
-        return new Notification.Builder(owner, DirectAudioService.CHANNEL)
-                .setContentTitle("Direct audio").setContentText(paused ? "Playback paused" : text)
-                .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
-                .setSmallIcon(paused ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play)
-                .setCategory(Notification.CATEGORY_TRANSPORT)
-                .setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken())
-                        .setShowActionsInCompactView(0, 1))
-                .addAction(paused ? button(android.R.drawable.ic_media_play, "Play", "play")
-                        : button(android.R.drawable.ic_media_pause, "Pause", "pause"))
-                .addAction(button(END, "Stop audio", "stop")).build();
+        Notification.MediaStyle style = new Notification.MediaStyle().setMediaSession(session.getSessionToken());
+        Notification.Builder n = new Notification.Builder(owner, DirectAudioService.CHANNEL)
+                .setContentTitle(title).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+                .setSmallIcon(paused ? HOLD : PLAY).setCategory(Notification.CATEGORY_TRANSPORT);
+        if (source == null) {
+            n.setContentText(paused ? "Playback paused" : text)
+                    .addAction(paused ? button(PLAY, "Play", "play") : button(HOLD, "Pause", "pause"))
+                    .addAction(button(END, "Stop audio", "stop"));
+            style.setShowActionsInCompactView(0, 1);
+        } else {
+            if (source.info != null && source.info.art != null) n.setLargeIcon(source.info.art);
+            n.setContentText(artist).setSubText("Source " + (source.slot + 1) + (paused ? " · Server paused" : " · Server on"))
+                    .addAction(button(PREVIOUS, "Previous on source", "source.b"))
+                    .addAction(source.sourcePaused ? button(PLAY, "Play source", "source.p")
+                            : button(HOLD, "Pause source", "source.s"))
+                    .addAction(button(NEXT, "Next on source", "source.n"))
+                    .addAction(paused ? button(serverIcon("play", PLAY), "Resume server", RESUME)
+                            : button(serverIcon("pause", HOLD), "Pause server", PAUSE))
+                    .addAction(button(serverIcon("stop", END), "Stop server", STOP));
+            style.setShowActionsInCompactView(0, 1, 2);
+        }
+        return n.setStyle(style).build();
     }
 
     void release() {

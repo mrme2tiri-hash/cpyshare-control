@@ -67,7 +67,7 @@ class TestRelay(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
 
         tls, _, material = relay.connect.credentials()
-        for protocols in ([relay.REMOTE_PROTOCOL, relay.MEDIA_PROTOCOL], [relay.MEDIA_PROTOCOL], []):
+        for protocols in ([relay.DETAIL_PROTOCOL, relay.REMOTE_PROTOCOL], [relay.REMOTE_PROTOCOL, relay.MEDIA_PROTOCOL], [relay.MEDIA_PROTOCOL], []):
             client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             client.check_hostname = False
             client.load_verify_locations(cadata=material["cert"])
@@ -82,6 +82,33 @@ class TestRelay(unittest.TestCase):
                         self.assertEqual(protocols[0] if protocols else None, peer.selected_alpn_protocol())
                         peer.sendall(b"PCM1")
                         self.assertEqual(b"PCM1", relay.connect.receive(sock, 4))
+
+    def test_details_only_send_current_source_fields_with_framed_pcm(self):
+        client = Mock()
+        client.selected_alpn_protocol.return_value = relay.DETAIL_PROTOCOL
+        client.recv.return_value = b"?"
+        report = ("package=other.app\n state=PlaybackState {state=2}\n metadata: description=Old, Person\n"
+                  "package=video.app\n active=true\n state=PlaybackState {state=PLAYING(3), position=50, extras=secret}\n"
+                  " metadata: size=3, description=Video, Artist, Private\n duration=12345\nuptime=7.8")
+        with patch.object(relay.connect, "run", return_value=report) as query:
+            controls = relay.MediaControl(client, "tv")
+            try:
+                controls.poll()
+                controls.send_audio(b"1234")
+                controls.pending.result(timeout=2)
+                controls.send_audio(b"5678")
+            finally:
+                controls.close()
+            self.assertEqual(query.call_args.args[2], "tv")
+        start, frame, end = [call.args[0] for call in client.sendall.call_args_list]
+        self.assertEqual(start, struct.pack("!i", 4) + b"1234")
+        self.assertEqual(end, struct.pack("!i", 4) + b"5678")
+        self.assertEqual(struct.unpack("!i", frame[:4])[0], 4 - len(frame))
+        self.assertIn(b"Video, Artist", frame)
+        self.assertIn(b"position=50", frame)
+        self.assertNotIn(b"secret", frame)
+        self.assertNotIn(b"Private", frame)
+        self.assertNotIn(b"Old", frame)
 
     def test_source_controls_require_negotiation_and_preserve_order(self):
         client = Mock()

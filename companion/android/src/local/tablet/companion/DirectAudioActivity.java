@@ -40,7 +40,8 @@ public final class DirectAudioActivity extends Activity {
         final LinearLayout body;
         final TextView name;
         final SeekBar volume;
-        final Button mute, speakers, expand, details;
+        final Button mute, speakers;
+        final ImageButton details;
         final LinearLayout media;
         final TextView track;
         final ImageView artwork;
@@ -53,13 +54,24 @@ public final class DirectAudioActivity extends Activity {
                         .setAction("media").putExtra("slot", slot).putExtra("source", mix.id).putExtra("key", key));
         }
 
-        void key(LinearLayout row, String title, int key) {
-            Button control = button(row, title, false, v -> sendKey(key));
-            control.setPadding(dp(3), 0, dp(3), 0);
-            control.setSingleLine(true);
-            control.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
-            control.setContentDescription(title + " · Source " + (slot + 1));
+        ImageButton key(LinearLayout row, String title, int icon, int key) {
+            ImageButton button = new ImageButton(DirectAudioActivity.this);
+            button.setImageResource(icon);
+            button.setImageTintList(android.content.res.ColorStateList.valueOf(ink));
+            button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            button.setPadding(dp(4), dp(8), dp(4), dp(8));
+            button.setContentDescription(title + " · Source " + (slot + 1));
+            button.setTooltipText(title);
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x5586beff), shape(fill, 10), null));
+            button.setOnClickListener(v -> sendKey(key));
+            AppDialog.navigation(button, dark);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            if (row.getChildCount() != 0) lp.setMarginStart(dp(3));
+            row.addView(button, lp);
+            return button;
         }
+
         DirectAudioService.Mix mix;
 
         SourceRow(int index) {
@@ -77,35 +89,25 @@ public final class DirectAudioActivity extends Activity {
                 }
             });
             speakers = button(actions, "Speakers", false, v -> route(index, mix));
-            media = box(null, false);
-            media.setVisibility(View.GONE);
-            expand = button(body, "Source media controls", false, v -> {
-                boolean show = media.getVisibility() != View.VISIBLE;
-                media.setVisibility(show ? View.VISIBLE : View.GONE);
-                ((Button)v).setText(show ? "Hide media controls" : "Source media controls");
-                if (show && mix != null && mix.direct) sendKey('?');
-            });
-            body.addView(media, -1, -2);
-            heading(media, "Sharing device", "media");
+            media = box(body, false);
+            media.setPadding(0, dp(6), 0, 0);
+            LinearLayout keys = box(media, true);
+            key(keys, "Previous", android.R.drawable.ic_media_previous, 'b');
+            key(keys, "Rewind", android.R.drawable.ic_media_rew, 'r');
+            key(keys, "Play", android.R.drawable.ic_media_play, 'p');
+            key(keys, "Pause", android.R.drawable.ic_media_pause, 's');
+            key(keys, "Fast-forward", android.R.drawable.ic_media_ff, 'f');
+            key(keys, "Next", android.R.drawable.ic_media_next, 'n');
+            int refresh = getResources().getIdentifier("media_refresh", "drawable", getPackageName());
+            details = key(keys, "Refresh media info", refresh == 0 ? android.R.drawable.ic_menu_rotate : refresh, '?');
             LinearLayout now = box(media, true);
             artwork = new ImageView(DirectAudioActivity.this);
             artwork.setVisibility(View.GONE);
-            now.addView(artwork, dp(60), dp(60));
+            now.addView(artwork, dp(44), dp(44));
             track = text(now, "", 14, muted);
             track.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             track.setPadding(dp(6), dp(4), 0, dp(6));
-            LinearLayout play = box(media, true);
-            key(play, "Play", 'p');
-            key(play, "Pause", 's');
-            LinearLayout skip = box(media, true);
-            skip.setPadding(0, dp(6), 0, 0);
-            key(skip, "Previous", 'b');
-            key(skip, "Next", 'n');
-            LinearLayout seek = box(media, true);
-            seek.setPadding(0, dp(6), 0, 0);
-            key(seek, "Rewind", 'r');
-            key(seek, "Fast-forward", 'f');
-            details = button(media, "Refresh media info", false, v -> sendKey('?'));
+            Help.question(DirectAudioActivity.this, now, "media", accent);
             volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onStartTrackingTouch(SeekBar bar) {}
                 public void onStopTrackingTouch(SeekBar bar) {}
@@ -119,23 +121,23 @@ public final class DirectAudioActivity extends Activity {
         }
 
         void update(int index, DirectAudioService.Mix current) {
-            if (current != mix) {
-                media.setVisibility(View.GONE);
-                caption(expand, "Source media controls");
-                artwork.setVisibility(View.GONE);
-                artwork.setImageBitmap(null);
-                last = null;
-            }
             mix = current;
             body.setVisibility(mix == null ? View.GONE : View.VISIBLE);
-            if (mix == null) return;
-            expand.setVisibility(mix.direct || mix.remote ? View.VISIBLE : View.GONE);
-            details.setVisibility(mix.direct ? View.VISIBLE : View.GONE);
-            if (media.getVisibility() == View.VISIBLE) {
+            if (mix == null || !mix.controllable()) {
+                artwork.setImageBitmap(null);
+                artwork.setVisibility(View.GONE);
+                track.setText("");
+                last = null;
+                media.setVisibility(View.GONE);
+                if (mix == null) return;
+            }
+            media.setVisibility(mix.controllable() ? View.VISIBLE : View.GONE);
+            details.setVisibility(mix.direct || mix.details ? View.VISIBLE : View.GONE);
+            if (mix.controllable()) {
                 NowPlaying info = mix.info;
-                details.setEnabled(!mix.loading);
-                track.setText(!mix.direct ? "Commands affect the sharing device."
-                        : mix.loading ? "Reading media info…" : info == null ? "" : info.caption);
+                String caption = info != null ? info.caption() : mix.direct || mix.details
+                        ? "Reading source media…" : "Sharing device · Media details require an updated sender.";
+                if (!caption.contentEquals(track.getText())) track.setText(caption);
                 if (last != info) {
                     last = info;
                     artwork.setImageBitmap(info == null ? null : info.art);
@@ -450,6 +452,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
+        SourceSessions.option(this, settings, ink);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
@@ -977,6 +980,12 @@ public final class DirectAudioActivity extends Activity {
                         + (tv ? "\nPress Home to play a video. Reopen this app to stop." : "");
             } else if (active && showStats && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
             if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";
+            if (listening && showStats) {
+                for (int i = 0; i < 2; i++) {
+                    DirectAudioService.Mix mix = DirectAudioService.mixes[i];
+                    if (mix != null && mix.info != null) value += "\nMedia " + (i + 1) + " · " + mix.info.diagnostic;
+                }
+            }
             if (active && !DirectAudioService.notice.isEmpty()) value += "\n" + DirectAudioService.notice;
             if (!value.contentEquals(status.getText())) status.setText(value);
             if (pendingWireless != null && live != 0) pendingWireless = null;

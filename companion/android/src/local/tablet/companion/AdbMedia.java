@@ -1,0 +1,117 @@
+package local.tablet.companion;
+
+import android.content.Context;
+import android.os.*;
+import com.tananaev.adblib.*;
+import java.io.*;
+import java.util.UUID;
+import java.util.function.Consumer;
+import org.json.JSONObject;
+
+/** One background worker per connected source. Never delay audio or key delivery on a metadata read. */
+final class AdbMedia extends Thread {
+    private final Context context;
+    private final AdbConnection adb;
+    private final Consumer<NowPlaying> publish;
+    private volatile boolean closed;
+    private boolean refresh;
+    private final Handler timer = new Handler(Looper.getMainLooper());
+    private final Runnable timeout = this::interrupt;
+
+    AdbMedia(Context owner, AdbConnection adb, Consumer<NowPlaying> publish) {
+        super("adb-media");
+        this.context = owner.getApplicationContext();
+        this.adb = adb;
+        this.publish = publish;
+    }
+
+    synchronized void refresh() { refresh = true; notifyAll(); }
+    void closeReader() { closed = true; interrupt(); }
+
+    private synchronized void delay(long ms) throws InterruptedException {
+        if (!closed && !refresh) wait(ms);
+        refresh = false;
+    }
+
+    // Reading a stream after the remote ADB CLSE can lose the last packet on older adblib.
+    // Keep the command alive through an explicit end marker and close it locally.
+    private static final String DUMP = "shell:dumpsys -t 3 media_session 2>&1 | grep -E "
+            + "'^[[:space:]]*(package(Name)?=|active=|state=PlaybackState|metadata:|duration=|Permission [Dd])' "
+            + "| head -n 160; echo uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null); echo CPYEND; sleep 1";
+
+    private NowPlaying fallback(String reason) {
+        timer.postDelayed(timeout, 5500);
+        try (AdbStream stream = adb.open(DUMP)) {
+            ByteArrayOutputStream data = new ByteArrayOutputStream();
+            while (data.size() < 98304 && !closed) {
+                byte[] packet = stream.read();
+                data.write(packet, 0, Math.min(packet.length, 98304 - data.size()));
+                String text = data.toString("UTF-8");
+                if (text.contains("CPYEND")) return NowPlaying.dump(text, reason);
+            }
+        } catch (Exception ignored) {
+            return NowPlaying.unavailable(reason + " · ADB media query failed.");
+        } finally { timer.removeCallbacks(timeout); }
+        return NowPlaying.unavailable("Sharing device returned an incomplete media report.");
+    }
+
+    static JSONObject response(InputStream input) throws Exception {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        for (int i = 0; i < 65536; i++) {
+            int b = input.read();
+            if (b < 0) break;
+            if (b != '\n') { line.write(b); continue; }
+            String text = line.toString("UTF-8");
+            if (text.startsWith("CPYMEDIA ")) return new JSONObject(text.substring(9));
+            line.reset();
+        }
+        throw new IOException("Missing media response");
+    }
+
+    private String monitor() {
+        String path = "/data/local/tmp/cpyshare-media-" + UUID.randomUUID() + ".jar";
+        String failure = "ADB media upload failed";
+        try {
+            timer.postDelayed(timeout, 8000);
+            LocalAdb.upload(context, adb, path, "media.jar");
+            failure = "ADB media helper unavailable";
+            try (AdbStream stream = adb.open("shell:trap 'rm -f " + path + "' EXIT; chmod 400 " + path
+                    + " && CLASSPATH=" + path + " app_process / MediaSnapshot 2>/dev/null")) {
+                BufferedInputStream in = new BufferedInputStream(LocalAdb.reader(stream, null));
+                NowPlaying previous = null;
+                while (!closed) {
+                    JSONObject value = response(in);
+                    timer.removeCallbacks(timeout);
+                    String error = value.optString("error");
+                    if ("denied".equals(error)) return "MediaSession access denied";
+                    if ("helper".equals(error)) return failure;
+                    if ("empty".equals(error) || value.optString("title").isEmpty()) {
+                        NowPlaying other = fallback("MediaSession returned no title");
+                        if (!other.title.isEmpty() || "empty".equals(error)) {
+                            publish.accept(other);
+                        } else publish.accept(NowPlaying.parse(value, previous));
+                    } else {
+                        previous = NowPlaying.parse(value, previous);
+                        publish.accept(previous);
+                    }
+                    delay(2000);
+                    if (closed) break;
+                    timer.postDelayed(timeout, 5000);
+                    stream.write(new byte[]{'\n'});
+                }
+            }
+        } catch (Exception unavailable) {
+            if (unavailable instanceof InterruptedException || unavailable instanceof InterruptedIOException)
+                failure = "ADB media helper timed out";
+        } finally { timer.removeCallbacks(timeout); }
+        return failure;
+    }
+
+    @Override public void run() {
+        String reason = monitor();
+        while (!closed) {
+            publish.accept(fallback(reason));
+            try { delay(3000); } catch (InterruptedException done) { return; }
+        }
+    }
+}

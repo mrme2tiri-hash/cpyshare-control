@@ -155,6 +155,73 @@ public class SpeakerServiceTest {
         assertTrue(player.released && !player.active);
     }
 
+    @Test public void sourceAndServerActionsStayIndependent() throws Exception {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        DirectAudioService.active = DirectAudioService.receiving = true;
+        service.startPlayer();
+        Session player = Session.latest;
+        java.lang.reflect.Field field = DirectAudioService.class.getDeclaredField("player");
+        field.setAccessible(true);
+        DirectPlayer direct = (DirectPlayer)field.get(service);
+        DirectAudioService.Mix mix = new DirectAudioService.Mix();
+        mix.direct = true;
+        mix.slot = 1;
+        mix.info = NowPlaying.parse(new org.json.JSONObject().put("title", "Film").put("artist", "Artist")
+                .put("duration", 123000).put("position", 51000).put("state", 3).put("speed", 1.0), null);
+        DirectAudioService.Peer peer = new DirectAudioService.Peer(1, true, false);
+        peer.connected = true;
+        peer.mix = mix;
+        field = DirectAudioService.class.getDeclaredField("slots");
+        field.setAccessible(true);
+        ((DirectAudioService.Peer[])field.get(service))[1] = peer;
+        direct.publish(mix, false);
+        assertEquals("Film",player.metadata.getString(MediaMetadata.METADATA_KEY_TITLE));
+        assertEquals("Artist",player.metadata.getString(MediaMetadata.METADATA_KEY_ARTIST));
+        assertEquals(123000, player.metadata.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        assertTrue(player.state.getPosition() >= 51000);
+        assertTrue((player.state.getActions() & PlaybackState.ACTION_SKIP_TO_NEXT) != 0);
+        Notification n = direct.notification(false,"");
+        assertEquals(5, n.actions.length);
+        assertEquals("Film",n.extras.getCharSequence(Notification.EXTRA_TITLE));
+        Intent pause = Shadows.shadowOf(n.actions[1].actionIntent).getSavedIntent();
+        assertEquals('s', pause.getIntExtra("key", -1));
+        assertEquals(1,pause.getIntExtra("slot", -1));
+        assertEquals(mix.id,pause.getIntExtra("source",-1));
+        player.callback.onPause();
+        assertTrue(mix.sourcePaused);
+        assertFalse(DirectAudioService.paused);
+        player.callback.onPlay();
+        assertFalse(mix.sourcePaused);
+        assertEquals("Pause server", player.state.getCustomActions().get(0).getName());
+        player.callback.onCustomAction("server.pause",null);
+        assertTrue(DirectAudioService.paused);
+        player.callback.onCustomAction("server.play",null);
+        assertFalse(DirectAudioService.paused);
+        player.callback.onCustomAction("server.stop",null);
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf());
+        assertFalse(mix.sourcePaused);
+        service.onDestroy();
+        assertTrue(peer.stopping);
+        assertTrue(peer.sent.await(2, java.util.concurrent.TimeUnit.SECONDS));
+    }
+
+    @Test public void serverStopHonorsDisabledSourcePause() throws Exception {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        DirectAudioService.active = DirectAudioService.receiving = true;
+        service.startPlayer();
+        DirectAudioService.Peer peer = new DirectAudioService.Peer(0, true, false);
+        peer.connected = true;
+        java.lang.reflect.Field field = DirectAudioService.class.getDeclaredField("slots");
+        field.setAccessible(true);
+        ((DirectAudioService.Peer[])field.get(service))[0] = peer;
+        service.getSharedPreferences("direct", 0).edit().putBoolean("pauseStop", false).apply();
+        service.onStartCommand(new Intent("server.stop"),0,1);
+        assertTrue(Shadows.shadowOf(service).isStoppedBySelf());
+        service.onDestroy();
+        assertFalse(peer.stopping);
+        assertTrue(peer.closed);
+    }
+
     @Test public void directPlaybackActionsCannotStartCapture() {
         DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
         service.onStartCommand(new Intent("play"),0,1);

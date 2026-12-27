@@ -14,7 +14,7 @@ Disconnecting the companion leaves Android debugging settings in place. Before j
 
 ## Audio streaming
 
-[Audio streaming](direct-audio.md) opens a temporary TLS listener on the Android sender’s private network address. Protect the invite and clear it from clipboard history after use. This mode does not save PCM, scan the network or grant remote controls. Each direct capture needs fresh Android permission. The optional camera scanner processes QR frames on the receiving device and fills in the invite without using the clipboard. Tap **Connect** to start listening. CPU wake protection is opt-in. The app can show a recent process exit reason when Android exposes one.
+[Audio streaming](direct-audio.md) opens a temporary TLS listener on the Android sender’s private network address. Protect the invite and clear it from clipboard history after use. This mode does not save PCM or scan the network. Remote media controls are optional. Each direct capture needs fresh Android permission. The optional camera scanner processes QR frames on the receiving device and fills in the invite without using the clipboard. Tap **Connect** to start listening. CPU wake protection is opt-in. The app can show a recent process exit reason when Android exposes one.
 
 The optional [Linux relay](../companion/tv/README.md) requires separately authorized ADB and prints a private single-use invite in the terminal. It opens a temporary TLS listener on the selected Linux address. Keep terminal scrollback and QR codes private. The TLS connection protects the receiver leg. It cannot encrypt legacy ADB traffic.
 
@@ -33,5 +33,9 @@ Tests use synthetic names and documentation network ranges. Loopback addresses a
 ### Audio controls and TV setup
 
 An authenticated listener on a supporting endpoint can request a media pause on interruption or Stop, and play after an interruption. This channel accepts fixed media controls only. Disable source requests in **Extra** as needed. Media controls can affect the active player on the source.
+
+The mixer and Android media player can display the source’s current title, artist, embedded thumbnail, playback state and timing. These may appear on the lock screen. Direct ADB reads them on the authorized source. Updated PC bridges forward selected media fields without artwork. Protect bridge invitations as anyone connected can see these fields and send playback commands.
+
+For Android capture, manual remote controls and media details are separate opt-ins on the sender. Sharing details also requires Android notification access, a broad permission. cpyshare queries the active media sessions and does not read notification contents. Disable sharing in **Extra** and revoke notification access in Android settings when you no longer need it.
 
 The TV address QR contains only a private IPv4 address. ADB requires separate system approval and grants broad debugging access. Local ADB audio is an opt-in experiment. Android's connected-device foreground service uses the network-state permission for this mode. The app does not open a debugging port automatically. Changing legacy mode requires explicit confirmation and an already reachable local ADB daemon. Disable debugging on untrusted networks.

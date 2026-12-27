@@ -5,6 +5,10 @@ import android.app.Activity;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.view.*;
 import android.widget.*;
 import java.util.ArrayList;
@@ -90,23 +94,30 @@ public class UnifiedTest {
         assertEquals(KeyEvent.KEYCODE_MEDIA_PLAY, AudioControl.mediaKey('p'));
         assertEquals(KeyEvent.KEYCODE_MEDIA_PAUSE, AudioControl.mediaKey('s'));
         assertEquals(0, AudioControl.mediaKey('P'));
-        assertEquals("Title\nArtist\n1:02 / 4:32", NowPlaying.parse(new org.json.JSONObject()
-                .put("title", "Title").put("artist", "Artist").put("position", 62000).put("duration", 272000)).caption);
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioService.Mix a = new DirectAudioService.Mix(), b = new DirectAudioService.Mix();
-            b.remote = true;
+            b.remote = b.details = true;
             DirectAudioService.mixes[0] = a;
             DirectAudioService.mixes[1] = b;
             DirectAudioService.active = DirectAudioService.receiving = true;
             DirectAudioService.occupied = DirectAudioService.ready = 3;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
             View root = screen.get().findViewById(android.R.id.content);
-            find(root, "Source media controls").performClick();
-            View play = find(root, "Play");
-            assertNotNull(play);
-            play.performClick();
-            find((View)play.getParent(), "Pause").performClick();
-            for (int key : new int[]{'p', 's'}) {
+            assertNull(find(root, "Source media controls"));
+            ArrayList<View> buttons = new ArrayList<>();
+            root.findViewsWithText(buttons, "Play · Source 2", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertEquals(1, buttons.size());
+            LinearLayout row = (LinearLayout)buttons.get(0).getParent();
+            assertEquals(LinearLayout.HORIZONTAL, row.getOrientation());
+            assertEquals(7, row.getChildCount());
+            String[] order = {"Previous", "Rewind", "Play", "Pause", "Fast-forward", "Next", "Refresh media info"};
+            for (int i = 0; i < order.length; i++) {
+                assertTrue(row.getChildAt(i) instanceof ImageButton);
+                assertEquals(order[i] + " · Source 2", row.getChildAt(i).getContentDescription());
+                assertTrue(row.getChildAt(i).isShown());
+                row.getChildAt(i).performClick();
+            }
+            for (int key : new int[]{'b','r','p','s','f','n','?'}) {
                 Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
                 assertEquals("media", request.getAction());
                 assertEquals(1, request.getIntExtra("slot", -1));
@@ -118,6 +129,77 @@ public class UnifiedTest {
             DirectAudioService.active = DirectAudioService.receiving = false;
             DirectAudioService.occupied = DirectAudioService.ready = 0;
         }
+    }
+
+    private static MediaController controller(MediaSessionManager sessions, String app, int state, String title) {
+        MediaController player = org.robolectric.shadow.api.Shadow.newInstanceOf(MediaController.class);
+        Shadows.shadowOf(player).setPackageName(app);
+        Shadows.shadowOf(player).setPlaybackState(new PlaybackState.Builder().setState(state, 4200, 1f).build());
+        Shadows.shadowOf(player).setMetadata(new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, "Artist")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, 91000)
+                .putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, Bitmap.createBitmap(256,128, Bitmap.Config.ARGB_8888))
+                .build());
+        Shadows.shadowOf(sessions).addController(player);
+        return player;
+    }
+
+    @Test public void sourceSessionChangesPlayersAndExcludesTheReceiver() throws Exception {
+        MediaSessionManager sessions = RuntimeEnvironment.getApplication().getSystemService(MediaSessionManager.class);
+        controller(sessions, "local.tablet.companion", PlaybackState.STATE_PLAYING, "Ignore");
+        assertEquals("empty", MediaReader.read(sessions, null).getString("error"));
+        MediaController first = controller(sessions, "app.one", PlaybackState.STATE_PAUSED, "Song");
+        MediaController second = controller(sessions, "app.two", PlaybackState.STATE_PLAYING, "Video");
+        org.json.JSONObject now = MediaReader.read(sessions, null);
+        assertEquals("Video", now.getString("title"));
+        assertEquals("Artist", now.getString("artist"));
+        assertEquals(91000, now.getLong("duration"));
+        assertTrue(now.getLong("position") >= 4200);
+        assertTrue(now.has("art"));
+        Shadows.shadowOf(second).setPlaybackState(new PlaybackState.Builder().setState(2, 6200, 0).build());
+        Shadows.shadowOf(first).setPlaybackState(new PlaybackState.Builder().setState(3, 5000, 1).build());
+        assertEquals("Song", MediaReader.read(sessions, null).getString("title"));
+        Shadows.shadowOf(first).setMetadata(null);
+        assertEquals("app.one", MediaReader.read(sessions, null).getString("app"));
+        Shadows.shadowOf(sessions).clearControllers();
+    }
+
+    @Test public void mediaFallbackKeepsTitlePositionAndStateFromSameActiveApp() throws Exception {
+        String raw = "  package=com.paused\n  active=true\n  state=PlaybackState {state=2, position=8000}\n"
+                + "  metadata: size=3, description=Old, Another, Album\n"
+                + "  package=local.tablet.companion\n  active=true\n  state=PlaybackState {state=3, position=55}\n"
+                + "  package=com.video\n  active=true\n  state=PlaybackState {state=PLAYING(3), position=60000, buffered position=200000, speed=1.0, updated=1000}\n"
+                + "  metadata: size=4, description=Title, Artist, Album\n  duration=272000\nuptime=3.0";
+        NowPlaying info = NowPlaying.dump(raw, "test");
+        assertEquals("com.video",info.app);
+        assertEquals("Title · Artist\nPlaying · 1:02 / 4:32", info.caption());
+        assertEquals(62000, info.position);
+        assertTrue(NowPlaying.dump("Permission Denial: media_session", "test").caption().contains("denied"));
+        assertTrue(NowPlaying.dump("", "test").caption().contains("No readable"));
+        assertEquals("Old", NowPlaying.dump(raw.replace("active=true\n  state=PlaybackState {state=PLAYING",
+                "active=false\n  state=PlaybackState {state=PLAYING"), "test").title);
+    }
+
+    @Test public void mediaSnapshotsAndFramesDoNotChangePcm() throws Exception {
+        String response = "warning\r\nCPYMEDIA {\"title\":\"Track\",\"artist\":\"Artist\",\"state\":2,\"position\":12000}\r\n";
+        org.json.JSONObject value = AdbMedia.response(new java.io.ByteArrayInputStream(response.getBytes("UTF-8")));
+        NowPlaying info = NowPlaying.parse(value, null);
+        assertEquals("Track · Artist\nPaused · 0:12", info.caption());
+        assertEquals(12000, info.currentPosition());
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        MediaFrames.send(bytes, value.toString().getBytes("UTF-8"), new byte[]{0,0,0,0,1,2,3,4},4);
+        MediaFrames.send(bytes, null, new byte[]{0,0,0,0,5,6,7,8},4);
+        ArrayList<NowPlaying> updates = new ArrayList<>();
+        java.io.DataInputStream data = new java.io.DataInputStream(new MediaFrames(
+                new java.io.DataInputStream(new java.io.ByteArrayInputStream(bytes.toByteArray())),
+                json -> updates.add(MediaFrames.decode(json, null))));
+        byte[] pcm = new byte[8];
+        data.readFully(pcm);
+        assertArrayEquals(new byte[]{1,2,3,4,5,6,7,8},pcm);
+        assertEquals(1,updates.size());
+        assertTrue(info.samePlayback(updates.get(0)));
+        assertTrue(MediaFrames.decode(new byte[]{0}, null).caption().contains("Unreadable"));
     }
 
     @Test public void discoveredLegacyChoiceKeepsWirelessPortSeparate() {

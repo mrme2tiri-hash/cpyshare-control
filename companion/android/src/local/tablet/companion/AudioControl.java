@@ -14,15 +14,22 @@ final class AudioControl {
 
     private static final String REMOTE = "cpyshare-media/2";
 
+    private static final String METADATA = "cpyshare-media/3";
+
+    static boolean metadata(SSLSocket socket) {
+        try { return METADATA.equals(socket.getApplicationProtocol()); }
+        catch (UnsupportedOperationException ignored) { return false; }
+    }
+
     static boolean remote(SSLSocket socket) {
-        try { return REMOTE.equals(socket.getApplicationProtocol()); }
+        try { return metadata(socket) || REMOTE.equals(socket.getApplicationProtocol()); }
         catch (UnsupportedOperationException ignored) { return false; }
     }
 
     static void offer(SSLSocket socket, boolean remote) {
         try {
             SSLParameters params = socket.getSSLParameters();
-            params.setApplicationProtocols(remote ? new String[]{REMOTE, PROTOCOL} : new String[]{PROTOCOL});
+            params.setApplicationProtocols(remote ? new String[]{METADATA, REMOTE, PROTOCOL} : new String[]{PROTOCOL});
             socket.setSSLParameters(params);
         } catch (UnsupportedOperationException ignored) { }
     }

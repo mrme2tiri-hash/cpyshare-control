@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · Companion 0.11.0
+# Audio streaming and remembered pairing · Companion 0.11.1
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -28,7 +28,7 @@ Each invite admits one receiver, expires after two minutes waiting, and closes a
 
 ### Two devices and media controls
 
-The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a second listener or mixing two senders. Use one fresh invite for each additional device. Only the initial connection can use a saved pairing. The sender shares one capture across independent, bounded queues. If a listener falls behind, its queue discards the oldest samples. On Android each incoming source has a separate track. The local media player controls them together. Pausing discards incoming sound until Play resumes live listening. For separate source Play and Pause commands, see [Source media controls](../companion/tv/README.md#android-media-controls). A new Android capture connection needs the sender’s permission. Updated PC bridges negotiate support automatically. Whoever holds a bridge invitation may be able to control playback on the source, so keep it private.
+The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a second listener or mixing two senders. Use one fresh invite for each additional device. Only the initial connection can use a saved pairing. The sender shares one capture across independent, bounded queues. If a listener falls behind, its queue discards the oldest samples. On Android each incoming source has a separate track. The top row controls both local streams. Pause discards incoming sound until Play resumes live listening. Android’s media player controls the selected sharing device when supported. Its separate server actions control local listening. Stop follows **Pause source on Stop**. For separate source Play and Pause commands, see [Source media controls](../companion/tv/README.md#android-media-controls). A new Android capture connection needs the sender’s permission. Updated PC bridges negotiate support automatically. Whoever holds a bridge invitation may be able to control playback on the source, so keep it private.
 
 Use **Synchronization → Sync now** if audio responds late to Play or Pause. **Sync once after connecting** defaults to on and can trim excess delay after a codec or speaker change. See [Reducing listening delay](../companion/tv/README.md#reducing-listening-delay).
 
@@ -48,7 +48,7 @@ For repeat Android-to-Android sessions follow [Remember the listening device for
 
 ### Capture modes and diagnostics
 
-Open **Capture · Standard** on the sender before starting a stream. Standard and Cinema request 48 kHz stereo, Compatibility requests 44.1 kHz stereo and Native mono requests one channel at 48 kHz. All use the same PCM1 stream on the wire. The receiver’s Cinema preset can be switched independently while connected. See [Capture and diagnostic counters](../companion/tv/README.md#test-capture-on-the-sharing-device).
+Open **Capture · Standard** on the sender before starting a stream. Standard and Cinema request 48 kHz stereo, Compatibility requests 44.1 kHz stereo and Native mono requests one channel at 48 kHz. All use the same PCM1 header. When both endpoints negotiate `cpyshare-media/3` over TLS, a signed 32-bit big-endian byte count precedes each frame. Positive counts carry stereo PCM. Negative counts carry a UTF-8 media update of up to 49,152 bytes. Older connections keep unframed PCM. The receiver’s Cinema preset can be switched independently while connected. See [Capture and diagnostic counters](../companion/tv/README.md#test-capture-on-the-sharing-device).
 
 ### Network and playback
 

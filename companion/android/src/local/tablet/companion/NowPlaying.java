@@ -1,34 +1,89 @@
 package local.tablet.companion;
 
-import android.content.Context;
 import android.graphics.*;
+import android.media.session.PlaybackState;
+import android.os.SystemClock;
 import android.util.Base64;
-import com.tananaev.adblib.*;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
-import org.json.JSONObject;
+import java.util.regex.*;
+import org.json.*;
 
-/** A user-requested snapshot. Never poll for artwork while streaming. */
+/** One source sample, anchored to the receiver's monotonic clock. */
 final class NowPlaying {
+    final String title, artist, app, diagnostic;
     final Bitmap art;
-    final String caption;
+    final long duration, position, sampled = SystemClock.elapsedRealtime();
+    final int state;
+    final float speed;
 
-    private NowPlaying(String text, Bitmap image) {
+    private static String text(JSONObject value, String key) {
+        String s = value.optString(key).replace('\n', ' ').replace('\r', ' ').trim();
+        return s.substring(0, Math.min(256, s.length()));
+    }
+
+    private NowPlaying(JSONObject value, Bitmap image, String detail) {
+        title = text(value, "title");
+        artist = text(value, "artist");
+        app = text(value, "app");
+        duration = value.optLong("duration") > 0 ? value.optLong("duration") : -1;
+        position = Math.max(-1, value.optLong("position", -1));
+        int code = value.optInt("state");
+        state = code >= 0 && code <= PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM ? code : 0;
+        double rate = value.optDouble("speed", 1);
+        speed = state != PlaybackState.STATE_PLAYING ? 0 : (float)(rate >= 0 && rate <= 32 ? rate : 1);
         art = image;
-        caption = text.isEmpty() ? "Media info unavailable on this device." : text;
+        diagnostic = detail;
+    }
+
+    static NowPlaying unavailable(String reason) {
+        return new NowPlaying(new JSONObject(), null, reason);
+    }
+
+    long currentPosition() {
+        if (position < 0) return -1;
+        long pos = position + (long)((SystemClock.elapsedRealtime() - sampled) * speed);
+        return duration > 0 ? Math.min(duration, pos) : pos;
     }
 
     private static String time(long millis) {
         return String.format(Locale.ROOT, "%d:%02d", millis / 60000, millis / 1000 % 60);
     }
 
-    static NowPlaying parse(JSONObject value) {
-        String title = value.optString("title").trim(), artist = value.optString("artist").trim();
-        long pos = value.optLong("position", -1), duration = value.optLong("duration");
-        String text = title + (artist.isEmpty() ? "" : "\n" + artist);
-        if (pos >= 0) text += "\n" + (duration > 0 ? time(Math.min(pos, duration)) + " / " + time(duration) : time(pos));
-        Bitmap art = null;
+    String caption() {
+        String name = title.isEmpty() ? app : title;
+        if (!artist.isEmpty()) name += (name.isEmpty() ? "" : " · ") + artist;
+        String status;
+        switch (state) {
+            case PlaybackState.STATE_PLAYING: status = "Playing"; break;
+            case PlaybackState.STATE_PAUSED: status = "Paused"; break;
+            case PlaybackState.STATE_STOPPED: status = "Stopped"; break;
+            case PlaybackState.STATE_BUFFERING: status = "Buffering"; break;
+            case PlaybackState.STATE_CONNECTING: status = "Connecting"; break;
+            default: status = "";
+        }
+        if (position >= 0) status += (status.isEmpty() ? "" : " · ") + time(currentPosition());
+        if (duration > 0) status += position >= 0 ? " / " + time(duration) : " · " + time(duration);
+        if (name.isEmpty() && status.isEmpty()) return diagnostic;
+        return name + (name.isEmpty() || status.isEmpty() ? "" : "\n") + status;
+    }
+
+    boolean samePlayback(NowPlaying other) {
+        return other != null && state == other.state && speed == other.speed && duration == other.duration
+                && title.equals(other.title) && artist.equals(other.artist) && app.equals(other.app)
+                && diagnostic.equals(other.diagnostic) && (art == other.art || art != null && other.art != null && art.sameAs(other.art))
+                && (position < 0 ? other.position < 0 : other.position >= 0
+                    && Math.abs(currentPosition() - other.currentPosition()) < 750);
+    }
+
+    static NowPlaying parse(JSONObject value, NowPlaying previous) {
+        switch (value.optString("error")) {
+            case "denied": return unavailable("Source denied media access. Check notification access on the sender.");
+            case "empty": return unavailable("No active media session on the sharing device.");
+            case "disabled": return unavailable("Media sharing is off on the sender.");
+            case "bridge": return unavailable("PC bridge could not read the source media session.");
+            case "helper": return unavailable("The sharing device could not read media information.");
+        }
+        Bitmap art = value.optBoolean("sameArt") && previous != null ? previous.art : null;
         String encoded = value.optString("art");
         if (!encoded.isEmpty() && encoded.length() <= 32768) {
             try {
@@ -40,31 +95,58 @@ final class NowPlaying {
                     art = BitmapFactory.decodeByteArray(data, 0, data.length);
             } catch (IllegalArgumentException ignored) { }
         }
-        return new NowPlaying(text.trim(), art);
+        return new NowPlaying(value, art, value.optString("title").isEmpty()
+                ? "The player did not publish a title." : "MediaSession");
     }
 
-    static NowPlaying read(Context context, AdbConnection adb) {
-        String path = "/data/local/tmp/cpyshare-media-" + UUID.randomUUID() + ".jar";
-        try {
-            LocalAdb.upload(context, adb, path, "media.jar");
-            try (AdbStream stream = adb.open("shell:trap 'rm -f " + path + "' EXIT; chmod 400 " + path
-                    + " && CLASSPATH=" + path + " timeout 6 app_process / MediaSnapshot 2>/dev/null")) {
-                InputStream in = LocalAdb.reader(stream, null);
-                byte[] buf = new byte[49152];
-                int start = 0, size = 0;
-                while (size < buf.length) {
-                    int n = in.read(buf, size, buf.length - size);
-                    if (n <= 0) break;
-                    for (int i = size; i < size+n; i++) {
-                        if (buf[i] != '\n') continue;
-                        String line = new String(buf, start, i-start, StandardCharsets.UTF_8);
-                        if (line.startsWith("CPYMEDIA ")) return parse(new JSONObject(line.substring(9)));
-                        start = i+1;
+    private static final Pattern FIELD = Pattern.compile("\\b(state|position|updated|speed|duration)\\s*=\\s*(?:[A-Z_]+\\()?(-?[0-9.]+)");
+    private static final Pattern PACKAGE = Pattern.compile("(?m)^\\s*package(?:Name)?=([^\\s,]+)");
+    private static String clean(String s) { return "null".equals(s.trim()) ? "" : s.trim(); }
+
+    // Only read current session records. Never use historical media-key logs or mix separate players.
+    static NowPlaying dump(String raw, String reason) {
+        if (raw.contains("Permission Denial") || raw.contains("Permission denied"))
+            return unavailable("Sharing device denied ADB access to media sessions.");
+        JSONObject best = null;
+        int highest = -1;
+        for (String section : raw.split("(?m)(?=^[ \\t]*package(?:Name)?=)")) {
+            Matcher pkg = PACKAGE.matcher(section);
+            if (!pkg.find() || "local.tablet.companion".equals(pkg.group(1))
+                    || section.contains("active=false")) continue;
+            try {
+                JSONObject v = new JSONObject().put("app", pkg.group(1));
+                for (String row : section.split("\\n")) {
+                    String line = row.trim();
+                    if (line.startsWith("state=PlaybackState") || line.startsWith("duration=")) {
+                        Matcher fields = FIELD.matcher(line);
+                        while (fields.find()) {
+                            if (fields.group(1).equals("position") && v.has("position")) continue;
+                            v.put(fields.group(1), Double.parseDouble(fields.group(2)));
+                        }
+                    } else if (line.startsWith("metadata:") && line.contains("description=")) {
+                        String[] parts = line.substring(line.indexOf("description=")+12).split(", ", 3);
+                        v.put("title", clean(parts[0]));
+                        if (parts.length > 1) v.put("artist", clean(parts[1]));
                     }
-                    size += n;
                 }
-            }
-        } catch (Exception unsupported) { }
-        return new NowPlaying("", null);
+                int state = v.optInt("state");
+                int rank = state == 3 ? 4 : state == 6 ? 3 : state == 2 ? 2 : 1;
+                if (rank > highest && (state != 0 || !v.optString("title").isEmpty())) {
+                    highest = rank;
+                    best = v;
+                }
+            } catch (JSONException | NumberFormatException badRecord) { /* Try the next session. */ }
+        }
+        if (best == null) return unavailable(reason + " · No readable media session.");
+        // updated is the source uptime, not the listener's uptime.
+        Matcher clock = Pattern.compile("uptime=([0-9.]+)").matcher(raw);
+        if (best.optInt("state") == 3 && best.optLong("position", -1) >= 0
+                && best.optLong("updated") > 0 && clock.find()) {
+            try {
+                long delta = (long)(Double.parseDouble(clock.group(1))*1000) - best.optLong("updated");
+                if (delta > 0) best.put("position", best.optLong("position") + (long)(delta * best.optDouble("speed", 1)));
+            } catch (JSONException | NumberFormatException ignored) { }
+        }
+        return new NowPlaying(best, null, reason + " · Using dumpsys media_session");
     }
 }

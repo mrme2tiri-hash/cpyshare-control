@@ -29,4 +29,4 @@ mixer	Adjust each source independently. Changing speaker routing briefly reconne
 echo	Keep physical speakers or headphones as the PC default. Route only selected apps to cpyshare Speakers to avoid feedback.
 startupSync	Skips excess delay once playback stabilizes after a connection, codec change or speaker switch. May skip a little audio.
 syncNow	If sound lags or reacts late to Play or Pause on the sharing device, clear queued audio. Playback may briefly pause.
-media	Control the sharing device directly. Play and Pause here affect everyone listening to this source.
+media	The icons control the sharing device for everyone. Pause server silences only this listener.
