@@ -8,37 +8,46 @@ import java.io.InputStreamReader;
 
 /** The ADB reader requests another snapshot with a newline. EOF ends the helper. */
 public final class MediaSnapshot {
+    private static Context shell;
+    private static String phase = "looper";
     private static MediaSessionManager manager() throws Exception {
         if (Looper.getMainLooper() == null) Looper.prepareMainLooper();
+        phase = "system context";
         Class<?> thread = Class.forName("android.app.ActivityThread");
         Object main = thread.getMethod("systemMain").invoke(null);
         Context system = (Context)thread.getMethod("getSystemContext").invoke(main);
-        Context shell = system.createPackageContext("com.android.shell", 0);
+        phase = "shell context";
+        shell = system.createPackageContext("com.android.shell", 0);
+        phase = "media manager";
         return shell.getSystemService(MediaSessionManager.class);
     }
 
     public static void main(String[] args) {
+        java.io.PrintStream output = new java.io.PrintStream(new java.io.FileOutputStream(java.io.FileDescriptor.out), true);
         try {
             MediaSessionManager manager = manager();
-            BufferedReader requests = new BufferedReader(new InputStreamReader(System.in));
+            BufferedReader requests = new BufferedReader(new InputStreamReader(new java.io.FileInputStream(java.io.FileDescriptor.in)));
             String previous = "";
             do {
-                JSONObject value = MediaReader.read(manager, null);
+                phase = "session query";
+                JSONObject value = MediaReader.read(manager, null, shell);
                 String art = value.optString("art");
                 if (!art.isEmpty() && art.equals(previous)) {
                     value.remove("art");
                     value.put("sameArt", true);
                 }
                 previous = art;
-                System.out.println("CPYMEDIA " + value);
-                if (System.out.checkError()) break;
+                output.println("CPYMEDIA " + value);
+                if (output.checkError()) break;
             } while (requests.readLine() != null);
         } catch (SecurityException denied) {
-            System.out.println("CPYMEDIA {\"error\":\"denied\"}");
+            output.println("CPYMEDIA {\"error\":\"denied\"}");
         } catch (Exception | LinkageError unsupported) {
-            System.out.println("CPYMEDIA {\"error\":\"helper\"}");
+            output.println("CPYMEDIA {" + JSONObject.quote("error") + ":" + JSONObject.quote("helper")
+                    + "," + JSONObject.quote("phase") + ":" + JSONObject.quote(phase)
+                    + "," + JSONObject.quote("kind") + ":" + JSONObject.quote(unsupported.getClass().getSimpleName()) + "}");
         }
-        System.out.flush();
+        output.flush();
         System.exit(0);
     }
 }

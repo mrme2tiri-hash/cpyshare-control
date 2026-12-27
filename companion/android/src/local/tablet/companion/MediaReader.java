@@ -1,6 +1,8 @@
 package local.tablet.companion;
 
 import android.content.ComponentName;
+import android.content.Context;
+import android.net.Uri;
 import android.graphics.Bitmap;
 import android.media.MediaDescription;
 import android.media.MediaMetadata;
@@ -28,6 +30,23 @@ public final class MediaReader {
     }
 
     public static JSONObject read(MediaSessionManager manager, ComponentName listener) throws Exception {
+        return read(manager, listener, null);
+    }
+
+    private static String cachedKey, cachedArt;
+    // Only the active player's own exported, readable content provider. Never fetch network or file URLs.
+    static Bitmap thumbnail(Context shell, String player, Uri uri) {
+        if (shell == null || uri == null || !"content".equals(uri.getScheme())
+                || uri.getAuthority() == null || uri.getAuthority().contains("@")) return null;
+        try {
+            android.content.pm.ProviderInfo provider = shell.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+            if (provider == null || !provider.exported || !player.equals(provider.packageName)
+                    || provider.readPermission != null || provider.pathPermissions != null) return null;
+            return shell.getContentResolver().loadThumbnail(uri, new android.util.Size(128, 128), null);
+        } catch (Exception unavailable) { return null; }
+    }
+
+    public static JSONObject read(MediaSessionManager manager, ComponentName listener, Context shell) throws Exception {
         MediaController selected = null;
         PlaybackState state = null;
         for (MediaController c : manager.getActiveSessions(listener)) {
@@ -61,11 +80,19 @@ public final class MediaReader {
         out.put("title", title.isEmpty() ? text(item.getTitle()) : title);
         out.put("artist", artist.isEmpty() ? text(item.getSubtitle()) : artist);
         out.put("duration", data.getLong(MediaMetadata.METADATA_KEY_DURATION));
-        // Never follow a player-supplied URI. A broken thumbnail must not suppress the title.
+        String key = new org.json.JSONArray().put(selected.getPackageName()).put(item.getMediaId())
+                .put(out.optString("title")).put(out.optString("artist")).put(out.optLong("duration"))
+                .put(String.valueOf(item.getIconUri())).toString();
+        if (shell != null && !out.optString("title").isEmpty() && key.equals(cachedKey))
+            return out.put("art", cachedArt);
+        cachedKey = cachedArt = null;
         try {
             Bitmap art = data.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             if (art == null) art = data.getBitmap(MediaMetadata.METADATA_KEY_ART);
             if (art == null) art = item.getIconBitmap();
+            if (art == null) {
+                art = thumbnail(shell, selected.getPackageName(), item.getIconUri());
+            }
             if (art == null) {
                 boolean uri = item.getIconUri() != null || data.containsKey(MediaMetadata.METADATA_KEY_ART_URI)
                         || data.containsKey(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
@@ -76,8 +103,11 @@ public final class MediaReader {
                 Bitmap small = Bitmap.createScaledBitmap(art, Math.max(1, Math.round(art.getWidth()*scale)),
                         Math.max(1, Math.round(art.getHeight()*scale)), true);
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                if (small.compress(Bitmap.CompressFormat.JPEG, 75, bytes) && bytes.size() <= 24576)
-                    out.put("art", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+                if (small.compress(Bitmap.CompressFormat.JPEG, 75, bytes) && bytes.size() <= 24576) {
+                    cachedArt = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
+                    cachedKey = key;
+                    out.put("art", cachedArt);
+                } else out.put("artStatus", "Thumbnail encoding failed");
             }
         } catch (RuntimeException ignored) { out.put("artStatus", "Artwork unavailable"); }
         return out;

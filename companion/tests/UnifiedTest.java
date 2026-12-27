@@ -213,6 +213,28 @@ public class UnifiedTest {
         assertTrue(MediaFrames.decode(new byte[]{0}, null).caption().contains("Unreadable"));
     }
 
+    @Test public void discoveredPortsStaySeparate() throws Exception {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            SharingDevices.Scan scan = new SharingDevices.Scan(screen.get(), (ip, number, legacy) -> fail());
+            String ip = "192.168.10.5";
+            scan.search.result.found(SharingDevices.PAIR, ip, 31001);
+            assertEquals(0, (int)scan.found.get(ip));
+            scan.search.result.found(SharingDevices.CONNECT, ip, 31002);
+            scan.search.result.found(SharingDevices.LEGACY, ip, 5556);
+            scan.search.result.found(SharingDevices.PAIR, ip, 31003);
+            assertEquals(31002, (int)scan.found.get(ip));
+            assertEquals(5556, (int)scan.legacy.get(ip));
+            assertEquals(31002, SharingDevices.refresh(screen.get(), ip, 31002));
+            scan.search.stop();
+        }
+    }
+
+    @Test public void thumbnailRejectsExternalAndCrossUserUris() {
+        Context c = RuntimeEnvironment.getApplication();
+        for (String uri : new String[]{"file:///a", "https://example.com/image", "content://10@player/art"})
+            assertNull(MediaReader.thumbnail(c, "player", android.net.Uri.parse(uri)));
+    }
+
     @Test public void discoveredLegacyChoiceKeepsWirelessPortSeparate() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             new AdbSetup(screen.get(), "192.168.10.5", 36543, true, i -> fail());

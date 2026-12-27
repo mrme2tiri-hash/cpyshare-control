@@ -107,7 +107,7 @@ A working scrcpy mirror only confirms the display connection. Check **Companion 
 | **Controls offline** | Check USB or Wi-Fi. Tap **Retry controls** on Android. If Linux shows **Pair device**, start a fresh pairing. |
 | **Paired over USB** or **Paired over Wi-Fi** | Open **Mirroring** on the phone to use the controls. |
 
-1. Open **Device settings → Profile**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Companion 0.11.2 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
+1. Open **Device settings → Profile**. Check the device name and connection. Click **Install companion** or **Update companion** and approve any installation prompt on the unlocked device. This installs the signed APK from this repository. Companion 0.11.3 uses the same development signing certificate as the earlier bundled builds, so the button can update that installation in place. Leave Android security checks enabled.
 2. Wait for **Installed**. The PC checks the installed package on the selected device and compares the SHA-256 of its base APK with the bundled file. A missing, different or unreadable APK keeps audio locked.
 3. Click **Pair device**. cpyshare control opens on the device. This step uses its own eight-digit code, separate from Android’s six-digit ADB code. Click **Copy code** on Linux. Focus the pairing field inside the scrcpy window and press **Ctrl+V**. If the keyboard is in UHID mode, try **Alt+V** or **Super+V** (scrcpy’s paste shortcut). On the device, **Paste code** uses the Android clipboard when it already contains the digits. You can also type the eight digits. Press **Enter**, **Done** or **Pair** within 90 seconds. The keyboard should close. After five incorrect attempts, disconnect and pair again.
 4. Wait for the paired status to show the active connection. The desktop control unlocks when verification, pairing and the optional server are all ready. Pairing alone never starts audio.
@@ -205,7 +205,7 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. The separate Audio streaming screen requests camera access for QR scanning and audio recording permission for Android playback capture. PC listening needs neither permission.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `ea7ed9e370e49fd703b26ac2ad90848989f32877ca2256d26208cf1a47182a00`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `dfe54cbda347721488eff607ce4552a0268491108377dad47caa7283d63fe5b5`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
 For your own builds install a JDK, zip, unzip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
 

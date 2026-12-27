@@ -63,47 +63,130 @@ final class SharingDevices {
         catch (java.net.SocketException | SecurityException unavailable) { return false; }
     }
 
-    static final class Scan implements NsdManager.DiscoveryListener {
-        private final Handler ui = new Handler(Looper.getMainLooper());
-        private final Activity owner;
-        private final Select select;
-        private final NsdManager nsd;
-        private final Queue<NsdServiceInfo> pending = new ArrayDeque<>();
-        private final Map<String, Integer> found = new TreeMap<>();
-        private AlertDialog progress;
-        private boolean resolving, closed;
+    static final String CONNECT = "_adb-tls-connect._tcp", PAIR = "_adb-tls-pairing._tcp", LEGACY = "_adb._tcp";
+    interface Result { void found(String type, String ip, int port); }
+
+    // One resolution queue per search, with the original service type kept across resolution.
+    static final class Search {
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final NsdManager nsd;
+        final Result result;
+        final List<NsdManager.DiscoveryListener> listeners = new ArrayList<>();
+        final Queue<NsdServiceInfo> pending = new ArrayDeque<>();
+        final Queue<String> types = new ArrayDeque<>();
+        boolean closed, resolving;
+
+        Search(android.content.Context c, Result result) {
+            nsd = c.getSystemService(NsdManager.class);
+            this.result = result;
+        }
+
+        void watch(String type) {
+            NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
+                public void onServiceFound(NsdServiceInfo info) {
+                    ui.post(() -> {
+                        if (closed || pending.size() >= 32) return;
+                        pending.add(info);
+                        types.add(type);
+                        resolveNext();
+                    });
+                }
+                public void onStartDiscoveryFailed(String t, int error) {}
+                public void onStopDiscoveryFailed(String t, int error) {}
+                public void onDiscoveryStarted(String t) {}
+                public void onDiscoveryStopped(String t) {}
+                public void onServiceLost(NsdServiceInfo info) {}
+            };
+            try {
+                nsd.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener);
+                listeners.add(listener);
+            } catch (RuntimeException unavailable) { /* Manual entry stays available. */ }
+        }
+
+        void stop() {
+            if (closed) return;
+            closed = true;
+            ui.removeCallbacksAndMessages(null);
+            for (NsdManager.DiscoveryListener l : listeners)
+                try { nsd.stopServiceDiscovery(l); } catch (RuntimeException ignored) {}
+        }
+
+        private void resolveNext() {
+            if (closed || resolving || pending.isEmpty()) return;
+            resolving = true;
+            try {
+                nsd.resolveService(pending.remove(), new NsdManager.ResolveListener() {
+                    public void onResolveFailed(NsdServiceInfo info, int error) { resolved(null); }
+                    public void onServiceResolved(NsdServiceInfo info) { resolved(info); }
+                });
+            } catch (RuntimeException unavailable) { resolved(null); }
+        }
+
+        private void resolved(NsdServiceInfo info) {
+            ui.post(() -> {
+                if (closed) return;
+                String type = types.remove();
+                if (info != null && info.getHost() instanceof java.net.Inet4Address
+                        && info.getHost().isSiteLocalAddress() && !isLocal(info.getHost()) && info.getPort() >= 1024 && info.getPort() <= 65535)
+                    result.found(type, info.getHost().getHostAddress(), info.getPort());
+                resolving = false;
+                resolveNext();
+            });
+        }
+
+    }
+
+    // Called only on a background worker. Discovery supplies a hint, never a new identity.
+    static int refresh(android.content.Context c, String address, int saved) throws InterruptedException {
+        if (address == null || !WirelessAdb.pinned(c, address)) return saved;
+        java.util.concurrent.ArrayBlockingQueue<Integer> answer = new java.util.concurrent.ArrayBlockingQueue<>(1);
+        Search search = new Search(c, (type, ip, port) -> {
+            if (address.equals(ip)) answer.offer(port);
+        });
+        try {
+            search.watch(CONNECT);
+            Integer port = answer.poll(2200, java.util.concurrent.TimeUnit.MILLISECONDS);
+            return port == null ? saved : port;
+        } finally { search.ui.post(search::stop); }
+    }
+
+    static final class Scan {
+        final Activity owner;
+        final Select select;
+        final Search search;
+        final Handler ui = new Handler(Looper.getMainLooper());
+        final Map<String,Integer> found = new TreeMap<>(), legacy = new HashMap<>();
+        AlertDialog progress;
 
         Scan(Activity activity, Select callback) {
             owner = activity;
             select = callback;
-            nsd = activity.getSystemService(NsdManager.class);
+            search = new Search(activity, (type, ip, port) -> {
+                found.putIfAbsent(ip, 0);
+                if (CONNECT.equals(type)) found.put(ip, port);
+                if (LEGACY.equals(type)) legacy.put(ip, port);
+            });
         }
 
         void start() {
             progress = new AppDialog(owner).setTitle("Find nearby")
-                    .setMessage("Looking for Wireless debugging on this network…")
-                    .setNegativeButton("Cancel", null).show();
-            progress.setOnDismissListener(d -> stop());
-            ui.postDelayed(this::finish, 5500);
-            try { nsd.discoverServices("_adb-tls-connect._tcp", NsdManager.PROTOCOL_DNS_SD, this); }
-            catch (RuntimeException unavailable) { finish(); }
-        }
-
-        private void stop() {
-            if (closed) return;
-            closed = true;
-            ui.removeCallbacksAndMessages(null);
-            try { nsd.stopServiceDiscovery(this); } catch (RuntimeException ignored) {}
+                    .setMessage("Looking for sharing devices…").setNegativeButton("Cancel", null).show();
+            progress.setOnDismissListener(d -> search.stop());
+            search.ui.postDelayed(this::finish, 5500);
+            search.watch(CONNECT);
+            search.watch(PAIR);
+            search.watch(LEGACY);
         }
 
         private void finish() {
-            if (closed) return;
-            stop();
+            if (search.closed) return;
+            search.stop();
             if (!progress.isShowing() || owner.isFinishing() || owner.isDestroyed()) return;
             progress.dismiss();
             List<String> ips = new ArrayList<>(found.keySet());
             List<String> rows = new ArrayList<>();
-            for (String ip : ips) rows.add(ip + ":" + found.get(ip)
+            for (String ip : ips) rows.add(ip + (found.get(ip) > 0 ? ":" + found.get(ip) : "")
+                    + (legacy.containsKey(ip) ? " · Legacy " + legacy.get(ip) : "")
                     + (WirelessAdb.paired(owner, ip) ? " · Pairing saved" : " · Pairing required"));
             AppDialog results = new AppDialog(owner);
             results.setTitle("Nearby sharing devices");
@@ -115,9 +198,10 @@ final class SharingDevices {
 
         private void choose(String ip, int port) {
             new AppDialog(owner).setTitle(ip).setItems(new String[]{
-                    "Wireless debugging · " + port + " · Encrypted",
-                    "Try legacy ADB · 5555 · Unencrypted"}, (d, index) -> {
+                    "Wireless debugging" + (port > 0 ? " · " + port : "") + " · Encrypted",
+                    "Try legacy ADB · " + legacy.getOrDefault(ip, 5555) + " · Unencrypted"}, (d, index) -> {
                 if (index == 0) { select.open(ip, port, false); return; }
+                if (legacy.containsKey(ip)) { select.open(ip, -legacy.get(ip), true); return; }
                 AlertDialog checking = new AppDialog(owner).setTitle("Checking legacy port 5555")
                         .setMessage("Checking reachability only. Use legacy ADB only on a trusted network.")
                         .setNegativeButton("Cancel", null).show();
@@ -136,40 +220,5 @@ final class SharingDevices {
             }).setNegativeButton("Cancel", null).show();
         }
 
-        public void onServiceFound(NsdServiceInfo info) {
-            ui.post(() -> {
-                if (closed || pending.size() >= 32) return;
-                pending.add(info);
-                resolveNext();
-            });
-        }
-
-        private void resolveNext() {
-            if (closed || resolving || pending.isEmpty()) return;
-            resolving = true;
-            try {
-                nsd.resolveService(pending.remove(), new NsdManager.ResolveListener() {
-                    public void onResolveFailed(NsdServiceInfo info, int error) { resolved(null); }
-                    public void onServiceResolved(NsdServiceInfo info) { resolved(info); }
-                });
-            } catch (RuntimeException unavailable) { resolved(null); }
-        }
-
-        private void resolved(NsdServiceInfo info) {
-            ui.post(() -> {
-                if (closed) return;
-                if (info != null && info.getHost() instanceof java.net.Inet4Address
-                        && info.getHost().isSiteLocalAddress() && !isLocal(info.getHost()) && info.getPort() >= 1024 && info.getPort() <= 65535)
-                    found.put(info.getHost().getHostAddress(), info.getPort());
-                resolving = false;
-                resolveNext();
-            });
-        }
-
-        public void onStartDiscoveryFailed(String type, int error) { ui.post(this::finish); }
-        public void onStopDiscoveryFailed(String type, int error) {}
-        public void onDiscoveryStarted(String type) {}
-        public void onDiscoveryStopped(String type) {}
-        public void onServiceLost(NsdServiceInfo info) {}
     }
 }

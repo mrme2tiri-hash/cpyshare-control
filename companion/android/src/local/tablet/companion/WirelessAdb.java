@@ -38,6 +38,10 @@ final class WirelessAdb {
         return c.getSharedPreferences("wirelessAdb", Context.MODE_PRIVATE);
     }
 
+    static boolean pinned(Context c, String address) {
+        return !peers(c).getString(address, "").isEmpty();
+    }
+
     static boolean paired(Context c, String address) { return peers(c).contains(address); }
 
     static void pair(Context c, InetAddress address, int port, byte[] code) throws Exception {

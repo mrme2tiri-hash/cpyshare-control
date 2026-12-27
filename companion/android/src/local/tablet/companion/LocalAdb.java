@@ -176,7 +176,10 @@ final class LocalAdb {
 
     static void listen(Context c, String host, Socket socket, int port, boolean wireless,
                        boolean duplicate, boolean opus, Traffic traffic, Player player) throws Exception {
+        if (wireless) port = SharingDevices.refresh(c, host, port);
         try (AdbConnection adb = connect(c, host, socket, port, wireless)) {
+            if (wireless && host != null) c.getSharedPreferences("direct", Context.MODE_PRIVATE)
+                    .edit().putInt(SharingDevices.key(host) + "TlsPort", port).apply();
             if (duplicate) {
                 try (AdbStream sdk = adb.open("shell:getprop ro.build.version.sdk")) {
                     String version = new String(sdk.read(), StandardCharsets.US_ASCII).trim();

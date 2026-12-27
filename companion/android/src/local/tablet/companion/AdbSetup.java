@@ -101,8 +101,8 @@ final class AdbSetup {
         boolean old = saved && (!local || prefs.contains("localWireless"));
         group.check((!tryLegacy && (discoveredPort > 0 || !old || prefs.getBoolean(prefix + "Wireless", false)) ? wireless : legacy).getId());
         if (tryLegacy) {
-            port.setText("5555");
-            status.setText("Port 5555 is reachable. Test connection to verify ADB authorization.");
+            port.setText(Integer.toString(discoveredPort < 0 ? -discoveredPort : 5555));
+            status.setText(discoveredPort < 0 ? "Advertised legacy port. Verify before listening." : "Port 5555 is reachable. Test connection to verify ADB authorization.");
         }
         AlertDialog.Builder builder = new AppDialog(a)
                 .setTitle(local ? "ADB on this sharing device" : "Connect to sharing device")
@@ -110,6 +110,7 @@ final class AdbSetup {
         builder.setPositiveButton(local ? "Save port" : "Listen", null);
         if (saved && !local) builder.setNeutralButton("Forget", null);
         dialog = builder.show();
+        if (!local && saved && wireless.isChecked() && discoveredPort == 0) detect(address, dialog, port, false);
         if (saved && !local) dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener(v -> {
             if (busy) return;
             new AppDialog(a).setTitle("Forget " + address + "?")
@@ -234,6 +235,20 @@ final class AdbSetup {
         status.post(() -> status.requestRectangleOnScreen(new android.graphics.Rect(0,0,status.getWidth(),status.getHeight())));
     }
 
+    private void detect(String ip, AlertDialog window, EditText field, boolean pairing) {
+        String initial = field.getText().toString();
+        SharingDevices.Search search = new SharingDevices.Search(activity, (type, address, number) -> {
+            if (!window.isShowing() || busy || !wireless.isChecked() || !address.equals(ip)
+                    || !address.equals(host.getText().toString().trim()) || !initial.contentEquals(field.getText())) return;
+            field.setText(Integer.toString(number));
+            field.setError(null);
+            status.setText(pairing ? "Pairing port detected." : "Connection port detected.");
+        });
+        window.setOnDismissListener(d -> search.stop());
+        search.ui.postDelayed(search::stop, pairing ? 60000 : 6000);
+        search.watch(pairing ? SharingDevices.PAIR : SharingDevices.CONNECT);
+    }
+
     private void pairing() {
         String target = address();
         if ("".equals(target)) return;
@@ -249,6 +264,7 @@ final class AdbSetup {
         AlertDialog prompt = builder.create();
         prompt.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         prompt.show();
+        if (!local) detect(target, prompt, pairing, true);
         prompt.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             int number;
             try { number = WirelessAdb.port(pairing.getText().toString()); }
@@ -261,7 +277,10 @@ final class AdbSetup {
             update(true, "Pairing…");
             new Thread(() -> {
                 String result = pair(activity, target, number, secret);
-                activity.runOnUiThread(() -> update(false, result));
+                activity.runOnUiThread(() -> {
+                    update(false, result);
+                    if (!local && dialog.isShowing() && result.startsWith("Paired.")) detect(target, dialog, port, false);
+                });
             }, "adb-pair").start();
         });
     }

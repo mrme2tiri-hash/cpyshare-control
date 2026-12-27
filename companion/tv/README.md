@@ -1,4 +1,4 @@
-# cpyshare control 0.11.2 · Android audio streaming
+# cpyshare control 0.11.3 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.11.2 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.11.3 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.11.2.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.11.3.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -50,7 +50,7 @@ Android’s player, lock screen and headset control the first available source u
 
 - **Direct ADB** reads the sharing device’s active media session automatically via a temporary helper. This works independently of Opus or PCM and needs no notification access. If that fails, cpyshare tries the device’s media session report.
 - **PC bridge** sends available title, artist, state and timing from the sharing device’s media session report. This report does not include artwork. Update the bridge and listener for this feature.
-- **Android capture** works without ADB. When the sender enables remote media controls, the listener can use a saved Wireless debugging pairing for the same address to read current media details. This is on by default under **Extra → Use paired Wireless debugging for Android capture media info** and takes effect on connection. No notification access is needed. If the saved port changes, update the Wireless debugging connection and reconnect. Legacy addresses are never tried automatically. The media session report is text only. Embedded artwork is available through the media helper when the player supplies it.
+- **Android capture** works without ADB. When the sender enables remote media controls, the listener can use a saved Wireless debugging pairing for the same address to read current media details. This is on by default under **Extra → Use paired Wireless debugging for Android capture media info** and takes effect on connection. No notification access is needed. If the saved port changes, update the Wireless debugging connection and reconnect. Legacy addresses are never tried automatically. The media session report is text only. The helper reads embedded artwork or a local thumbnail from the player’s own accessible content provider. It caches the thumbnail for the current track. It never downloads artwork from the web. Under **Show diagnostics**, the **Media** line reports whether the helper received artwork or had to use a text-only report.
 
 Players can omit fields or restrict access. Embedded artwork is shown when available. Tap **Refresh media info** or open **Show diagnostics** and look for the **Media** line for that source. Missing details do not prevent source commands.
 
@@ -70,7 +70,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.11.2 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.11.3 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -163,7 +163,11 @@ Each installation has its own ADB identity. Pairing one client does not grant an
 
 ### Find and save sharing devices
 
-Use **Find nearby** to look for Wireless debugging connection ports advertised on the local network. The scan skips addresses identified as belonging to this device. Manual entry and saved addresses are unaffected. Confirm the address and port against the sharing device before continuing. Discovery does not grant authorization. If your router blocks discovery, enter the address manually.
+Use **Find nearby** to find devices advertising Wireless debugging, temporary pairing or legacy ADB on the local network. Select your device and choose **Wireless debugging**. Open **Pair with code** and keep the sharing device’s pairing-code screen open. For up to a minute cpyshare looks for the temporary pairing port on the selected IP. Confirm the port and enter the six-digit code. The regular connection port is discovered separately after pairing.
+
+When reconnecting, cpyshare looks for a new connection port at the saved IP and checks the previously verified device certificate. If discovery times out, it tries the saved port. If the device IP changes, check its new address before reconnecting.
+
+The scan skips addresses identified as belonging to this device. Manual entry and saved addresses are unaffected. Confirm the address and port against the sharing device before continuing. Discovery does not grant authorization. If your router blocks discovery, enter the address manually.
 
 Give the device an optional name. **Listen** saves the address, name and selected port. Open **On this device** again to choose a saved device, edit its name or port, add a device or choose **Forget**. Saved pairing status is local. Use **Test connection** to check current availability.
 
@@ -171,7 +175,7 @@ Give the device an optional name. **Listen** saves the address, name and selecte
 
 If ADB debugging already opens port 5555, choose **Legacy ADB · unencrypted**, enter 5555 and approve the system prompt. **Check port 5555** only checks local reachability. A blocked loopback connection does not tell you whether another device can connect.
 
-If the sharing device already has legacy ADB enabled, choose its address in **Find nearby** and select **Try legacy ADB**. This checks only whether port 5555 is reachable. Use **Test connection** to verify authorization. Legacy traffic is unencrypted. Prefer Wireless debugging and use legacy only on a trusted private network.
+If the sharing device already has legacy ADB enabled, choose its address in **Find nearby** and select **Try legacy ADB**. An advertised legacy port is offered explicitly. Otherwise this checks whether port 5555 is reachable. Use **Test connection** to verify authorization. Legacy traffic is unencrypted. Prefer Wireless debugging and use legacy only on a trusted private network.
 
 On a listening device, expand **Manage legacy ADB** to see the port controls. To switch modes, enter the **current** connection port in the paired Wireless debugging form or enter an existing, authorized classic ADB port under Legacy ADB. Choose **Enable legacy port 5555** and confirm. Android may disconnect existing sessions. Check the result, select **Legacy ADB** explicitly and enter 5555. The app never falls back to plaintext on its own.
 

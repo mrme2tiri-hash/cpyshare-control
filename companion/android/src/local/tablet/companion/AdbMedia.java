@@ -20,7 +20,7 @@ final class AdbMedia extends Thread {
         String key = SharingDevices.key(host);
         int port = prefs.getInt(key + "TlsPort", 0);
         if (!SharingDevices.saved(prefs).contains(host) || !prefs.getBoolean(key + "Wireless", false)
-                || port < 1024 || port > 65535 || !WirelessAdb.paired(c, host)) return null;
+                || port < 1024 || port > 65535 || !WirelessAdb.pinned(c, host)) return null;
         AdbMedia reader = new AdbMedia(c, null, publish);
         reader.host = host;
         reader.port = port;
@@ -98,12 +98,16 @@ final class AdbMedia extends Thread {
                     timer.removeCallbacks(timeout);
                     String error = value.optString("error");
                     if ("denied".equals(error)) return "MediaSession access denied";
-                    if ("helper".equals(error)) return failure;
+                    if ("helper".equals(error)) return failure + " · " + value.optString("phase", "startup")
+                            + " · " + value.optString("kind", "unknown");
                     if ("empty".equals(error) || value.optString("title").isEmpty()) {
                         NowPlaying other = fallback("MediaSession returned no title");
-                        if (!other.title.isEmpty() || "empty".equals(error)) {
-                            publish.accept(other);
-                        } else publish.accept(NowPlaying.parse(value, previous));
+                        if (!other.title.isEmpty() && other.app.equals(value.optString("app"))) {
+                            value.put("title", other.title);
+                            if (value.optString("artist").isEmpty()) value.put("artist", other.artist);
+                        }
+                        previous = "empty".equals(error) ? other : NowPlaying.parse(value, previous);
+                        publish.accept(previous);
                     } else {
                         previous = NowPlaying.parse(value, previous);
                         publish.accept(previous);
@@ -117,6 +121,7 @@ final class AdbMedia extends Thread {
         } catch (Exception unavailable) {
             if (unavailable instanceof InterruptedException || unavailable instanceof InterruptedIOException)
                 failure = "ADB media helper timed out";
+            else failure += " · " + unavailable.getClass().getSimpleName();
         } finally { timer.removeCallbacks(timeout); }
         return failure;
     }
@@ -125,7 +130,7 @@ final class AdbMedia extends Thread {
         if (host == null) { observe(); return; }
         // Never attach this connection to the PCM transport or use it for playback keys.
         try (java.net.Socket socket = new java.net.Socket();
-             AdbConnection connection = LocalAdb.connect(context, host, socket, port, true)) {
+             AdbConnection connection = LocalAdb.connect(context, host, socket, SharingDevices.refresh(context, host, port), true)) {
             adb = connection;
             if (!closed) observe();
         } catch (Exception unavailable) {
