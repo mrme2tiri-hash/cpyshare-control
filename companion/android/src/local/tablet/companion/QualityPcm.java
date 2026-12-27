@@ -36,7 +36,8 @@ final class QualityPcm {
     private final boolean directAdb;
     private final ListeningPcm filter = new ListeningPcm();
     private final byte[] block = new byte[LivePcm.BLOCK_BYTES];
-    private int offset = block.length;
+    private byte[] pending = block;
+    private int offset, limit;
     private int target, underruns, low = Integer.MAX_VALUE, high, correction;
     private long stableSince, windowStart, blockedSince = -1;
     private boolean started, priming = true, adjustable = true;
@@ -62,22 +63,23 @@ final class QualityPcm {
 
     // A separate controller per output. Never combine pitch-preserving speed
     // with setPlaybackRate, which changes both tempo and pitch.
-    private boolean sync, unsupported;
+    private boolean sync;
+    private StereoTempo tempo;
     private int extraPermille, reserveMs;
     private long reserveUntil;
     void enableSync() { sync = true; }
-    boolean unsupported() { return unsupported; }
+    boolean softwareSync() { return tempo != null; }
     int speedPermille() { return 1000 + extraPermille; }
 
     private void speed(int extra) throws IOException {
-        if (extra == extraPermille || unsupported) return;
-        if (out.speed(1f + extra / 1000f)) {
-            extraPermille = extra;
-        } else {
-            unsupported = true;
-            // Recreate a track that cannot return to normal speed.
-            if (extraPermille != 0) throw new IOException("Cannot restore playback speed");
+        if (extra == extraPermille) return;
+        if (tempo == null && !out.speed(1f + extra / 1000f)) {
+            // Never apply software correction on top of a sped-up output.
+            if (extraPermille != 0 && !out.speed(1f))
+                throw new IOException("Cannot restore playback speed");
+            tempo = new StereoTempo();
         }
+        extraPermille = extra;
     }
 
     private void synchronize(int depth, long now, int gapMs, boolean starved) throws IOException {
@@ -148,7 +150,7 @@ final class QualityPcm {
     // and let the caller check pause/restart before trying again.
     boolean pump(PcmQueue queue, long now, int gapMs, int channels, boolean clicks)
             throws IOException, InterruptedException {
-        if (offset == block.length) {
+        if (offset == limit) {
             // The original Cinema path kept feeding a nonempty output queue.
             // A delayed underrun report alone should not start another refill.
             int depth = queue.depth();
@@ -156,17 +158,25 @@ final class QualityPcm {
             if (mode == Mode.CINEMA && depth >= 4) underruns = out.underruns();
             adapt(now, gapMs, depth);
             if (sync) synchronize(depth, now, gapMs, underruns > previous);
-            int need = priming ? (target * 48 + FRAMES - 1) / FRAMES : 1;
-            int n = queue.poll(block, need);
-            if (n < 0) throw new java.io.EOFException("Stream ended");
-            if (n == 0) return true;
-            if (n != block.length) throw new IOException("Incomplete audio block");
-            filter.process(block, channels, clicks);
+            if (tempo != null && tempo.due(extraPermille) && queue.takeWindow(tempo.window)) {
+                pending = tempo.window;
+                filter.process(pending, channels, clicks);
+                limit = tempo.compress();
+            } else {
+                int need = priming ? (target * 48 + FRAMES - 1) / FRAMES : 1;
+                int n = queue.poll(block, need);
+                if (n < 0) throw new java.io.EOFException("Stream ended");
+                if (n == 0) return true;
+                if (n != block.length) throw new IOException("Incomplete audio block");
+                pending = block;
+                limit = n;
+                filter.process(block, channels, clicks);
+            }
             offset = 0;
             priming = false;
         }
-        int written = out.write(block, offset, block.length - offset);
-        if (written < 0 || written > block.length - offset || written % LivePcm.FRAME_BYTES != 0)
+        int written = out.write(pending, offset, limit - offset);
+        if (written < 0 || written > limit - offset || written % LivePcm.FRAME_BYTES != 0)
             throw new IOException("Stereo output stopped");
         if (written == 0) {
             if (blockedSince < 0) blockedSince = now;
@@ -174,13 +184,14 @@ final class QualityPcm {
             return false;
         }
         blockedSince = -1;
+        if (tempo != null) tempo.account(written, extraPermille);
         offset += written;
         warmup = Math.max(0, warmup - written / LivePcm.FRAME_BYTES);
         if (!started) {
             out.start();
             started = true;
         }
-        if (!sync && offset == block.length) drift(queue.depth(), now);
+        if (!sync && offset == limit) drift(queue.depth(), now);
         return true;
     }
 }

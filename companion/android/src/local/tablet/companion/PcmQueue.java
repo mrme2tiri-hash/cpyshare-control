@@ -37,6 +37,22 @@ final class PcmQueue {
         notifyAll();
     }
 
+    // Take a complete tempo window atomically so a concurrent reset cannot
+    // splice together samples from opposite sides of a pause or live sync.
+    synchronized boolean takeWindow(byte[] dst) {
+        int n = dst.length / LivePcm.BLOCK_BYTES;
+        if (closed || count < n) return false;
+        for (int i = 0; i < n; i++) {
+            if (sizes[(head + i) % blocks.length] != LivePcm.BLOCK_BYTES) return false;
+        }
+        for (int i = 0; i < n; i++) {
+            System.arraycopy(blocks[head], 0, dst, i * LivePcm.BLOCK_BYTES, LivePcm.BLOCK_BYTES);
+            head = (head + 1) % blocks.length;
+        }
+        count -= n;
+        return true;
+    }
+
     synchronized int take(byte[] dst) throws InterruptedException {
         while (!closed && count == 0) wait();
         return remove(dst);

@@ -1,4 +1,4 @@
-# cpyshare control 0.9.7 · Android audio streaming
+# cpyshare control 0.9.8 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.7 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.8 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.9.7.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.9.8.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.9.7 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.8 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -115,13 +115,19 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 ## Reducing listening delay
 
-**Automatic synchronization · Experimental** is off by default. On the listening device, enable it under **Playback mode**. Each source monitors its own queue. After at least two seconds of sustained excess, Android can play that source 0.5–2% faster while preserving pitch. Large read gaps, underruns or low reserves suspend correction. Recent gaps raise the reserve temporarily. The controller does not skip samples to catch up. The one-second overflow limit still applies.
+**Automatic synchronization · Experimental** is off by default. On the listening device, enable it under **Playback mode**. Each source monitors its own queue. After at least two seconds of sustained excess, Android can play that source 0.5–2% faster while preserving pitch. Large read gaps, underruns or low reserves suspend correction. Recent gaps raise the reserve temporarily. Gradual correction keeps the queue intact. The one-second overflow limit still applies.
 
-**Show diagnostics** reports the excess over the playback target and the requested speed. A speed of 1.020× recovers about 20 ms per second under steady input. If Android rejects speed control, playback continues at normal speed. The queue measures waiting audio on the listener. It cannot measure lip sync with the sharing device’s screen.
+**Show diagnostics** reports the excess over the playback target and the requested speed. A speed of 1.020× recovers about 20 ms per second under steady input. If Android rejects speed control, **Software sync** blends short, matching sections of stereo audio to gradually shorten playback. The app tries Android speed control again when a new output opens. The queue measures waiting audio on the listener. It cannot measure lip sync with the sharing device’s screen.
 
 Tap **Sync now** to skip queued audio immediately and refill from the live stream. With two sources, select one. Holding **Restart** still offers the same option.
 
+To do this once automatically, enable **Extra · App preferences → Sync once after connecting**. It is off by default because it can skip part of a word or song. The listener checks the first 30 seconds after each connection, including codec changes. It makes one decision after four seconds of steady input and playback. It clears the queue only if both samples show at least 120 ms above target and the excess remains at the time of the reset. A pause or manual sync cancels the startup check. Changing playback presets does not rearm it.
+
 ## Restart and interruptions
+
+**Reconnect stalled ADB audio** is on by default in **Extra · App preferences**. After eight seconds without new decoded frames, the listener reconnects just the affected direct ADB source, keeping its codec and speaker settings. This can briefly interrupt capture. Silent audio frames count as data. Pausing the listener suspends the check. A sharing app that stops sending frames entirely during a pause can also trigger it.
+
+Automatic recovery allows up to two reconnects. Thirty seconds of steady input restores the retry budget. For failures that close the connection, use the separate **Retry lost ADB or saved bridge connections** option. If playback stays stuck, hold **Restart → Reconnect to source**. Diagnostics distinguish missing ADB audio packets, a wait for decoded audio, and stalled playback. Missing packets alone cannot establish whether the sharing device or network caused a stall.
 
 Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** to clear the queue or reconnect on direct ADB or a saved bridge. Compare **Show diagnostics → Underruns** before and after a stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
 

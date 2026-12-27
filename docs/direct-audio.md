@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · Companion 0.9.7
+# Audio streaming and remembered pairing · Companion 0.9.8
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -31,6 +31,8 @@ Each invite admits one receiver, expires after two minutes waiting, and closes a
 The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a second listener or mixing two senders. Use one fresh invite for each additional device. Only the initial connection can use a saved pairing. The sender shares one capture across independent, bounded queues. If a listener falls behind, its queue discards the oldest samples. On Android each incoming source has a separate track. The local media player controls them together. Pausing discards incoming sound until Play resumes live listening. These changes apply to Android Audio streaming. Linux controls and PC Audio Share retain their existing behavior.
 
 ### Restart and interruptions
+
+Direct ADB audio can [recover from stalled input](../companion/tv/README.md#restart-and-interruptions) after eight seconds. Enable [one-time startup sync](../companion/tv/README.md#reducing-listening-delay) separately if you want to skip excess buffered audio after the connection stabilizes.
 
 - Tap **Restart** on the listener to release and reopen the selected Android audio output while retaining queued audio. Hold it to clear the queue or reconnect a direct ADB source or saved PC bridge. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
 - On the sender, **Restart** rebuilds capture for both listeners within the existing session. Linux **Restart bridge audio** restarts only that bridge’s scrcpy process. Neither action resets the system ADB server or revokes pairing.

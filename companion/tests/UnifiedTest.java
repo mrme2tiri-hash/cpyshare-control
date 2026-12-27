@@ -338,6 +338,12 @@ public class UnifiedTest {
             assertNull(find(root, "Sync now"));
             find(root, "Extra · App preferences").performClick();
             assertFalse(((CheckBox)find(root, "Switch to PCM if Opus fails")).isChecked());
+            assertTrue(((CheckBox)find(root, "Reconnect stalled ADB audio")).isChecked());
+            CheckBox startup = (CheckBox)find(root, "Sync once after connecting");
+            assertFalse(startup.isChecked());
+            startup.performClick();
+            assertTrue(view.getSharedPreferences("direct", 0).getBoolean("startupSync", false));
+            assertFalse(sync.isChecked());
             DirectAudioService.active = DirectAudioService.receiving = true;
             DirectAudioService.occupied = DirectAudioService.ready = 3;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);

@@ -61,6 +61,7 @@ final class OpusInput extends InputStream {
 
     private void decode() throws IOException {
         while (true) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             int index = decoder.dequeueOutputBuffer(info, 0);
             if (index >= 0) {
                 try {

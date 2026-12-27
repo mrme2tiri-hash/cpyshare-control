@@ -113,7 +113,10 @@ public final class DirectAudioService extends Service {
             return;
         }
         peer.arrivals = new AudioTiming();
-        if (catchUp) peer.queue.reset();
+        if (catchUp) {
+            peer.startupUntil = 0;
+            peer.queue.reset();
+        }
         peer.stats = "";
         peer.revision++;
         refreshPeers();
@@ -143,7 +146,10 @@ public final class DirectAudioService extends Service {
         volatile int gap;
         volatile boolean stopping;
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
-        boolean remotePaused, interrupted, opus, syncUnsupported;
+        boolean remotePaused, interrupted, opus;
+        final AudioRecovery recovery = new AudioRecovery();
+        volatile long startupUntil, lastLongGap;
+        boolean stallReported;
         volatile String opusError;
         volatile boolean codecFailure;
         volatile com.tananaev.adblib.AdbConnection adb;
@@ -163,6 +169,7 @@ public final class DirectAudioService extends Service {
         volatile long slowWrites;
         volatile AudioServer server;
         volatile Socket connection;
+        volatile Thread reader;
         volatile boolean closed;
         volatile boolean connected;
         String stats = "";
@@ -175,6 +182,9 @@ public final class DirectAudioService extends Service {
         void close() {
             closed = true;
             queue.close();
+            // The decoder may be polling MediaCodec instead of reading the socket.
+            Thread activeReader = reader;
+            if (adb != null && activeReader != null) activeReader.interrupt();
             new Thread(() -> {
                 AudioServer endpoint = server;
                 if (endpoint != null) endpoint.close();
@@ -212,9 +222,14 @@ public final class DirectAudioService extends Service {
         paused = value;
         if (value) {
             publishedEpoch++;
-            for (Peer peer : slots) if (peer != null) peer.queue.clear();
+            for (Peer peer : slots) if (peer != null) {
+                peer.startupUntil = 0;
+                peer.queue.clear();
+            }
         }
         if (!value) {
+            for (Peer peer : slots) if (peer != null)
+                peer.recovery.resume(SystemClock.elapsedRealtime());
             pausedForInterruption = false;
             if (focus != null) focus.request();
             for (Peer peer : slots) if (peer != null && peer.interrupted) {
@@ -461,7 +476,7 @@ public final class DirectAudioService extends Service {
             notice = "Opus failed. Reconnecting source " + (peer.index + 1) + " with PCM…";
             return;
         }
-        if (!message.isEmpty() && receiving && peer.retry != null && peer.attempts < 2
+        if (!message.isEmpty() && receiving && peer.retry != null && AudioRecovery.canRetry(peer.attempts)
                 && (peer.connected || peer.attempts > 0) && option("recover", false)) {
             replace(peer, peer.attempts + 1);
             return;
@@ -480,10 +495,40 @@ public final class DirectAudioService extends Service {
         }
     }
 
+    // Independent of the renderer so switching modes cannot hide a stuck reader.
+    private void checkAdb(Peer peer) {
+        if (stopped || peer.closed || peer.stopping || slots[peer.index] != peer
+                || !peer.connected || peer.queue.isClosed()) return;
+        long now = SystemClock.elapsedRealtime();
+        boolean stalled = peer.recovery.stalled(now, peer.lastRead, paused);
+        if (peer.recovery.recovered(now)) peer.attempts = 0;
+        if (stalled) {
+            if (AudioRecovery.canRetry(peer.attempts) && option("stallRecovery", true)) {
+                replace(peer, peer.attempts + 1);
+                notice = "No audio for 8 seconds. Reconnecting source " + (peer.index + 1)
+                        + " (" + (peer.attempts + 1) + "/" + AudioRecovery.MAX_RETRIES + ")…";
+                return;
+            }
+            if (!peer.stallReported) {
+                peer.stallReported = true;
+                temporaryNotice("Source " + (peer.index + 1) + " stalled. Hold Restart to reconnect.");
+            }
+        } else peer.stallReported = false;
+        main.postDelayed(() -> checkAdb(peer), 1000);
+    }
+
     private void connected(Peer peer) {
         main.post(() -> {
             if (stopped || peer.closed) return;
             peer.connected = true;
+            if (receiving) {
+                long now = SystemClock.elapsedRealtime();
+                if (!paused && option("startupSync", false)) peer.startupUntil = now + 30000;
+                if (peer.adb != null) {
+                    peer.recovery.resume(now);
+                    main.postDelayed(() -> checkAdb(peer), 1000);
+                }
+            }
             if (receiving && paused && option("interrupt", true) && pausedForInterruption) {
                 peer.interrupted = true;
                 controls.execute(() -> peer.send('P'));
@@ -649,6 +694,7 @@ public final class DirectAudioService extends Service {
                 if (previousRead != 0 && now - previousRead > 25) {
                     peer.gap = (int)Math.min(now - previousRead, 1000);
                     peer.gapAt = now;
+                    if (peer.gap >= 150) peer.lastLongGap = now;
                 }
                 peer.received += data.length / LivePcm.FRAME_BYTES;
                 peer.lastRead = now;
@@ -763,7 +809,8 @@ public final class DirectAudioService extends Service {
                     continue;
                 }
                 main.post(() -> {
-                    if (stopped || peer.closed || revision != peer.revision || selected != mode) return;
+                    if (stopped || peer.closed || revision != peer.revision || selected != mode
+                            || sync != autoSync || epoch != publishedEpoch) return;
                     peer.stats = "Buffering…";
                     refreshPeers();
                 });
@@ -771,7 +818,10 @@ public final class DirectAudioService extends Service {
                 try {
                     if (!reading) {
                         connected(peer);
-                        new Thread(() -> readNetwork(peer, input), "direct-read-" + peer.index).start();
+                        peer.reader = new Thread(() -> {
+                            if (!stopped && !peer.closed) readNetwork(peer, input);
+                        }, "direct-read-" + peer.index);
+                        peer.reader.start();
                         reading = true;
                     }
                     render(peer, output, selected, epoch, revision, sync);
@@ -803,8 +853,9 @@ public final class DirectAudioService extends Service {
         boolean directAdb = peer.adb != null;
         peer.traffic.reset();
         QualityPcm player = new QualityPcm(output, selected, sampleAt, directAdb);
-        if (!sync) peer.syncUnsupported = false;
-        if (sync && !peer.syncUnsupported) player.enableSync();
+        if (sync) player.enableSync();
+        AudioRecovery.Startup startup = new AudioRecovery.Startup();
+        int lastRefills = 0;
         int underruns = output.underruns();
         float gain = 1f;
         while (!stopped && !paused && !peer.closed && epoch == publishedEpoch
@@ -813,11 +864,7 @@ public final class DirectAudioService extends Service {
             if (gain != volume) { output.track.setVolume(volume); gain = volume; }
             long now = SystemClock.elapsedRealtime();
             int gap = (!directAdb || peer.gapAt >= startedAt) && now - peer.gapAt < 1000 ? peer.gap : 0;
-            try {
-                if (!player.pump(peer.queue, now, gap, channels, reduceClicks)) SystemClock.sleep(1);
-            } finally {
-                if (player.unsupported()) peer.syncUnsupported = true;
-            }
+            if (!player.pump(peer.queue, now, gap, channels, reduceClicks)) SystemClock.sleep(1);
             long elapsed = now - sampleAt;
             if (elapsed < 2000) continue;
             long incoming = peer.received, played = output.head();
@@ -825,11 +872,36 @@ public final class DirectAudioService extends Service {
             String signal = peer.lastRead == 0 || now - peer.lastRead > 250 ? "Waiting for data"
                     : now - peer.lastAudible > 250 ? "Silent samples" : "Audio";
             int queued = Math.round(peer.queue.depth() * 128 / 48f);
+            if (peer.startupUntil > now) {
+                int target = player.targetMs();
+                AudioRecovery.Startup.Decision decision = startup.sample(elapsed, incoming - received,
+                        (played - head) & 0xffffffffL, queued - target,
+                        player.priming() || total != underruns || player.refills() != lastRefills
+                                || peer.lastLongGap > sampleAt);
+                lastRefills = player.refills();
+                if (decision != AudioRecovery.Startup.Decision.WAIT) main.post(() -> {
+                    if (stopped || paused || peer.closed || slots[peer.index] != peer
+                            || revision != peer.revision || selected != mode || sync != autoSync
+                            || epoch != publishedEpoch || peer.startupUntil <= SystemClock.elapsedRealtime()) return;
+                    peer.startupUntil = 0;
+                    if (decision == AudioRecovery.Startup.Decision.SYNC && option("startupSync", false)
+                            && peer.queue.depth() * 128 / 48 >= target + 120) {
+                        restart(peer.index, false, true);
+                        temporaryNotice("Synced source " + (peer.index + 1) + " after connecting.");
+                    }
+                });
+            }
             String adjustment = !sync ? " · Rate adjustment " + player.correctionHz() + " Hz"
-                    : peer.syncUnsupported ? "\nSync unavailable on this output"
-                    : "\n" + (player.speedPermille() > 1000 ? "Catching up" : "Monitoring")
+                    : "\n" + (player.softwareSync() ? "Software sync · " : "") + (player.speedPermille() > 1000 ? "Catching up" : "Monitoring")
                             + " · Excess " + Math.max(0, queued - player.targetMs()) + " ms · "
                             + String.format(java.util.Locale.ROOT, "%.3f×", player.speedPermille() / 1000f);
+            if (directAdb && now - Math.max(startedAt, peer.lastRead) >= 3000) {
+                signal = now - peer.traffic.lastPacket >= 3000 ? "No ADB audio packets"
+                        : "Packets received, waiting for decoded audio";
+                signal += " · Hold Restart to reconnect";
+            } else if (incoming > received && played == head && !player.priming()) {
+                signal = "Audio received, output stalled";
+            }
             String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + (player.priming() ? " · Buffering" : "")
                     + " · In " + (incoming - received) * 1000 / elapsed
                     + " · Played " + ((played - head) & 0xffffffffL) * 1000 / elapsed + " frames/s"
@@ -846,7 +918,7 @@ public final class DirectAudioService extends Service {
             sampleAt = now;
             underruns = total;
             main.post(() -> {
-                if (stopped || peer.closed || peer.revision != revision || selected != mode || epoch != publishedEpoch) return;
+                if (stopped || peer.closed || peer.revision != revision || selected != mode || sync != autoSync || epoch != publishedEpoch) return;
                 peer.stats = metrics;
                 refreshPeers();
             });

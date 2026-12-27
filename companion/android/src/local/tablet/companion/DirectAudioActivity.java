@@ -274,6 +274,9 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
+        option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);
+        option(settings, "Sync once after connecting", "startupSync", false);
+        text(settings, "Skips excess queued audio once after playback stabilizes. Also applies after codec changes.", 14, muted);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
         heading(settings, "Background playback", "awake");
         CheckBox awake = new CheckBox(this);

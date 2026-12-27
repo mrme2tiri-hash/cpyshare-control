@@ -62,8 +62,10 @@ final class LocalAdb {
     static final class Traffic {
         private long bytes, packets;
         private int largest;
+        volatile long lastPacket;
 
         synchronized void record(int size) {
+            if (size > 0) lastPacket = android.os.SystemClock.elapsedRealtime();
             bytes += size;
             packets++;
             largest = Math.max(largest, size);

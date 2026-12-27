@@ -243,6 +243,74 @@ public class QualityPcmTest {
         assertEquals(1000, player.speedPermille());
     }
 
+    @Test public void recoveryIgnoresPauseAndContinuousSilence() {
+        AudioRecovery watcher = new AudioRecovery();
+        assertTrue(AudioRecovery.canRetry(0));
+        assertTrue(AudioRecovery.canRetry(1));
+        assertFalse(AudioRecovery.canRetry(2));
+        watcher.resume(100);
+        assertFalse(watcher.stalled(8099, 0, false));
+        assertTrue(watcher.stalled(8100, 0, false));
+        assertFalse(watcher.stalled(20000, 0, true));
+        watcher.resume(21000);
+        assertFalse(watcher.stalled(28000, 0, false));
+        for (long now = 29000; now <= 59000; now += 1000) {
+            assertFalse(watcher.stalled(now, now - 20, false));
+            assertEquals(now == 59000, watcher.recovered(now));
+        }
+        assertTrue(watcher.stalled(67000, 58980, false));
+        assertFalse(watcher.recovered(67000));
+    }
+
+    @Test public void startupRequiresTwoStableSamplesAndExcessInBoth() {
+        AudioRecovery.Startup check = new AudioRecovery.Startup();
+        assertEquals(AudioRecovery.Startup.Decision.WAIT, check.sample(2000,96000,96000,350,false));
+        assertEquals(AudioRecovery.Startup.Decision.WAIT, check.sample(2000,96000,96000,350,true));
+        assertEquals(AudioRecovery.Startup.Decision.WAIT, check.sample(2000,1000,96000,350,false));
+        assertEquals(AudioRecovery.Startup.Decision.WAIT, check.sample(2000,96000,96000,350,false));
+        assertEquals(AudioRecovery.Startup.Decision.SYNC, check.sample(2000,96000,96000,120,false));
+        check = new AudioRecovery.Startup();
+        assertEquals(AudioRecovery.Startup.Decision.WAIT, check.sample(2000,96000,96000,20,false));
+        assertEquals(AudioRecovery.Startup.Decision.KEEP, check.sample(2000,96000,96000,300,false));
+    }
+
+    @Test public void softwareSyncAlignsStereoPeriodsAndHonorsPartialWrites() throws Exception {
+        Fake out = new Fake();
+        out.capacity = 124;
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.LOW, 0, true);
+        player.enableSync();
+        PcmQueue q = incoming();
+        byte[] data = BLOCK.clone();
+        int submitted = 0;
+        // A 480 Hz tone with opposite stereo phases. Matching periods should
+        // produce the original waveform, even across a shortened window.
+        for (int tick = 0; tick < 20000; tick++) {
+            while (q.depth() < 200) {
+                for (int i = 0; i < data.length; i += 4) {
+                    int v = (submitted++ % 100 - 50) * 500;
+                    data[i] = (byte)v;
+                    data[i+1] = (byte)(v >> 8);
+                    data[i+2] = (byte)-v;
+                    data[i+3] = (byte)(-v >> 8);
+                }
+                q.offer(data, data.length);
+            }
+            player.pump(q, tick, 0, 0, false);
+        }
+        assertTrue(player.softwareSync());
+        assertEquals(1020, player.speedPermille());
+        assertEquals(0, q.droppedFrames());
+        byte[] rendered = out.output.toByteArray();
+        int consumed = submitted - q.depth() * 128;
+        double ratio = consumed * 4.0 / rendered.length;
+        assertTrue("tempo " + ratio, ratio > 1.015 && ratio < 1.022);
+        for (int i = 0; i < rendered.length; i += 4) {
+            int v = (i / 4 % 100 - 50) * 500;
+            assertEquals(v, (rendered[i] & 255) | (rendered[i+1] << 8));
+            assertEquals(-v, (rendered[i+2] & 255) | (rendered[i+3] << 8));
+        }
+    }
+
     @Test public void unsupportedSpeedLeavesOutputRunning() throws Exception {
         Fake out = new Fake();
         QualityPcm player = new QualityPcm(out, QualityPcm.Mode.QUALITY, 0);
@@ -250,8 +318,8 @@ public class QualityPcmTest {
         PcmQueue q = incoming();
         offer(q, 200);
         for (int i = 0; i < 10; i++) player.pump(q, i*500, 0, 0, false);
-        assertTrue(player.unsupported());
-        assertEquals(1000, player.speedPermille());
+        assertTrue(player.softwareSync());
+        assertEquals(1020, player.speedPermille());
         assertEquals(10 * BLOCK.length, out.output.size());
     }
 
