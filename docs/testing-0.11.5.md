@@ -44,9 +44,7 @@ project's verified, app-local copies if needed, run
 The CI APK installs separately as **cpyshare test** with a temporary signing
 key. It has separate data and may require fresh pairing. Keep the existing app
 installed. To try another CI run, remove only the old test copy first.
-The desktop's Install companion action still uses the trusted APK from 0.11.4.
-Use the separate APK for standalone audio testing. A normal in-place update
-requires the original signing key and a new pinned APK before release.
+The original test packages contain the trusted 0.11.4 APK. The master branch now includes the signed 0.11.5 update for existing installations.
 
 Under Extra → Audio processing, periodic synchronization defaults to seven
 minutes. Use three minutes for a shorter check. Watch the queue and target
