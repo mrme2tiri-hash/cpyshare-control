@@ -58,8 +58,11 @@ final class DirectPlayer {
         NowPlaying info = mix == null ? null : mix.info;
         String label = mix == null ? "Direct audio" : "Source " + (mix.slot + 1);
         title = info != null && !info.title.isEmpty() ? info.title
+                : info != null && !info.label.isEmpty() ? info.label
                 : info != null && !info.app.isEmpty() ? info.app : label;
         artist = info != null && !info.artist.isEmpty() ? info.artist : mix == null ? "Live Android audio" : "Sharing device";
+        if (info != null && !info.label.isEmpty() && !title.equals(info.label))
+            artist = info.artist.isEmpty() ? info.label : info.artist + " · " + info.label;
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)

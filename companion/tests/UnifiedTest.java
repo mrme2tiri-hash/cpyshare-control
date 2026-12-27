@@ -229,6 +229,45 @@ public class UnifiedTest {
         }
     }
 
+    @Test public void textFallbackRecognizesPlayersAndCachesBadges() {
+        String report = "package=com.google.android.apps.youtube.music\nactive=true\n"
+                + "state=PlaybackState {state=3}\nmetadata: description=Hope, Tim Legend, Album";
+        NowPlaying source = NowPlaying.dump(report, "media manager unavailable");
+        assertEquals("YouTube Music", source.label);
+        assertTrue(source.caption().contains("YouTube Music"));
+        assertSame(PlayerBadge.draw(source.app), source.art);
+        assertFalse(source.artwork);
+        Bitmap icon = Bitmap.createBitmap(96,96,Bitmap.Config.ARGB_8888);
+        NowPlaying enhanced = source.withPlayer("YouTube Music", icon);
+        assertSame(icon, enhanced.art);
+        assertTrue(enhanced.diagnostic.contains("App icon"));
+        assertSame(PlayerBadge.draw("org.mozilla.firefox"), PlayerBadge.draw("com.android.chrome"));
+        assertEquals("podcast",PlayerBadge.category("org.antennapod"));
+        assertEquals("video",PlayerBadge.category("com.video"));
+        assertEquals("music",PlayerBadge.category("org.music"));
+        assertEquals("audio",PlayerBadge.category("org.unknown"));
+        for (String id : new String[]{"com.netflix.ninja", "com.amazon.avod", "com.spotify.music",
+                "com.crunchyroll.crunchyroid", "com.google.android.youtube"}) {
+            assertFalse(PlayerBadge.name(id).isEmpty());
+            assertNotSame(source.art, PlayerBadge.draw(id));
+        }
+    }
+
+    @Test public void artworkOutranksIconsAndNeverFollowsAnAppSwitch() throws Exception {
+        org.json.JSONObject value = new org.json.JSONObject().put("app","com.spotify.music")
+                .put("art","iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        NowPlaying first = NowPlaying.parse(value,null);
+        assertTrue(first.artwork);
+        assertSame(first.art,first.withPlayer("Spotify",PlayerBadge.draw(first.app)).art);
+        value.remove("art");
+        value.put("sameArt",true);
+        assertSame(first.art,NowPlaying.parse(value,first).art);
+        NowPlaying switched = NowPlaying.parse(value.put("app","com.netflix.ninja"),first);
+        assertFalse(switched.artwork);
+        assertEquals("Netflix",switched.label);
+        assertNotSame(first.art,switched.art);
+    }
+
     @Test public void thumbnailRejectsExternalAndCrossUserUris() {
         Context c = RuntimeEnvironment.getApplication();
         for (String uri : new String[]{"file:///a", "https://example.com/image", "content://10@player/art"})

@@ -11,7 +11,10 @@ import org.json.*;
 /** One source sample, anchored to the receiver's monotonic clock. */
 final class NowPlaying {
     final String title, artist, app, diagnostic;
+    private final String origin;
     final Bitmap art;
+    final String label;
+    final boolean artwork;
     final long duration, position, sampled = SystemClock.elapsedRealtime();
     final int state;
     final float speed;
@@ -31,8 +34,32 @@ final class NowPlaying {
         state = code >= 0 && code <= PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM ? code : 0;
         double rate = value.optDouble("speed", 1);
         speed = state != PlaybackState.STATE_PLAYING ? 0 : (float)(rate >= 0 && rate <= 32 ? rate : 1);
-        art = image;
-        diagnostic = detail;
+        artwork = image != null;
+        label = PlayerBadge.name(app);
+        art = artwork ? image : PlayerBadge.draw(app);
+        origin = detail;
+        diagnostic = detail + (artwork ? "" : " · " + (label.isEmpty() ? PlayerBadge.category(app) : label) + " badge");
+    }
+
+    private NowPlaying(NowPlaying sample, String player, Bitmap icon) {
+        title = sample.title;
+        artist = sample.artist;
+        app = sample.app;
+        duration = sample.duration;
+        position = sample.currentPosition();
+        state = sample.state;
+        speed = sample.speed;
+        artwork = sample.artwork;
+        label = player.isEmpty() ? sample.label : player;
+        art = artwork || icon == null ? sample.art : icon;
+        origin = sample.origin;
+        diagnostic = !artwork && icon != null
+                ? origin + " · App icon"
+                : sample.diagnostic;
+    }
+
+    NowPlaying withPlayer(String player, Bitmap icon) {
+        return new NowPlaying(this, player, icon);
     }
 
     static NowPlaying unavailable(String reason) {
@@ -50,8 +77,9 @@ final class NowPlaying {
     }
 
     String caption() {
-        String name = title.isEmpty() ? app : title;
+        String name = title.isEmpty() ? (label.isEmpty() ? app : label) : title;
         if (!artist.isEmpty()) name += (name.isEmpty() ? "" : " · ") + artist;
+        if (!title.isEmpty() && !label.isEmpty() && !title.equals(label)) name += " · " + label;
         String status;
         switch (state) {
             case PlaybackState.STATE_PLAYING: status = "Playing"; break;
@@ -69,22 +97,14 @@ final class NowPlaying {
 
     boolean samePlayback(NowPlaying other) {
         return other != null && state == other.state && speed == other.speed && duration == other.duration
-                && title.equals(other.title) && artist.equals(other.artist) && app.equals(other.app)
+                && title.equals(other.title) && artist.equals(other.artist) && app.equals(other.app) && label.equals(other.label)
                 && diagnostic.equals(other.diagnostic) && (art == other.art || art != null && other.art != null && art.sameAs(other.art))
                 && (position < 0 ? other.position < 0 : other.position >= 0
                     && Math.abs(currentPosition() - other.currentPosition()) < 750);
     }
 
-    static NowPlaying parse(JSONObject value, NowPlaying previous) {
-        switch (value.optString("error")) {
-            case "denied": return unavailable("Source denied media access. Check notification access on the sender.");
-            case "empty": return unavailable("No active media session on the sharing device.");
-            case "disabled": return unavailable("Media sharing is off on the sender.");
-            case "bridge": return unavailable("PC bridge could not read the source media session.");
-            case "helper": return unavailable("The sharing device could not read media information.");
-        }
-        Bitmap art = value.optBoolean("sameArt") && previous != null ? previous.art : null;
-        String encoded = value.optString("art");
+    static Bitmap decode(String encoded) {
+        Bitmap art = null;
         if (!encoded.isEmpty() && encoded.length() <= 32768) {
             try {
                 byte[] data = Base64.decode(encoded, Base64.DEFAULT);
@@ -95,6 +115,20 @@ final class NowPlaying {
                     art = BitmapFactory.decodeByteArray(data, 0, data.length);
             } catch (IllegalArgumentException ignored) { }
         }
+        return art;
+    }
+
+    static NowPlaying parse(JSONObject value, NowPlaying previous) {
+        switch (value.optString("error")) {
+            case "denied": return unavailable("Source denied media access.");
+            case "empty": return unavailable("No active media session on the sharing device.");
+            case "disabled": return unavailable("Media sharing is off on the sender.");
+            case "bridge": return unavailable("PC bridge could not read the source media session.");
+            case "helper": return unavailable("The sharing device could not read media information.");
+        }
+        String encoded = value.optString("art");
+        Bitmap art = value.optBoolean("sameArt") && previous != null && previous.artwork
+                && previous.app.equals(text(value, "app")) ? previous.art : decode(encoded);
         String origin = value.optString("title").isEmpty() ? "The player did not publish a title." : "MediaSession";
         return new NowPlaying(value, art, origin + " · " + (art != null ? "Artwork received"
                 : encoded.isEmpty() ? text(value, "artStatus") : "Artwork decoding failed"));

@@ -82,6 +82,15 @@ final class AdbMedia extends Thread {
         throw new IOException("Missing media response");
     }
 
+    private static final class Badge {
+        final String label;
+        final android.graphics.Bitmap icon;
+        Badge(JSONObject value) {
+            label = value.optString("label");
+            icon = NowPlaying.decode(value.optString("icon"));
+        }
+    }
+
     private String monitor() {
         String path = "/data/local/tmp/cpyshare-media-" + UUID.randomUUID() + ".jar";
         String failure = "ADB media upload failed";
@@ -93,29 +102,51 @@ final class AdbMedia extends Thread {
                     + " && CLASSPATH=" + path + " app_process / MediaSnapshot 2>/dev/null")) {
                 BufferedInputStream in = new BufferedInputStream(LocalAdb.reader(stream, null));
                 NowPlaying previous = null;
+                String reportOnly = null;
+                android.util.LruCache<String, Badge> icons = new android.util.LruCache<>(12);
                 while (!closed) {
-                    JSONObject value = response(in);
-                    timer.removeCallbacks(timeout);
-                    String error = value.optString("error");
-                    if ("denied".equals(error)) return "MediaSession access denied";
-                    if ("helper".equals(error)) return failure + " · " + value.optString("phase", "startup")
-                            + " · " + value.optString("kind", "unknown");
-                    if ("empty".equals(error) || value.optString("title").isEmpty()) {
-                        NowPlaying other = fallback("MediaSession returned no title");
-                        if (!other.title.isEmpty() && other.app.equals(value.optString("app"))) {
-                            value.put("title", other.title);
-                            if (value.optString("artist").isEmpty()) value.put("artist", other.artist);
+                    NowPlaying sample = null;
+                    if (reportOnly == null) {
+                        JSONObject value = response(in);
+                        timer.removeCallbacks(timeout);
+                        String error = value.optString("error");
+                        if ("denied".equals(error) || "helper".equals(error)) {
+                            reportOnly = ("denied".equals(error) ? "MediaSession access denied" : failure)
+                                    + " · " + value.optString("phase", "startup")
+                                    + " · " + value.optString("kind", "unknown");
+                        } else {
+                            if ("empty".equals(error) || value.optString("title").isEmpty()) {
+                                NowPlaying other = fallback("MediaSession returned no title");
+                                if (!other.title.isEmpty() && other.app.equals(value.optString("app"))) {
+                                    value.put("title", other.title);
+                                    if (value.optString("artist").isEmpty()) value.put("artist", other.artist);
+                                }
+                                if ("empty".equals(error)) sample = other;
+                            }
+                            if (sample == null) sample = NowPlaying.parse(value, previous);
                         }
-                        previous = "empty".equals(error) ? other : NowPlaying.parse(value, previous);
-                        publish.accept(previous);
-                    } else {
-                        previous = NowPlaying.parse(value, previous);
-                        publish.accept(previous);
                     }
-                    delay(2000);
+                    if (reportOnly != null) sample = fallback(reportOnly);
+                    previous = sample;
+                    if (sample.app.matches("[A-Za-z0-9_.]{1,255}")) {
+                        Badge badge = icons.get(sample.app);
+                        if (badge == null) {
+                            publish.accept(sample);
+                            timer.postDelayed(timeout, 3500);
+                            stream.write(("icon " + sample.app + "\n").getBytes("US-ASCII"));
+                            badge = new Badge(response(in));
+                            timer.removeCallbacks(timeout);
+                            icons.put(sample.app, badge);
+                        }
+                        sample = sample.withPlayer(badge.label, badge.icon);
+                    }
+                    publish.accept(sample);
+                    delay(reportOnly == null ? 2000 : 3000);
                     if (closed) break;
-                    timer.postDelayed(timeout, 5000);
-                    stream.write(new byte[]{'\n'});
+                    if (reportOnly == null) {
+                        timer.postDelayed(timeout, 5000);
+                        stream.write(new byte[]{'\n'});
+                    }
                 }
             }
         } catch (Exception unavailable) {

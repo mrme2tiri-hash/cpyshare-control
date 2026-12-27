@@ -1,4 +1,4 @@
-# cpyshare control 0.11.3 · Android audio streaming
+# cpyshare control 0.11.4 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.11.3 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.11.4 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.11.3.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.11.4.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -52,6 +52,10 @@ Android’s player, lock screen and headset control the first available source u
 - **PC bridge** sends available title, artist, state and timing from the sharing device’s media session report. This report does not include artwork. Update the bridge and listener for this feature.
 - **Android capture** works without ADB. When the sender enables remote media controls, the listener can use a saved Wireless debugging pairing for the same address to read current media details. This is on by default under **Extra → Use paired Wireless debugging for Android capture media info** and takes effect on connection. No notification access is needed. If the saved port changes, update the Wireless debugging connection and reconnect. Legacy addresses are never tried automatically. The media session report is text only. The helper reads embedded artwork or a local thumbnail from the player’s own accessible content provider. It caches the thumbnail for the current track. It never downloads artwork from the web. Under **Show diagnostics**, the **Media** line reports whether the helper received artwork or had to use a text-only report.
 
+The mixer and Android player show track artwork first. If it is missing, the ADB helper asks the sharing device for the current player’s name and launcher icon, even when the session report contains only text. The listener caches icons for the connection. When the icon is unavailable, including over a PC bridge, an offline badge represents a recognized app or category. Browsers share a globe badge. A waveform stands for unidentified audio. Some system players choose their own layout.
+
+Check **Show diagnostics → Media** for **Artwork received**, **App icon** or a badge name. A text-only report can identify an app even when the sharing device cannot supply album art.
+
 Players can omit fields or restrict access. Embedded artwork is shown when available. Tap **Refresh media info** or open **Show diagnostics** and look for the **Media** line for that source. Missing details do not prevent source commands.
 
 ## Audio mixer
@@ -70,7 +74,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.11.3 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.11.4 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
