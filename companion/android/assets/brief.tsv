@@ -31,3 +31,4 @@ startupSync	Skips excess delay once playback stabilizes after a connection, code
 syncNow	If sound lags or reacts late to Play or Pause on the sharing device, clear queued audio. Playback may briefly pause.
 media	The icons control the sharing device for everyone. Pause server silences only this listener.
 periodicSync	Checks for sustained extra delay during stable playback. It may briefly skip audio.
+mediaTcp	Try source artwork, progress and playback controls over ADB. Reconnect after changing this setting.

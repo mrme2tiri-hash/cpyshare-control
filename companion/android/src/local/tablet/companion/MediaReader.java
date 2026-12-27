@@ -34,7 +34,12 @@ public final class MediaReader {
     }
 
     private static String cachedKey, cachedArt;
+    private static long cachedAt;
     // Only the active player's own exported, readable content provider. Never fetch network or file URLs.
+    private static Bitmap thumbnailString(Context context, String player, String uri) {
+        return uri == null ? null : thumbnail(context, player, Uri.parse(uri));
+    }
+
     static Bitmap thumbnail(Context shell, String player, Uri uri) {
         if (shell == null || uri == null || !"content".equals(uri.getScheme())
                 || uri.getAuthority() == null || uri.getAuthority().contains("@")) return null;
@@ -46,7 +51,7 @@ public final class MediaReader {
         } catch (Exception unavailable) { return null; }
     }
 
-    public static JSONObject read(MediaSessionManager manager, ComponentName listener, Context shell) throws Exception {
+    private static MediaController active(MediaSessionManager manager, ComponentName listener) {
         MediaController selected = null;
         PlaybackState state = null;
         for (MediaController c : manager.getActiveSessions(listener)) {
@@ -58,10 +63,47 @@ public final class MediaReader {
                 state = candidate;
             }
         }
+        return selected;
+    }
+
+    public static long action(int command) {
+        switch (command) {
+            case 'p': return PlaybackState.ACTION_PLAY;
+            case 's': return PlaybackState.ACTION_PAUSE;
+            case 'b': return PlaybackState.ACTION_SKIP_TO_PREVIOUS;
+            case 'n': return PlaybackState.ACTION_SKIP_TO_NEXT;
+            case 'r': return PlaybackState.ACTION_REWIND;
+            case 'f': return PlaybackState.ACTION_FAST_FORWARD;
+            default: return 0;
+        }
+    }
+
+    // Only address the app that supplied the displayed snapshot. A session
+    // change between pressing a key and dispatch must not control a different app.
+    public static boolean dispatch(MediaSessionManager manager, String app, int command) {
+        MediaController player = active(manager, null);
+        if (player == null || !player.getPackageName().equals(app)) return false;
+        MediaController.TransportControls controls = player.getTransportControls();
+        switch (command) {
+            case 'p': controls.play(); break;
+            case 's': controls.pause(); break;
+            case 'b': controls.skipToPrevious(); break;
+            case 'n': controls.skipToNext(); break;
+            case 'r': controls.rewind(); break;
+            case 'f': controls.fastForward(); break;
+            default: return false;
+        }
+        return true;
+    }
+
+    public static JSONObject read(MediaSessionManager manager, ComponentName listener, Context shell) throws Exception {
+        MediaController selected = active(manager, listener);
         if (selected == null) return new JSONObject().put("error", "empty");
         JSONObject out = new JSONObject().put("app", text(selected.getPackageName()));
+        PlaybackState state = selected.getPlaybackState();
         if (state != null) {
             out.put("state", state.getState());
+            out.put("actions", state.getActions());
             float speed = state.getState() == PlaybackState.STATE_PLAYING ? state.getPlaybackSpeed() : 0f;
             if (!Float.isFinite(speed)) speed = 0f;
             out.put("speed", speed);
@@ -83,7 +125,8 @@ public final class MediaReader {
         String key = new org.json.JSONArray().put(selected.getPackageName()).put(item.getMediaId())
                 .put(out.optString("title")).put(out.optString("artist")).put(out.optLong("duration"))
                 .put(String.valueOf(item.getIconUri())).toString();
-        if (shell != null && !out.optString("title").isEmpty() && key.equals(cachedKey))
+        if (shell != null && !out.optString("title").isEmpty() && key.equals(cachedKey)
+                && SystemClock.elapsedRealtime() - cachedAt < 5000)
             return out.put("art", cachedArt);
         cachedKey = cachedArt = null;
         try {
@@ -93,18 +136,28 @@ public final class MediaReader {
             if (art == null) {
                 art = thumbnail(shell, selected.getPackageName(), item.getIconUri());
             }
+            if (art == null) art = thumbnailString(shell, selected.getPackageName(),
+                    data.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI));
+            if (art == null) art = thumbnailString(shell, selected.getPackageName(),
+                    data.getString(MediaMetadata.METADATA_KEY_ART_URI));
             if (art == null) {
                 boolean uri = item.getIconUri() != null || data.containsKey(MediaMetadata.METADATA_KEY_ART_URI)
                         || data.containsKey(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
                 out.put("artStatus", uri ? "Artwork link only" : "No embedded artwork");
             }
             if (art != null) {
-                float scale = Math.min(1f, 128f / Math.max(art.getWidth(), art.getHeight()));
+                float scale = Math.min(1f, 320f / Math.max(art.getWidth(), art.getHeight()));
                 Bitmap small = Bitmap.createScaledBitmap(art, Math.max(1, Math.round(art.getWidth()*scale)),
                         Math.max(1, Math.round(art.getHeight()*scale)), true);
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-                if (small.compress(Bitmap.CompressFormat.JPEG, 75, bytes) && bytes.size() <= 24576) {
+                boolean encoded = small.compress(Bitmap.CompressFormat.JPEG, 82, bytes);
+                if (bytes.size() > 32768) {
+                    bytes.reset();
+                    encoded = small.compress(Bitmap.CompressFormat.JPEG, 55, bytes);
+                }
+                if (encoded && bytes.size() <= 32768) {
                     cachedArt = Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP);
+                    cachedAt = SystemClock.elapsedRealtime();
                     cachedKey = key;
                     out.put("art", cachedArt);
                 } else out.put("artStatus", "Thumbnail encoding failed");

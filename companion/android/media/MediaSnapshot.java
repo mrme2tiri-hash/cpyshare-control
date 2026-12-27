@@ -7,6 +7,7 @@ import android.media.session.MediaSessionManager;
 import android.os.Looper;
 import android.util.Base64;
 import local.tablet.companion.MediaReader;
+import local.tablet.companion.MediaLink;
 import org.json.JSONObject;
 import java.io.*;
 
@@ -26,6 +27,21 @@ public final class MediaSnapshot extends ContextWrapper {
         Context system = (Context)thread.getMethod("getSystemContext").invoke(main);
         phase = "shell context";
         shell = new MediaSnapshot(system.createPackageContext("com.android.shell", 0));
+        // app_process may start outside Zygote's framework initialization.
+        // On newer Android versions the session manager constructor dereferences
+        // this process-local registry even with a valid shell Context.
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            phase = "media service registry";
+            try {
+                Class<?> init = Class.forName("android.media.MediaFrameworkPlatformInitializer");
+                if (init.getMethod("getMediaServiceManager").invoke(null) == null) {
+                    Class<?> type = Class.forName("android.media.MediaServiceManager");
+                    init.getMethod("setMediaServiceManager", type).invoke(null, type.getConstructor().newInstance());
+                }
+            } catch (ReflectiveOperationException | LinkageError unsupported) {
+                // Older and vendor builds can still support the ordinary API.
+            }
+        }
         phase = "media manager";
         try {
             MediaSessionManager service = shell.getSystemService(MediaSessionManager.class);
@@ -57,11 +73,52 @@ public final class MediaSnapshot extends ContextWrapper {
         return result;
     }
 
+    private static MediaSessionManager service;
+    private static String previous = "", lastPackage = "";
+
+    private static JSONObject snapshot() throws Exception {
+        if (service == null) service = manager();
+        phase = "session query";
+        JSONObject value = MediaReader.read(service, null, shell);
+        String art = value.optString("art");
+        if (!art.isEmpty() && art.equals(previous) && lastPackage.equals(value.optString("app"))) {
+            value.remove("art");
+            value.put("sameArt", true);
+        }
+        previous = art;
+        lastPackage = value.optString("app");
+        return value;
+    }
+
+    private static JSONObject error(Throwable problem) throws Exception {
+        Throwable cause = problem.getCause() == null ? problem : problem.getCause();
+        return new JSONObject().put("error", cause instanceof SecurityException ? "denied" : "helper")
+                .put("phase", phase).put("kind", cause.getClass().getSimpleName());
+    }
+
+    private static String reply(int command) throws Exception {
+        try {
+            if (command == MediaLink.ICON) return application(lastPackage).toString();
+            if (command == MediaLink.SAMPLE) return snapshot().toString();
+            phase = "source controls";
+            boolean sent = service != null && !lastPackage.isEmpty()
+                    && MediaReader.dispatch(service, lastPackage, command);
+            return new JSONObject().put("sent", sent).toString();
+        } catch (Exception | LinkageError problem) {
+            return error(problem).toString();
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         PrintStream output = new PrintStream(new FileOutputStream(FileDescriptor.out), true);
         BufferedReader requests = new BufferedReader(new InputStreamReader(new FileInputStream(FileDescriptor.in)));
-        MediaSessionManager service = null;
-        String previous = "", lastPackage = "", request = "";
+        if (args.length > 0 && args[0].equals("tcp")) {
+            try {
+                MediaLink.serve(output, MediaSnapshot::reply, args.length == 2 && args[1].equals("controls"));
+            } finally { System.exit(0); }
+            return;
+        }
+        String request = "";
         JSONObject failure = null;
         do {
             JSONObject value;
@@ -70,20 +127,9 @@ public final class MediaSnapshot extends ContextWrapper {
             } else if (failure != null) {
                 value = failure;
             } else try {
-                if (service == null) service = manager();
-                phase = "session query";
-                value = MediaReader.read(service, null, shell);
-                String art = value.optString("art");
-                if (!art.isEmpty() && art.equals(previous) && lastPackage.equals(value.optString("app"))) {
-                    value.remove("art");
-                    value.put("sameArt", true);
-                }
-                previous = art;
-                lastPackage = value.optString("app");
+                value = snapshot();
             } catch (Exception | LinkageError problem) {
-                Throwable cause = problem.getCause() == null ? problem : problem.getCause();
-                failure = new JSONObject().put("error", cause instanceof SecurityException ? "denied" : "helper")
-                        .put("phase", phase).put("kind", cause.getClass().getSimpleName());
+                failure = error(problem);
                 value = failure;
             }
             output.println("CPYMEDIA " + value);

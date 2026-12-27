@@ -328,6 +328,7 @@ public final class DirectAudioService extends Service {
             }
             controls.execute(() -> {
                 if (peer.closed) return;
+                if (peer.readerInfo != null && peer.readerInfo.control(key)) return;
                 peer.send(key);
                 if (peer.readerInfo != null) peer.readerInfo.refresh();
                 else if (mix.details) peer.send('?');

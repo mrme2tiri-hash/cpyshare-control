@@ -22,6 +22,66 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
+    @Test public void tcpMediaIsOptInAndCanBeDisabled() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity activity = screen.get();
+            find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
+            CheckBox check = (CheckBox)find(activity.getWindow().getDecorView(), "TCP media server · Experimental");
+            assertNotNull(check);
+            assertFalse(check.isChecked());
+            check.performClick();
+            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", false));
+            check.performClick();
+            assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", true));
+        }
+    }
+
+    @Test public void tcpMediaOnlyAcceptsItsTicketAndAllowedCommands() throws Exception {
+        for (String mode : new String[]{"controls","readOnly","wrongTicket"}) {
+            java.io.PipedInputStream pipe = new java.io.PipedInputStream();
+            java.io.PrintStream output = new java.io.PrintStream(new java.io.PipedOutputStream(pipe), true);
+            StringBuilder received = new StringBuilder();
+            java.util.concurrent.FutureTask<Void> server = new java.util.concurrent.FutureTask<>(() -> {
+                MediaLink.serve(output, command -> {
+                    received.append((char)command);
+                    return "{\"app\":\"com.player\",\"title\":\"Mélodie\",\"duration\":10000,\"position\":4567,\"state\":2}";
+                }, !"readOnly".equals(mode));
+                return null;
+            });
+            new Thread(server).start();
+            org.json.JSONObject hello = AdbMedia.response(pipe);
+            try (java.net.Socket client = new java.net.Socket("127.0.0.1", AdbMedia.endpoint(hello))) {
+                client.setSoTimeout(2000);
+                String ticket = "wrongTicket".equals(mode) ? "x".repeat(36) : hello.getString("ticket");
+                String commands = "controls".equals(mode) ? "?ibrpsfn" : "readOnly".equals(mode) ? "?" : "";
+                client.getOutputStream().write((ticket + commands).getBytes("US-ASCII"));
+                for (int i = 0; i < commands.length(); i++) {
+                    NowPlaying sample = NowPlaying.parse(new org.json.JSONObject(MediaLink.read(client.getInputStream())), null);
+                    assertEquals("Mélodie", sample.title);
+                    assertEquals(4567, sample.currentPosition());
+                    assertEquals(10000, sample.duration);
+                }
+                if (!commands.isEmpty()) client.getOutputStream().write("readOnly".equals(mode) ? 's' : 'S');
+                assertEquals(-1, client.getInputStream().read());
+                server.get(2, java.util.concurrent.TimeUnit.SECONDS);
+                assertEquals(commands, received.toString());
+            }
+        }
+    }
+
+    @Test public void tcpRejectsBadEndpointsAndTruncatedOrOversizedResponses() throws Exception {
+        org.json.JSONObject hello = new org.json.JSONObject().put("protocol",1).put("port",443)
+                .put("ticket",java.util.UUID.randomUUID().toString());
+        try { AdbMedia.endpoint(hello); fail(); } catch (java.io.IOException expected) {}
+        hello.put("port",30000).put("ticket","invalid");
+        try { AdbMedia.endpoint(hello); fail(); } catch (java.io.IOException expected) {}
+        for (int length : new int[]{-1,0,65537,8}) {
+            byte[] header = java.nio.ByteBuffer.allocate(4).putInt(length).array();
+            try { MediaLink.read(new java.io.ByteArrayInputStream(header)); fail(); }
+            catch (java.io.IOException expected) {}
+        }
+    }
+
     private static final String DEMO = "cpy1/192.168.10.5/56432/" + "ab".repeat(32) + "/" + "f0".repeat(16);
     private static View find(View root, String text) {
         ArrayList<View> found = new ArrayList<>();
@@ -164,6 +224,11 @@ public class UnifiedTest {
         MediaController second = controller(sessions, "app.two", PlaybackState.STATE_PLAYING, "Video");
         org.json.JSONObject now = MediaReader.read(sessions, null);
         assertEquals("Video", now.getString("title"));
+        assertFalse(MediaReader.dispatch(sessions, "app.one", 'p'));
+        assertTrue(NowPlaying.parse(now, null).transport("TCP · ").artwork);
+        assertEquals(PlaybackState.ACTION_PLAY, MediaReader.action('p'));
+        assertEquals(PlaybackState.ACTION_PAUSE, MediaReader.action('s'));
+        assertEquals(0, MediaReader.action('S'));
         assertEquals("Artist", now.getString("artist"));
         assertEquals(91000, now.getLong("duration"));
         assertTrue(now.getLong("position") >= 4200);

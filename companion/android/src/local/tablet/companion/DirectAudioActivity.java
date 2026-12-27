@@ -44,6 +44,7 @@ public final class DirectAudioActivity extends Activity {
         final ImageButton details;
         final LinearLayout media;
         final TextView track;
+        final ProgressBar progress;
         final ImageView artwork;
         NowPlaying last;
         final int slot;
@@ -108,6 +109,11 @@ public final class DirectAudioActivity extends Activity {
             track.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             track.setPadding(dp(6), dp(4), 0, dp(6));
             Help.question(DirectAudioActivity.this, now, "media", accent);
+            progress = new ProgressBar(DirectAudioActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+            progress.setMax(1000);
+            progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            progress.setVisibility(View.GONE);
+            media.addView(progress, -1, dp(8));
             volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onStartTrackingTouch(SeekBar bar) {}
                 public void onStopTrackingTouch(SeekBar bar) {}
@@ -135,6 +141,9 @@ public final class DirectAudioActivity extends Activity {
             details.setVisibility(mix.direct || mix.details ? View.VISIBLE : View.GONE);
             if (mix.controllable()) {
                 NowPlaying info = mix.info;
+                boolean timed = info != null && info.duration > 0 && info.position >= 0;
+                progress.setVisibility(timed ? View.VISIBLE : View.GONE);
+                if (timed) progress.setProgress((int)(1000.0 * info.currentPosition() / info.duration));
                 String caption = info != null ? info.caption() : mix.direct || mix.details
                         ? "Reading source media…" : "Sharing device · Media details require an updated sender.";
                 if (!caption.contentEquals(track.getText())) track.setText(caption);
@@ -469,6 +478,9 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
+        LinearLayout mediaTcp = box(settings, true);
+        option(mediaTcp, "TCP media server · Experimental", "mediaTcp", false);
+        Help.question(this, mediaTcp, "mediaTcp", accent);
         option(settings, "Use paired Wireless debugging for Android capture media info", "captureAdbInfo", true);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);

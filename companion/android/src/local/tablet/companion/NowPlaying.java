@@ -41,7 +41,7 @@ final class NowPlaying {
         diagnostic = detail + (artwork ? "" : " · " + (label.isEmpty() ? PlayerBadge.category(app) : label) + " badge");
     }
 
-    private NowPlaying(NowPlaying sample, String player, Bitmap icon) {
+    private NowPlaying(NowPlaying sample, String player, Bitmap icon, String prefix) {
         title = sample.title;
         artist = sample.artist;
         app = sample.app;
@@ -52,14 +52,18 @@ final class NowPlaying {
         artwork = sample.artwork;
         label = player.isEmpty() ? sample.label : player;
         art = artwork || icon == null ? sample.art : icon;
-        origin = sample.origin;
+        origin = prefix + sample.origin;
         diagnostic = !artwork && icon != null
                 ? origin + " · App icon"
-                : sample.diagnostic;
+                : prefix + sample.diagnostic;
+    }
+
+    NowPlaying transport(String prefix) {
+        return new NowPlaying(this, "", null, prefix);
     }
 
     NowPlaying withPlayer(String player, Bitmap icon) {
-        return new NowPlaying(this, player, icon);
+        return new NowPlaying(this, player, icon, "");
     }
 
     static NowPlaying unavailable(String reason) {
@@ -105,13 +109,13 @@ final class NowPlaying {
 
     static Bitmap decode(String encoded) {
         Bitmap art = null;
-        if (!encoded.isEmpty() && encoded.length() <= 32768) {
+        if (!encoded.isEmpty() && encoded.length() <= 43692) {
             try {
                 byte[] data = Base64.decode(encoded, Base64.DEFAULT);
                 BitmapFactory.Options size = new BitmapFactory.Options();
                 size.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(data, 0, data.length, size);
-                if (size.outWidth > 0 && size.outHeight > 0 && size.outWidth <= 128 && size.outHeight <= 128)
+                if (size.outWidth > 0 && size.outHeight > 0 && size.outWidth <= 320 && size.outHeight <= 320)
                     art = BitmapFactory.decodeByteArray(data, 0, data.length);
             } catch (IllegalArgumentException ignored) { }
         }
