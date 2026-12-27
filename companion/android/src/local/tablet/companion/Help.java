@@ -9,8 +9,16 @@ import java.util.*;
 
 final class Help {
     private static final Map<String,String[]> topics = new LinkedHashMap<>();
+    private static final Map<String,String> brief = new HashMap<>();
     private static void load(Activity a) {
         if (!topics.isEmpty()) return;
+        try (BufferedReader summary = new BufferedReader(new InputStreamReader(a.getAssets().open("brief.tsv"), "UTF-8"))) {
+            String line;
+            while ((line = summary.readLine()) != null) {
+                String[] row = line.split("\t", 2);
+                if (row.length == 2) brief.put(row[0], row[1]);
+            }
+        } catch (IOException ignored) {}
         try (BufferedReader in = new BufferedReader(new InputStreamReader(a.getAssets().open("help.tsv"), "UTF-8"))) {
             String line;
             while ((line = in.readLine()) != null) {
@@ -48,12 +56,17 @@ final class Help {
             load(a);
             String[] t = topics.get(key);
             if (t == null) return;
-            new AppDialog(a).setTitle(t[1]).setMessage(t[2])
-                    .setPositiveButton("OK", null).setNeutralButton("FAQ", (d,i) -> faq(a)).show();
+            new AppDialog(a).setTitle(t[1]).setMessage(brief.getOrDefault(key, t[2]))
+                    .setPositiveButton("OK", null).setNeutralButton("FAQ", (d,i) -> answer(a, t)).show();
         });
         int size = Math.round(48 * density);
         b.setPadding(0,0,0,0);
         row.addView(b, size, size);
+    }
+
+    private static void answer(Activity a, String[] t) {
+        new AppDialog(a).setTitle(t[1]).setMessage(t[2])
+                .setPositiveButton("OK", null).setNeutralButton("All questions", (d,i) -> faq(a)).show();
     }
 
     static void faq(Activity a) {
@@ -103,7 +116,7 @@ final class Help {
         });
         AlertDialog dialog = new AppDialog(a).setTitle("Frequently asked questions")
                 .setView(body).setPositiveButton("Close",null).setNeutralButton("About",(d,i) ->
-                    new AppDialog(a).setTitle("cpyshare control · 0.9.9")
+                    new AppDialog(a).setTitle("cpyshare control · 0.10.0")
                     .setMessage("Built with scrcpy, Android Debug Bridge, adblib, libadb-android, Conscrypt, Bouncy Castle, spake2-android (LGPL v3), ZXing and Audio Share.\n\ngithub.com/mrme2tiri-hash/cpyshare-control")
                     .setPositiveButton("OK",null).show()).show();
         dialog.getWindow().setLayout(-1, (int)(a.getResources().getDisplayMetrics().heightPixels * .86));

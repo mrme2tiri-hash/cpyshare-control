@@ -402,10 +402,26 @@ pub(crate) fn help(key: &str) -> gtk::MenuButton {
     let title = label(question);
     title.add_css_class("heading");
     title.set_max_width_chars(32);
-    let text = label(answer);
+    let brief = include_str!("../companion/android/assets/brief.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find(|(topic, _)| *topic == key)
+        .map_or(answer, |(_, summary)| summary);
+    let text = label(brief);
     text.set_max_width_chars(34);
     content.append(&title);
     content.append(&text);
+    let faq = gtk::Button::with_label("FAQ");
+    let detail = text.clone();
+    faq.connect_clicked(move |button| {
+        detail.set_text(answer);
+        button.set_visible(false);
+    });
+    content.append(&faq);
+    pop.connect_closed(move |_| {
+        text.set_text(brief);
+        faq.set_visible(true);
+    });
     pop.set_child(Some(&content));
     let button = gtk::MenuButton::builder()
         .label("?")

@@ -46,6 +46,46 @@ public class UnifiedTest {
         }
     }
 
+    @Test public void mixerKeepsLevelsIndependent() {
+        DirectAudioService.Mix a = new DirectAudioService.Mix(), b = new DirectAudioService.Mix();
+        a.level = 60;
+        assertEquals(.3f, a.gain(true), .001f);
+        a.muted = true;
+        assertEquals(0f, a.gain(true), 0f);
+        assertEquals(.5f, b.gain(true), 0f);
+        a.muted = false;
+        assertEquals(.6f, a.gain(false), .001f);
+    }
+
+    @Test public void mixerMuteAndSpeakerChangeTargetOneSource() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioService.Mix a = new DirectAudioService.Mix(), b = new DirectAudioService.Mix();
+            a.direct = true;
+            a.name = "Living room";
+            DirectAudioService.mixes[0] = a;
+            DirectAudioService.mixes[1] = b;
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.occupied = DirectAudioService.ready = 3;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            View root = screen.get().findViewById(android.R.id.content);
+            find(root, "Mute").performClick();
+            assertTrue(a.muted);
+            assertFalse(b.muted);
+            find(root, "This device").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            dialog.getListView().performItemClick(null, 1, 1);
+            ShadowLooper.idleMainLooper();
+            Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
+            assertEquals("route", request.getAction());
+            assertEquals(0, request.getIntExtra("slot", -1));
+            assertEquals(2, request.getIntExtra("route", -1));
+        } finally {
+            DirectAudioService.mixes[0] = DirectAudioService.mixes[1] = null;
+            DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+        }
+    }
+
     @Test public void wirelessAndLegacyInputsAreDistinct() throws Exception {
         assertTrue(WirelessAdb.validCode("012345"));
         for (String invalid : new String[]{"12345", "1234567", "12 345", "12345x"})

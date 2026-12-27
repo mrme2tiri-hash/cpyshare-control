@@ -138,7 +138,22 @@ public final class DirectAudioService extends Service {
 
     private volatile long publishedEpoch;
 
+    // UI and service callbacks share the main thread. The renderer only reads gain.
+    static final class Mix {
+        volatile int level = 100;
+        volatile boolean muted;
+        volatile String name = "";
+        boolean direct, bridge;
+        int route;
+
+        float gain(boolean dual) {
+            return muted ? 0f : level / (dual ? 200f : 100f);
+        }
+    }
+    static final Mix[] mixes = new Mix[2];
+
     private static final class Peer {
+        Mix mix;
         final int index;
         final PcmQueue queue;
         final LocalAdb.Traffic traffic = new LocalAdb.Traffic();
@@ -297,6 +312,20 @@ public final class DirectAudioService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if ("route".equals(action)) {
+            int index = intent.getIntExtra("slot", -1);
+            int route = intent.getIntExtra("route", -1);
+            Peer peer = index >= 0 && index < slots.length ? slots[index] : null;
+            if (!active) stopSelf();
+            else if (receiving && peer != null && peer.connected && peer.retry != null
+                    && route >= 0 && route <= 3 && peer.mix.route != route
+                    && (peer.mix.bridge || (peer.mix.direct && (route & 1) == 0))) {
+                peer.retry = new Intent(peer.retry).putExtra("pcSpeakers", (route & 1) != 0)
+                        .putExtra("tvSpeakers", (route & 2) != 0);
+                replace(peer, 0);
+            }
+            return START_NOT_STICKY;
+        }
         if ("pcm".equals(action) || "opus".equals(action)) {
             int index = intent.getIntExtra("slot", -1);
             if (!active) stopSelf();
@@ -410,6 +439,12 @@ public final class DirectAudioService extends Service {
         Peer peer = new Peer(index, receiving, captureMode == CapturePcm.Mode.CINEMA);
         peer.attempts = attempts;
         if (intent.hasExtra("tvAddress") || intent.getBooleanExtra("savedBridge", false)) peer.retry = intent;
+        peer.mix = slots[index] == null ? new Mix() : slots[index].mix;
+        mixes[index] = peer.mix;
+        peer.mix.direct = intent.hasExtra("tvAddress");
+        peer.mix.bridge = intent.getBooleanExtra("savedBridge", false);
+        peer.mix.route = (intent.getBooleanExtra("pcSpeakers", false) ? 1 : 0)
+                | (intent.getBooleanExtra("tvSpeakers", false) ? 2 : 0);
         slots[index] = peer;
         notice = "";
         refreshPeers();
@@ -417,6 +452,10 @@ public final class DirectAudioService extends Service {
         boolean reconnect = !additional && intent.getBooleanExtra("saved", false);
         boolean bridge = intent.getBooleanExtra("savedBridge", false);
         String tv = intent.getStringExtra("tvAddress");
+        if (tv != null) {
+            String name = getSharedPreferences("direct", MODE_PRIVATE).getString(SharingDevices.key(tv) + "Name", "");
+            peer.mix.name = name.isEmpty() ? tv : name + " · " + tv;
+        }
         peer.opus = tv != null && intent.getBooleanExtra("adbOpus", false);
         boolean duplicate = intent.getBooleanExtra("tvSpeakers", false);
         int minutes = additional ? 0 : intent.getIntExtra("minutes", 0);
@@ -440,6 +479,8 @@ public final class DirectAudioService extends Service {
                     }
                 } else {
                     AudioInvite code = bridge ? SavedBridge.load(this) : reconnect ? saved : new AudioInvite(intent.getStringExtra("invite"));
+                    peer.mix.name = (code.bridge ? "PC bridge · " : "") + code.address.getHostAddress();
+                    peer.mix.bridge = bridge || code.enroll;
                     if (code.minutes != minutes) throw new IOException("Unexpected pairing request");
                     receiveAudio(peer, code, reconnect, intent.getBooleanExtra("pcSpeakers", false), duplicate);
                 }
@@ -481,6 +522,7 @@ public final class DirectAudioService extends Service {
         }
         if (!peer.connected) invitation = "";
         slots[peer.index] = null;
+        mixes[peer.index] = null;
         if (receiving && message.isEmpty() && peer.connected && option("pauseStop", true))
             pauseAndClose(peer);
         else peer.close();
@@ -858,7 +900,7 @@ public final class DirectAudioService extends Service {
         float gain = 1f;
         while (!stopped && !paused && !peer.closed && epoch == publishedEpoch
                 && revision == peer.revision && mode == selected && sync == autoSync) {
-            float volume = (ready | (1 << peer.index)) == 3 ? 0.5f : 1f;
+            float volume = peer.mix.gain((ready | (1 << peer.index)) == 3);
             if (gain != volume) { output.track.setVolume(volume); gain = volume; }
             long now = SystemClock.elapsedRealtime();
             int gap = (!directAdb || peer.gapAt >= startedAt) && now - peer.gapAt < 1000 ? peer.gap : 0;
@@ -951,6 +993,7 @@ public final class DirectAudioService extends Service {
         }
         captureStats = "";
         ready = occupied = 0;
+        mixes[0] = mixes[1] = null;
         paused = false;
         notice = "";
         receiving = false;

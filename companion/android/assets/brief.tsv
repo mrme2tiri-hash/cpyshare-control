@@ -1,0 +1,28 @@
+pair	Pair once from Device settings → Profile on Linux to enable companion controls.
+transport	Unlock the sharing device and approve debugging only for a device you trust.
+duplicate	Keep both speakers playing on Android 13+. Some apps block duplication.
+floor	If muting the device silences the PC, keep its media volume one step above zero.
+share	Route the PC app to cpyshare Speakers, then enable PC → Device.
+bridge	Use the PC as a bridge between an authorized Android source and your listener.
+forget	Forget the bridge on the listener and revoke access on the PC.
+direct	Start sharing on the sender, then scan its private invite on the listener.
+privacy	Direct invites are encrypted. Legacy ADB is unencrypted. Use a trusted network.
+quality	Start with Quality. Try Cinema for interruptions or Low latency for less delay.
+clicks	Smooth isolated clicks. If sound wavers, try disabling automatic synchronization.
+bitrate	Higher bitrates can improve sound but use more bandwidth.
+buffer	Smaller buffers reduce delay. Increase the buffer if sound breaks up.
+video	Changing video settings may briefly reopen the mirror.
+camera	Linux may need permission to install a virtual camera driver.
+awake	Keep the CPU awake if playback stalls with the screen off. Uses more battery.
+capture	No Developer options needed. Install cpyshare on the sharing device and approve capture. Some apps block audio.
+startup	Choose whether cpyshare opens when you sign in.
+adbsetup	ADB needs debugging access and approval. Installing cpyshare on the TV is optional and can simplify setup.
+interrupt	Choose when to pause the source and whether to resume after interruptions.
+restart	Restart refreshes playback. Use Sync now to skip queued audio.
+speakers	Android capture keeps local sound. ADB duplication requires Android 13+ and app support.
+ports	Wireless debugging is encrypted. Use the connection port after pairing. It can change.
+legacy	Usually reuses port 5555. Unencrypted and unsupported on some devices. Use only on trusted networks.
+sync	Gradually reduces accumulated delay. Try turning it off if sound wavers or stutters.
+adbListen	Listen without installing cpyshare on the TV. Debugging authorization is required. The optional TV app helps with setup.
+discovery	Enable Wireless debugging on the other device or enter its address manually.
+mixer	Adjust each source independently. Changing speaker routing briefly reconnects that source.

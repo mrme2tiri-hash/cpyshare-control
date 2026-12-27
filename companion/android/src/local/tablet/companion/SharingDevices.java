@@ -58,6 +58,11 @@ final class SharingDevices {
     }
 
     /** Short, user-initiated scan. Android's legacy NSD API permits one resolve at a time. */
+    static boolean isLocal(java.net.InetAddress ip) {
+        try { return java.net.NetworkInterface.getByInetAddress(ip) != null; }
+        catch (java.net.SocketException | SecurityException unavailable) { return false; }
+    }
+
     static final class Scan implements NsdManager.DiscoveryListener {
         private final Handler ui = new Handler(Looper.getMainLooper());
         private final Activity owner;
@@ -102,7 +107,7 @@ final class SharingDevices {
                     + (WirelessAdb.paired(owner, ip) ? " · Pairing saved" : " · Pairing required"));
             AppDialog results = new AppDialog(owner);
             results.setTitle("Nearby sharing devices");
-            if (ips.isEmpty()) results.setMessage("No addresses found. Check Wireless debugging and Wi-Fi, or enter the address manually.");
+            if (ips.isEmpty()) results.setMessage("No other sharing devices found. Check Wireless debugging and Wi-Fi, or enter the address manually.");
             else results.setItems(rows.toArray(new String[0]), (d,i) -> select.open(ips.get(i), found.get(ips.get(i))));
             results.setPositiveButton("Enter manually", (d,i) -> select.open("", 0))
                     .setNegativeButton("Close", null).show();
@@ -131,7 +136,7 @@ final class SharingDevices {
             ui.post(() -> {
                 if (closed) return;
                 if (info != null && info.getHost() instanceof java.net.Inet4Address
-                        && info.getHost().isSiteLocalAddress() && info.getPort() >= 1024 && info.getPort() <= 65535)
+                        && info.getHost().isSiteLocalAddress() && !isLocal(info.getHost()) && info.getPort() >= 1024 && info.getPort() <= 65535)
                     found.put(info.getHost().getHostAddress(), info.getPort());
                 resolving = false;
                 resolveNext();

@@ -15,6 +15,20 @@ AUDIO = runpy.run_path(str(ROOT / "packaging/helpers/cpyshare-audio-share"))
 
 
 class CompanionTests(unittest.TestCase):
+    def test_contextual_help_matches_faq(self):
+        assets = ROOT / "companion/android/assets"
+        def topics(name, columns):
+            keys = set()
+            for line in (assets / name).read_text(encoding="utf-8").splitlines():
+                fields = line.split("\t")
+                self.assertEqual(len(fields), columns)
+                self.assertTrue(all(field.strip() for field in fields))
+                self.assertNotIn(fields[0], keys)
+                keys.add(fields[0])
+            return keys
+
+        self.assertEqual(topics("brief.tsv", 2), topics("help.tsv", 3))
+
     def test_one_time_expiring_code(self):
         pair = bridge.Pairing()
         self.assertFalse(pair.accepts("invalid"))

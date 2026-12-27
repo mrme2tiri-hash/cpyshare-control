@@ -33,6 +33,70 @@ public final class DirectAudioActivity extends Activity {
     private final Button[] codec = new Button[2];
     private final Button[] disconnect = new Button[2];
     private LinearLayout tabs, bridgeSection, codecs, peers;
+    private LinearLayout mixer;
+    private final SourceRow[] sources = new SourceRow[2];
+
+    private final class SourceRow {
+        final LinearLayout body;
+        final TextView name;
+        final SeekBar volume;
+        final Button mute, speakers;
+        DirectAudioService.Mix mix;
+
+        SourceRow(int index) {
+            body = box(mixer, false);
+            name = text(body, "", 15, ink);
+            volume = new SeekBar(DirectAudioActivity.this);
+            volume.setMax(100);
+            body.addView(volume, -1, dp(48));
+            LinearLayout actions = box(body, true);
+            mute = button(actions, "Mute", false, v -> {
+                if (mix != null) {
+                    mix.muted = !mix.muted;
+                    update(index, mix);
+                }
+            });
+            speakers = button(actions, "Speakers", false, v -> route(index, mix));
+            volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onStartTrackingTouch(SeekBar bar) {}
+                public void onStopTrackingTouch(SeekBar bar) {}
+                public void onProgressChanged(SeekBar bar, int value, boolean user) {
+                    if (user && mix != null) {
+                        mix.level = value;
+                        update(index, mix);
+                    }
+                }
+            });
+        }
+
+        void update(int index, DirectAudioService.Mix current) {
+            mix = current;
+            body.setVisibility(mix == null ? View.GONE : View.VISIBLE);
+            if (mix == null) return;
+            String source = "Source " + (index + 1) + " · " + mix.name;
+            name.setText(source + " · " + mix.level + "%" + (mix.muted ? " · Muted" : ""));
+            volume.setContentDescription(source + " volume");
+            volume.setProgress(mix.level);
+            caption(mute, mix.muted ? "Unmute" : "Mute");
+            speakers.setVisibility(mix.direct || mix.bridge ? View.VISIBLE : View.GONE);
+            caption(speakers, new String[]{"This device", "Here + PC", "Both devices", "Both + PC"}[mix.route]);
+        }
+    }
+
+    private void route(int index, DirectAudioService.Mix mix) {
+        if (mix == null) return;
+        String both = "This device + sharing device (Android 13+)";
+        String[] choices = mix.bridge ? new String[]{"This device only", "This device + PC", both, both + " + PC"}
+                : new String[]{"This device only", both};
+        new AppDialog(this).setTitle("Speakers · Reconnect source " + (index + 1) + "?")
+                .setSingleChoiceItems(choices, mix.bridge ? mix.route : mix.route / 2, (dialog, i) -> {
+                    dialog.dismiss();
+                    if (DirectAudioService.mixes[index] == mix && DirectAudioService.active)
+                        startService(new Intent(this, DirectAudioService.class).setAction("route")
+                                .putExtra("slot", index).putExtra("route", mix.bridge ? i : i * 2));
+                }).setNegativeButton("Cancel", null).show();
+    }
+
     private Button listenTab, shareTab;
     private boolean sharing, adbMode;
     private LinearLayout methods, adbPanel;
@@ -235,6 +299,10 @@ public final class DirectAudioActivity extends Activity {
             });
             disconnect[i] = button(peers, "", false, v -> command("remove", index));
         }
+        mixer = card(body);
+        heading(mixer, "Audio mixer", "mixer");
+        for (int i = 0; i < 2; i++) sources[i] = new SourceRow(i);
+        mixer.setVisibility(View.GONE);
         tabs = box(body, true);
         listenTab = button(tabs, "Listen", false, v -> section(false));
         shareTab = button(tabs, "Share", false, v -> section(true));
@@ -842,9 +910,11 @@ public final class DirectAudioActivity extends Activity {
             pause.setVisibility(listening ? View.VISIBLE : View.GONE);
             caption(pause, DirectAudioService.paused ? "Play" : "Pause");
             add.setVisibility(canAdd ? View.VISIBLE : View.GONE);
+            mixer.setVisibility(listening && live != 0 ? View.VISIBLE : View.GONE);
             caption(add, listening ? (adding ? "Cancel adding source" : "Add second source") : "Add second listener");
             for (int i = 0; i < 2; i++) {
                 boolean connected = (live & (1 << i)) != 0;
+                sources[i].update(i, listening && connected ? DirectAudioService.mixes[i] : null);
                 boolean adb = (DirectAudioService.adbSources & (1 << i)) != 0;
                 boolean opus = (DirectAudioService.opusSources & (1 << i)) != 0;
                 codec[i].setVisibility(listening && connected && adb ? View.VISIBLE : View.GONE);

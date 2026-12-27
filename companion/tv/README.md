@@ -1,4 +1,4 @@
-# cpyshare control 0.9.9 · Android audio streaming
+# cpyshare control 0.10.0 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.9 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.10.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.9.9.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.10.0.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -42,6 +42,12 @@ Turn ADB Debugging off again on the sharing device for direct streaming. If the 
 
 When listening, open the Android media panel or use the controls in **Audio streaming**. Play and Pause apply to all incoming audio on this device. While paused, the listening device keeps both connections open and discards incoming samples. Play returns to the live sound. It does not pause the sharing device or the video app. Stop ends all incoming connections. Android controls which actions appear on the lock screen and on headsets.
 
+## Audio mixer
+
+On the listening device, the mixer shows each active source by its address and saved name when available. Move a slider or choose **Mute** to change local playback. **Unmute** restores the slider level. To leave headroom, each source plays at up to half gain when two are connected. If one disconnects the remaining source can get louder.
+
+The button next to Mute shows the current speaker route for direct ADB and saved PC bridges. Selecting another route briefly reconnects only that source. Sharing device speakers require Android 13+ and a compatible app. A route that cannot start may disconnect the source. One-time invites do not support rerouting. Levels and mute survive codec and route changes within a session and reset for new sources.
+
 ## Use two devices
 
 Use the same APK on each Android device. Start with one ordinary or remembered connection. The second connection uses a separate one-time invite and leaves the saved pairing intact. Choose one direction at a time.
@@ -52,7 +58,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.9.9 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.10.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -145,7 +151,7 @@ Each installation has its own ADB identity. Pairing one client does not grant an
 
 ### Find and save sharing devices
 
-Use **Find nearby** to look for Wireless debugging connection ports advertised on the local network. Confirm the address and port against the sharing device before continuing. Discovery does not grant authorization. If your router blocks discovery, enter the address manually.
+Use **Find nearby** to look for Wireless debugging connection ports advertised on the local network. The scan skips addresses identified as belonging to this device. Manual entry and saved addresses are unaffected. Confirm the address and port against the sharing device before continuing. Discovery does not grant authorization. If your router blocks discovery, enter the address manually.
 
 Give the device an optional name. **Listen** saves the address, name and selected port. Open **On this device** again to choose a saved device, edit its name or port, add a device or choose **Forget**. Saved pairing status is local. Use **Test connection** to check current availability.
 

@@ -61,6 +61,44 @@ final class AppDialog extends AlertDialog.Builder {
         }
     }
 
+    private void rows(ListView list) {
+        list.setDivider(null);
+        list.setDividerHeight(dp(list, 6));
+        list.setPadding(dp(list, 18), dp(list, 8), dp(list, 18), dp(list, 8));
+    }
+
+    @Override public AlertDialog.Builder setItems(CharSequence[] items, android.content.DialogInterface.OnClickListener click) {
+        return setAdapter(choices(items, false), click);
+    }
+
+    @Override public AlertDialog.Builder setSingleChoiceItems(CharSequence[] items, int checked,
+            android.content.DialogInterface.OnClickListener click) {
+        return setSingleChoiceItems(choices(items, true), checked, click);
+    }
+
+    private ListAdapter choices(CharSequence[] items, boolean radio) {
+        return new ArrayAdapter<CharSequence>(getContext(), radio ? android.R.layout.simple_list_item_single_choice
+                : android.R.layout.simple_list_item_1, items) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                TextView text = (TextView)super.getView(position, recycled, parent);
+                View row = text;
+                text.setSingleLine(false);
+                text.setMinHeight(dp(row, 50));
+                text.setPadding(dp(row, 14), dp(row, 10), dp(row, 14), dp(row, 10));
+                text.setTextColor(ink);
+                StateListDrawable bg = new StateListDrawable();
+                GradientDrawable highlight = surface(row, dark ? 0xff365579 : 0xffc7e1ff, 12);
+                highlight.setStroke(dp(row, 2), accent);
+                bg.addState(new int[]{android.R.attr.state_selected}, highlight);
+                bg.addState(new int[]{android.R.attr.state_pressed}, highlight);
+                bg.addState(new int[]{}, surface(row, fill, 12));
+                row.setBackground(bg);
+                row.setLayoutParams(new AbsListView.LayoutParams(-1, -2));
+                return row;
+            }
+        };
+    }
+
     @Override public AlertDialog create() {
         AlertDialog dialog = super.create();
         View previous = owner.getCurrentFocus();
@@ -71,6 +109,7 @@ final class AppDialog extends AlertDialog.Builder {
                     surface(decor, dark ? 0xff192638 : Color.WHITE, 22), dp(decor, 12)));
             window.setDimAmount(.58f);
             style(decor);
+            if (dialog.getListView() != null) rows(dialog.getListView());
             if (DirectAudioActivity.isTV(owner)) navigation(decor, dark);
             int width = Math.min(dp(decor, 584), owner.getWindow().getDecorView().getWidth());
             if (width > 0) window.setLayout(width, window.getAttributes().height);
