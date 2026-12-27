@@ -93,16 +93,9 @@ public final class DirectAudioService extends Service {
     private void readCommands(Peer peer, SSLSocket socket) throws IOException {
         InputStream input = socket.getInputStream();
         if (!AudioControl.supported(socket)) { input.read(); return; }
-        long next = 0, nextRefresh = 0;
+        long next = 0;
         while (!stopped && !peer.closed) {
             int key = input.read();
-            if (key == '?' && AudioControl.metadata(socket)) {
-                if (SystemClock.elapsedRealtime() >= nextRefresh) {
-                    nextRefresh = SystemClock.elapsedRealtime() + 500;
-                    peer.refreshInfo = true;
-                }
-                continue;
-            }
             if (key != 'P' && key != 'G' && key != 'S'
                     && !(AudioControl.remote(socket) && AudioControl.mediaKey(key) != 0)) return;
             long now = SystemClock.elapsedRealtime();
@@ -193,8 +186,7 @@ public final class DirectAudioService extends Service {
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
         boolean remotePaused, interrupted, opus;
         AdbMedia readerInfo;
-        volatile boolean refreshInfo;
-        final java.util.concurrent.atomic.AtomicReference<byte[]> pendingInfo = new java.util.concurrent.atomic.AtomicReference<>();
+        String captureAddress;
         final java.util.concurrent.atomic.AtomicBoolean decoding = new java.util.concurrent.atomic.AtomicBoolean();
         final AudioRecovery recovery = new AudioRecovery();
         volatile long startupUntil, lastLongGap;
@@ -685,6 +677,14 @@ public final class DirectAudioService extends Service {
                     peer.readerInfo.start();
                     peer.recovery.resume(now);
                     main.postDelayed(() -> checkAdb(peer), 1000);
+                } else if (peer.captureAddress != null) {
+                    peer.readerInfo = option("captureAdbInfo", true) ? AdbMedia.paired(this, peer.captureAddress,
+                            value -> updateInfo(peer, value)) : null;
+                    peer.mix.details = peer.readerInfo != null;
+                    if (peer.readerInfo != null) peer.readerInfo.start();
+                    else peer.mix.info = NowPlaying.unavailable(option("captureAdbInfo", true)
+                            ? "Media details need a saved Wireless debugging pairing."
+                            : "ADB media details disabled in Extra.");
                 }
             }
             if (receiving && paused && option("interrupt", true) && pausedForInterruption) {
@@ -761,41 +761,16 @@ public final class DirectAudioService extends Service {
                     try { client.close(); } catch (IOException ignored) { }
                 }, "direct-close").start();
                 connected(peer);
-                boolean framed = AudioControl.metadata((SSLSocket)client);
-                if (framed) {
-                    metadata.execute(() -> sendDetails(peer, null, 0));
-                }
-                byte[] frame = framed ? new byte[4 + PcmQueue.BYTES] : null;
                 byte[] packet = new byte[PcmQueue.BYTES];
                 while (!stopped && !peer.closed) {
                     int n = peer.queue.take(packet);
                     if (n < 0) break;
                     long before = SystemClock.elapsedRealtime();
-                    if (framed) {
-                        System.arraycopy(packet, 0, frame, 4, n);
-                        MediaFrames.send(out, peer.pendingInfo.getAndSet(null), frame, n);
-                    } else out.write(packet, 0, n);
+                    out.write(packet, 0, n);
                     if (SystemClock.elapsedRealtime() - before > 25) peer.slowWrites++;
                 }
             }
         }
-    }
-
-    private void sendDetails(Peer peer, byte[] previous, long last) {
-        if (stopped || peer.closed) return;
-        long now = SystemClock.elapsedRealtime();
-        boolean refresh = peer.refreshInfo;
-        if (refresh || now - last >= 2000 || previous == null) {
-            peer.refreshInfo = false;
-            byte[] next = SourceSessions.snapshot(this);
-            if (refresh || !java.util.Arrays.equals(previous, next)) peer.pendingInfo.set(next);
-            previous = next;
-            last = now;
-        }
-        byte[] sent = previous;
-        long time = last;
-        if (!stopped && !peer.closed)
-            metadata.schedule(() -> sendDetails(peer, sent, time), 500, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
     private void captureAudio() {
@@ -911,7 +886,7 @@ public final class DirectAudioService extends Service {
             client.connect(new InetSocketAddress(invite.address, invite.port), 4000);
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);
-            AudioControl.offer(client, true);
+            AudioControl.offer(client, true, invite.bridge);
             client.startHandshake();
             if (invite.bridge) client.setSoTimeout(25000);
             if (reconnect && AudioPair.expiry(this, false) == 0) throw new IOException("Expired");
@@ -941,6 +916,7 @@ public final class DirectAudioService extends Service {
             if (response != 0x50434d31) throw new IOException("Invalid format");
             if (invite.bridge) client.setSoTimeout(6000);
             peer.mix.remote = AudioControl.remote(client);
+            if (!invite.bridge && peer.mix.remote) peer.captureAddress = invite.address.getHostAddress();
             peer.mix.details = AudioControl.metadata(client);
             if (peer.mix.details) {
                 input = new DataInputStream(new MediaFrames(input, bytes -> {

@@ -64,7 +64,8 @@ final class DirectPlayer {
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
                 .putLong(MediaMetadata.METADATA_KEY_DURATION, info == null ? -1 : info.duration);
-        if (info != null && info.art != null) metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, info.art);
+        if (info != null && info.art != null) metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, info.art)
+                .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, info.art);
         session.setMetadata(metadata.build());
 
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE

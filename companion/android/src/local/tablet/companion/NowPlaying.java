@@ -95,8 +95,9 @@ final class NowPlaying {
                     art = BitmapFactory.decodeByteArray(data, 0, data.length);
             } catch (IllegalArgumentException ignored) { }
         }
-        return new NowPlaying(value, art, value.optString("title").isEmpty()
-                ? "The player did not publish a title." : "MediaSession");
+        String origin = value.optString("title").isEmpty() ? "The player did not publish a title." : "MediaSession";
+        return new NowPlaying(value, art, origin + " · " + (art != null ? "Artwork received"
+                : encoded.isEmpty() ? text(value, "artStatus") : "Artwork decoding failed"));
     }
 
     private static final Pattern FIELD = Pattern.compile("\\b(state|position|updated|speed|duration)\\s*=\\s*(?:[A-Z_]+\\()?(-?[0-9.]+)");
@@ -147,6 +148,6 @@ final class NowPlaying {
                 if (delta > 0) best.put("position", best.optLong("position") + (long)(delta * best.optDouble("speed", 1)));
             } catch (JSONException | NumberFormatException ignored) { }
         }
-        return new NowPlaying(best, null, reason + " · Using dumpsys media_session");
+        return new NowPlaying(best, null, reason + " · Using dumpsys media_session (text only)");
     }
 }

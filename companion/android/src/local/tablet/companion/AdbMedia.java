@@ -11,7 +11,21 @@ import org.json.JSONObject;
 /** One background worker per connected source. Never delay audio or key delivery on a metadata read. */
 final class AdbMedia extends Thread {
     private final Context context;
-    private final AdbConnection adb;
+    private AdbConnection adb;
+    private String host;
+    private int port;
+
+    static AdbMedia paired(Context c, String host, Consumer<NowPlaying> publish) {
+        android.content.SharedPreferences prefs = c.getSharedPreferences("direct", Context.MODE_PRIVATE);
+        String key = SharingDevices.key(host);
+        int port = prefs.getInt(key + "TlsPort", 0);
+        if (!SharingDevices.saved(prefs).contains(host) || !prefs.getBoolean(key + "Wireless", false)
+                || port < 1024 || port > 65535 || !WirelessAdb.paired(c, host)) return null;
+        AdbMedia reader = new AdbMedia(c, null, publish);
+        reader.host = host;
+        reader.port = port;
+        return reader;
+    }
     private final Consumer<NowPlaying> publish;
     private volatile boolean closed;
     private boolean refresh;
@@ -108,6 +122,18 @@ final class AdbMedia extends Thread {
     }
 
     @Override public void run() {
+        if (host == null) { observe(); return; }
+        // Never attach this connection to the PCM transport or use it for playback keys.
+        try (java.net.Socket socket = new java.net.Socket();
+             AdbConnection connection = LocalAdb.connect(context, host, socket, port, true)) {
+            adb = connection;
+            if (!closed) observe();
+        } catch (Exception unavailable) {
+            if (!closed) publish.accept(NowPlaying.unavailable("Check the saved Wireless debugging port and reconnect."));
+        }
+    }
+
+    private void observe() {
         String reason = monitor();
         while (!closed) {
             publish.accept(fallback(reason));

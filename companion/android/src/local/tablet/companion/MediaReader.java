@@ -63,7 +63,14 @@ public final class MediaReader {
         out.put("duration", data.getLong(MediaMetadata.METADATA_KEY_DURATION));
         // Never follow a player-supplied URI. A broken thumbnail must not suppress the title.
         try {
-            Bitmap art = item.getIconBitmap();
+            Bitmap art = data.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+            if (art == null) art = data.getBitmap(MediaMetadata.METADATA_KEY_ART);
+            if (art == null) art = item.getIconBitmap();
+            if (art == null) {
+                boolean uri = item.getIconUri() != null || data.containsKey(MediaMetadata.METADATA_KEY_ART_URI)
+                        || data.containsKey(MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
+                out.put("artStatus", uri ? "Artwork link only" : "No embedded artwork");
+            }
             if (art != null) {
                 float scale = Math.min(1f, 128f / Math.max(art.getWidth(), art.getHeight()));
                 Bitmap small = Bitmap.createScaledBitmap(art, Math.max(1, Math.round(art.getWidth()*scale)),
@@ -72,7 +79,7 @@ public final class MediaReader {
                 if (small.compress(Bitmap.CompressFormat.JPEG, 75, bytes) && bytes.size() <= 24576)
                     out.put("art", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
             }
-        } catch (RuntimeException ignored) { }
+        } catch (RuntimeException ignored) { out.put("artStatus", "Artwork unavailable"); }
         return out;
     }
 }

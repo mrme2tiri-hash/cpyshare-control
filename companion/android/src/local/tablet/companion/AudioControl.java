@@ -26,10 +26,11 @@ final class AudioControl {
         catch (UnsupportedOperationException ignored) { return false; }
     }
 
-    static void offer(SSLSocket socket, boolean remote) {
+    static void offer(SSLSocket socket, boolean remote, boolean bridge) {
         try {
             SSLParameters params = socket.getSSLParameters();
-            params.setApplicationProtocols(remote ? new String[]{METADATA, REMOTE, PROTOCOL} : new String[]{PROTOCOL});
+            params.setApplicationProtocols(bridge ? new String[]{METADATA, REMOTE, PROTOCOL}
+                    : remote ? new String[]{REMOTE, PROTOCOL} : new String[]{PROTOCOL});
             socket.setSSLParameters(params);
         } catch (UnsupportedOperationException ignored) { }
     }

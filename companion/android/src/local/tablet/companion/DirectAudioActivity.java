@@ -452,7 +452,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Resume after temporary interruptions", "resume", false);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
-        SourceSessions.option(this, settings, ink);
+        option(settings, "Use paired Wireless debugging for Android capture media info", "captureAdbInfo", true);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);

@@ -131,6 +131,17 @@ public class UnifiedTest {
         }
     }
 
+    @Test public void captureIgnoresUnpairedOrLegacyAddresses() {
+        Context c = RuntimeEnvironment.getApplication();
+        String ip = "192.168.10.5";
+        SharedPreferences prefs = c.getSharedPreferences("direct", 0);
+        prefs.edit().putString("lastTv", ip).putInt(SharingDevices.key(ip)+"TlsPort", 44444).apply();
+        assertNull(AdbMedia.paired(c, ip, value -> fail()));
+        prefs.edit().putBoolean(SharingDevices.key(ip)+"Wireless", true).apply();
+        assertNull(AdbMedia.paired(c, ip, value -> fail()));
+        prefs.edit().clear().apply();
+    }
+
     private static MediaController controller(MediaSessionManager sessions, String app, int state, String title) {
         MediaController player = org.robolectric.shadow.api.Shadow.newInstanceOf(MediaController.class);
         Shadows.shadowOf(player).setPackageName(app);
