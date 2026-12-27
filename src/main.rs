@@ -27,6 +27,7 @@ mod webcam_controls;
 mod webcam_outputs;
 mod webcam_setup;
 mod webcams;
+mod wireless_picker;
 
 const UNIT: &str = "cpyshare-scrcpy.service";
 
@@ -496,8 +497,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
         entry.set_placeholder_text(Some(placeholder));
         entry
     };
-    let pair_ip = mk("Pair IP address");
-    let ip = mk("Connect IP address");
+    let ip = mk("Device IP address");
     let pair_port = mk("Pairing port");
     let code = mk("6-digit pairing code");
     let connect_port = mk("Connection port (wireless debugging or 5555)");
@@ -515,12 +515,18 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                 .and_then(|v| pairing_fields::split(v))
             {
                 ip.set_text(&host);
-                pair_ip.set_text(&host);
-                connect_port.set_text(&port);
+                if port != "5555" {
+                    connect_port.set_text(&port);
+                }
                 break;
             }
         }
     }
+    code.set_visibility(false);
+    code.set_max_length(6);
+    code.set_input_purpose(gtk::InputPurpose::Digits);
+    let auto_pair = wireless_picker::Port::new(&pair_port);
+    let auto_connect = wireless_picker::Port::new(&connect_port);
     let result = gtk::Label::new(None);
     result.set_xalign(0.0);
     result.set_wrap(true);
@@ -530,11 +536,13 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     let connect = gtk::Button::with_label("Connect & save");
     {
         let (ip, port, code, result) = (
-            pair_ip.clone(),
+            ip.clone(),
             pair_port.clone(),
             code.clone(),
             result.clone(),
         );
+        let connect = connect.clone();
+        let connection = connect_port.clone();
         pair.connect_clicked(move |button| {
             let addr = match pairing_fields::address(&ip.text(), &port.text()) {
                 Ok(value) => value,
@@ -549,6 +557,10 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                 return;
             }
             button.set_sensitive(false);
+            let expected = profiles::active_profile().ok().map(|device| device.id);
+            let host = ip.text().trim().to_owned();
+            let pairing = port.text().trim().parse::<u16>().ok();
+            let (ip, connection, connect) = (ip.clone(), connection.clone(), connect.clone());
             result.set_text("Pairing...");
             let (button, result, code) = (button.clone(), result.clone(), code.clone());
             glib::spawn_future_local(async move {
@@ -556,8 +568,41 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                 button.set_sensitive(true);
                 match outcome {
                     Ok(()) => {
+                        if ip.text().trim() != host {
+                            return;
+                        }
                         code.set_text("");
-                        result.set_text("Paired. Use the connection port on Android’s Wireless debugging screen to connect.");
+                        result.set_text("Paired. Looking for the connection port…");
+                        for attempt in 0..3 {
+                            let query = host.clone();
+                            let found = gio::spawn_blocking(move || {
+                                add_device_pairing::connection_address(&query)
+                            }).await;
+                            if !button.is_mapped() || ip.text().trim() != host || expected.is_none()
+                                || profiles::active_profile().ok().map(|d| d.id) != expected
+                            {
+                                return;
+                            }
+                            if let Ok(Ok(Some(address))) = found {
+                                if let Some((_, value)) = pairing_fields::split(&address) {
+                                    let port = value.parse::<u16>().ok();
+                                    if port != pairing && port != Some(5555) && connect.is_sensitive()
+                                        && (connection.text().is_empty() || connection.text().as_str() == value)
+                                    {
+                                        if connection.text().is_empty() {
+                                            connection.set_text(&value);
+                                        }
+                                        connect.emit_clicked();
+                                        return;
+                                    }
+                                }
+                                break;
+                            }
+                            if attempt < 2 {
+                                glib::timeout_future(std::time::Duration::from_secs(1)).await;
+                            }
+                        }
+                        result.set_text("Paired. Verify the connection port, then choose Connect & save.");
                     }
                     Err(error) => result.set_text(&error.to_string()),
                 }
@@ -571,30 +616,55 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     {
         let port = connect_port.clone();
         legacy.connect_clicked(move |_| port.set_text("5555"));
-        let (port, known) = (connect_port.clone(), modern_port.clone());
+        let (port, known) = (auto_connect.clone(), modern_port.clone());
         wireless.connect_clicked(move |_| {
             if let Some(value) = known.get() {
-                port.set_text(&value.to_string());
+                port.reset();
+                port.fill(Some(value));
             }
         });
     }
     {
-        let (pair_ip, ip, pair_port, connect_port, result, wireless, modern_port) = (
-            pair_ip.clone(),
+        let (pair, connection, code, wireless, modern, result) = (
+            auto_pair.clone(), auto_connect.clone(), code.clone(), wireless.clone(),
+            modern_port.clone(), result.clone(),
+        );
+        ip.connect_changed(move |_| {
+            pair.reset();
+            connection.reset();
+            code.set_text("");
+            modern.set(None);
+            wireless.set_sensitive(false);
+            result.set_text("");
+        });
+    }
+    let menu = {
+        let (pair, connection, known, wireless) = (
+            auto_pair.clone(), auto_connect.clone(), modern_port.clone(), wireless.clone(),
+        );
+        wireless_picker::menu(&ip, move |services, host| {
+            let pairing = pairing_fields::unique_port(services, host, "_adb-tls-pairing");
+            let modern = pairing_fields::unique_port(services, host, "_adb-tls-connect");
+            pair.fill(pairing);
+            let modern = modern.filter(|port| Some(*port) != pairing);
+            connection.fill(modern);
+            known.set(modern);
+            wireless.set_sensitive(modern.is_some());
+        })
+    };
+    {
+        let (ip, pair_port, connect_port, result, wireless, modern_port) = (
             ip.clone(),
-            pair_port.clone(),
-            connect_port.clone(),
+            auto_pair.clone(),
+            auto_connect.clone(),
             result.clone(),
             wireless.clone(),
             modern_port.clone(),
         );
         discover.connect_clicked(move |button| {
-            let pair_host = pair_ip.text().trim().to_string();
             let host = ip.text().trim().to_string();
-            if pair_host.parse::<std::net::IpAddr>().is_err()
-                || host.parse::<std::net::IpAddr>().is_err()
-            {
-                result.set_text("Enter valid IP addresses in the Pair and Connect rows.");
+            if host.parse::<std::net::IpAddr>().is_err() {
+                result.set_text("Enter a valid device IP address.");
                 return;
             }
             let device = match profiles::active_profile() {
@@ -608,9 +678,8 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             result.set_text(
                 "Checking legacy :5555, mDNS and the selected device's wireless-port property...",
             );
-            let (button, pair_ip, ip, pair_port, connect_port, result, wireless, modern_port) = (
+            let (button, ip, pair_port, connect_port, result, wireless, modern_port) = (
                 button.clone(),
-                pair_ip.clone(),
                 ip.clone(),
                 pair_port.clone(),
                 connect_port.clone(),
@@ -620,14 +689,13 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             );
             glib::spawn_future_local(async move {
                 let expected_id = device.id.clone();
-                let (query_pair, query_host) = (pair_host.clone(), host.clone());
+                let query_host = host.clone();
                 let outcome = gio::spawn_blocking(move || {
-                    pairing_fields::discover(&query_pair, &query_host, &device.id)
+                    pairing_fields::discover(&query_host, &query_host, &device.id)
                 })
                 .await;
                 button.set_sensitive(true);
-                if pair_ip.text().trim() != pair_host
-                    || ip.text().trim() != host
+                if ip.text().trim() != host
                     || profiles::active_profile()
                         .ok()
                         .map(|device| device.id)
@@ -640,16 +708,14 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                 match outcome {
                     Ok(Ok(report)) => {
                         if let [port] = report.pairing.as_slice() {
-                            pair_port.set_text(&port.to_string());
+                            pair_port.fill(Some(*port));
                         }
                         modern_port.set(report.modern);
                         wireless.set_sensitive(report.modern_available && report.modern.is_some());
                         if report.modern_available {
                             if let Some(port) = report.modern {
-                                connect_port.set_text(&port.to_string());
+                                connect_port.fill(Some(port));
                             }
-                        } else if report.legacy_available {
-                            connect_port.set_text("5555");
                         }
                         result.set_text(&report.summary);
                     }
@@ -694,6 +760,17 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                     if !connected {
                         return Ok(out);
                     }
+                    if profiles::active_profile().ok().map(|p| p.id).as_ref() != Some(&device.id) {
+                        return Ok("Selected device changed. Address not saved.".into());
+                    }
+                    if let Some(expected) = device.settings.get("USB").filter(|s| !s.is_empty()) {
+                        let matches = ["ro.serialno", "ro.boot.serialno"].iter().any(|key| {
+                            run(adb_path(), &["-s", &addr, "shell", "getprop", key]).trim() == expected
+                        });
+                        if !matches {
+                            return Ok("Connected device does not match the saved USB identity. Address not saved.".into());
+                        }
+                    }
                     let legacy = addr
                         .parse::<std::net::SocketAddr>()
                         .is_ok_and(|value| value.port() == 5555);
@@ -737,26 +814,19 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
         port.set_max_width_chars(6);
         port.set_hexpand(false);
     }
-    for host in [&pair_ip, &ip] {
-        host.set_width_chars(15);
-        host.set_max_width_chars(15);
-        host.set_hexpand(false);
+    let host_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    ip.set_hexpand(true);
+    host_row.append(&ip);
+    host_row.append(&menu);
+    root.append(&host_row);
+    let ports = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    for (name, port) in [("Pair", &pair_port), ("Connect", &connect_port)] {
+        port.set_placeholder_text(Some("Port"));
+        port.set_input_purpose(gtk::InputPurpose::Digits);
+        ports.append(&gtk::Label::new(Some(name)));
+        ports.append(port);
     }
-    pair_port.set_placeholder_text(Some("Port"));
-    connect_port.set_placeholder_text(Some("Port"));
-    for (name, host, port) in [
-        ("Pair", &pair_ip, &pair_port),
-        ("Connect", &ip, &connect_port),
-    ] {
-        let line = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let label = gtk::Label::new(Some(name));
-        label.set_xalign(0.0);
-        label.set_width_chars(7);
-        line.append(&label);
-        line.append(host);
-        line.append(port);
-        root.append(&line);
-    }
+    root.append(&ports);
     root.append(&code);
     root.append(&buttons);
     let choices = gtk::Box::new(gtk::Orientation::Horizontal, 8);

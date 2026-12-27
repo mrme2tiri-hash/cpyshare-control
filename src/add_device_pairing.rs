@@ -119,7 +119,7 @@ pub async fn pair_code(result: &gtk::Label, address: String, code: String) -> io
     Ok(())
 }
 
-fn connection_address(ip: &str) -> io::Result<Option<String>> {
+pub fn connection_address(ip: &str) -> io::Result<Option<String>> {
     let advertised = adb(&["mdns", "services"], "3s")
         .ok()
         .filter(|output| output.status.success())
@@ -235,7 +235,18 @@ pub fn row(wireless: &gtk::Entry) -> gtk::Expander {
         });
     }
     let address_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let automatic = crate::wireless_picker::Port::new(&port);
+    let reset = automatic.clone();
+    let secret = code.clone();
+    ip.connect_changed(move |_| {
+        reset.reset();
+        secret.set_text("");
+    });
+    let menu = crate::wireless_picker::menu(&ip, move |text, host| {
+        automatic.fill(crate::pairing_fields::unique_port(text, host, "_adb-tls-pairing"));
+    });
     address_row.append(&ip);
+    address_row.append(&menu);
     address_row.append(&port);
     let code_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     code_row.append(&code);

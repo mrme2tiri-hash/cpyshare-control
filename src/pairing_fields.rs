@@ -25,35 +25,72 @@ pub fn split(value: &str) -> Option<(String, String)> {
     Some((addr.ip().to_string(), addr.port().to_string()))
 }
 
+fn advertisements<'a>(text: &'a str, service: &'a str) -> impl Iterator<Item = SocketAddr> + 'a {
+    let marker = format!("{service}._tcp");
+    text.lines().filter_map(move |line| {
+        let (_, tail) = line.rsplit_once(&marker)?;
+        let addr = tail.trim_start_matches('.').split_whitespace().next()?.parse::<SocketAddr>().ok()?;
+        let ip = addr.ip();
+        (addr.port() != 0 && addr.port() != 5555 && !ip.is_loopback()
+            && !ip.is_unspecified() && !ip.is_multicast()).then_some(addr)
+    })
+}
+
 pub fn mdns_ports(text: &str, ip: &str, service: &str) -> Vec<u16> {
-    let Ok(host) = ip.trim().parse::<IpAddr>() else {
+    let Ok(host) = ip.trim().trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() else {
         return Vec::new();
     };
-    let mut ports = Vec::new();
-    for line in text.lines() {
-        if !line.contains(service) {
-            continue;
-        }
-        let Some((_, tail)) = line.split_once("._tcp") else {
-            continue;
-        };
-        let Some(value) = tail.split_whitespace().next() else {
-            continue;
-        };
-        let Ok(addr) = value.parse::<SocketAddr>() else {
-            continue;
-        };
-        if addr.ip() == host && addr.port() != 0 && !ports.contains(&addr.port()) {
-            ports.push(addr.port());
-        }
-    }
+    let mut ports: Vec<_> = advertisements(text, service)
+        .filter(|addr| addr.ip() == host)
+        .map(|addr| addr.port())
+        .collect();
     ports.sort_unstable();
+    ports.dedup();
     ports
+}
+
+pub fn nearby(text: &str) -> std::collections::BTreeSet<IpAddr> {
+    advertisements(text, "_adb-tls-pairing")
+        .chain(advertisements(text, "_adb-tls-connect"))
+        .map(|addr| addr.ip())
+        .collect()
+}
+
+pub fn services() -> Result<String, String> {
+    port_adb(&["mdns", "services"])
+}
+
+pub fn unique_port(text: &str, host: &str, service: &str) -> Option<u16> {
+    match mdns_ports(text, host, service).as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nearby_includes_only_usable_wireless_endpoints() {
+        let text = "a _adb-tls-pairing._tcp. 192.0.2.3:33000\n\
+            a _adb-tls-connect._tcp192.0.2.3:44000\n\
+            b _adb-tls-connect._tcp 192.0.2.2:5555\n\
+            c _adb-tls-connect._tcp [2001:db8::1]:40000\n\
+            d _adb-tls-connect._tcp 127.0.0.1:43000";
+        assert_eq!(nearby(text).len(), 2);
+        assert_eq!(unique_port(text, "192.0.2.3", "_adb-tls-pairing"), Some(33000));
+        assert_eq!(unique_port(text, "192.0.2.3", "_adb-tls-connect"), Some(44000));
+        assert_eq!(unique_port(text, "192.0.2.2", "_adb-tls-connect"), None);
+        assert_eq!(unique_port(text, "[2001:db8::1]", "_adb-tls-connect"), Some(40000));
+    }
+
+    #[test]
+    fn ambiguous_or_expired_advertisements_do_not_autofill() {
+        let text = "a _adb-tls-connect._tcp 192.0.2.2:41000\nb _adb-tls-connect._tcp 192.0.2.2:42000";
+        assert_eq!(unique_port(text, "192.0.2.2", "_adb-tls-connect"), None);
+        assert_eq!(unique_port("", "192.0.2.2", "_adb-tls-connect"), None);
+    }
+
     #[test]
     fn builds_ipv4_endpoint() {
         assert_eq!(
@@ -107,7 +144,6 @@ pub struct PortReport {
     pub pairing: Vec<u16>,
     pub modern: Option<u16>,
     pub modern_available: bool,
-    pub legacy_available: bool,
     pub summary: String,
 }
 
@@ -215,6 +251,15 @@ pub fn discover(pair_ip: &str, connect_ip: &str, device_id: &str) -> Result<Port
             if endpoint.ip() != host {
                 continue;
             }
+        } else {
+            // A USB transport's TLS port is meaningful only on its own addresses.
+            let addresses = port_adb(&["-s", serial, "shell", "ip", "-o", "addr", "show"])
+                .unwrap_or_default();
+            if !addresses.split_whitespace().any(|field| {
+                field.split_once('/').and_then(|(ip, _)| ip.parse::<IpAddr>().ok()) == Some(host)
+            }) {
+                continue;
+            }
         }
         if let Some(expected) = expected_usb {
             if serial != expected {
@@ -296,7 +341,6 @@ pub fn discover(pair_ip: &str, connect_ip: &str, device_id: &str) -> Result<Port
         pairing,
         modern,
         modern_available,
-        legacy_available,
         summary,
     })
 }
