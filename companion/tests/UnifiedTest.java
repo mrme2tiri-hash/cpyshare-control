@@ -27,12 +27,49 @@ public class UnifiedTest {
             DirectAudioActivity activity = screen.get();
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
             CheckBox check = (CheckBox)find(activity.getWindow().getDecorView(), "TCP media server · Experimental");
+            CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio · Experimental");
+            assertNotNull(audio);
+            assertFalse(audio.isChecked());
+            audio.performClick();
+            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
             assertNotNull(check);
             assertFalse(check.isChecked());
             check.performClick();
             assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", false));
             check.performClick();
             assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", true));
+            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
+            audio.performClick();
+            assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", true));
+        }
+    }
+
+    @Test public void tcpAudioPreservesFragmentedAudioAndCountsBytes() throws Exception {
+        byte[] frame = new byte[32771];
+        new java.util.Random(1).nextBytes(frame);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        TcpAudioRelay.copy(new java.io.ByteArrayInputStream(frame) {
+            @Override public int read(byte[] b, int offset, int len) {
+                return super.read(b, offset, Math.min(37, len));
+            }
+        }, out);
+        LocalAdb.Traffic stats = new LocalAdb.Traffic();
+        stats.tcp = true;
+        java.io.DataInputStream audio = new java.io.DataInputStream(TcpAudio.meter(
+                new java.io.ByteArrayInputStream(out.toByteArray()), stats));
+        byte[] received = new byte[frame.length];
+        audio.readFully(received);
+        assertArrayEquals(frame, received);
+        assertEquals(-1, audio.read());
+        assertTrue(stats.sample(1000).startsWith("TCP audio · TLS · 32771 B/s"));
+    }
+
+    @Test public void tcpAudioRejectsTruncatedAndUnboundedTickets() throws Exception {
+        for (String invalid : new String[]{"cpy1/", "a\tb\n", new String(new char[151]).replace((char)0,'a') + "\n"}) {
+            try {
+                TcpAudioRelay.readInvite(new java.io.ByteArrayInputStream(invalid.getBytes("US-ASCII")));
+                fail("Expected malformed invitation to be rejected");
+            } catch (java.io.IOException expected) {}
         }
     }
 

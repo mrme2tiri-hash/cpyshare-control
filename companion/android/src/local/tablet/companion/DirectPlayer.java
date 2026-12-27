@@ -9,7 +9,7 @@ import android.media.session.PlaybackState;
 import android.os.Build;
 import android.os.Bundle;
 
-/** Source transport and independent local stream actions in one Android media session. */
+/** Source transport and independent local stream actions for one source. */
 final class DirectPlayer {
     private static final String STOP = "server.stop", PAUSE = "server.pause", RESUME = "server.play";
     private static final int END = android.R.drawable.ic_menu_close_clear_cancel;
@@ -20,26 +20,36 @@ final class DirectPlayer {
     private final PendingIntent open;
     private DirectAudioService.Mix source;
     private String title, artist;
+    private boolean released;
+
+    DirectAudioService.Mix source() { return source; }
 
     DirectPlayer(DirectAudioService service) {
+        this(service, "Direct audio");
+    }
+
+    DirectPlayer(DirectAudioService service, String tag) {
         owner = service;
         open = PendingIntent.getActivity(service, 2, new Intent(service, DirectAudioActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
-        session = new MediaSession(service, "Direct audio");
+        session = new MediaSession(service, tag);
         session.setSessionActivity(open);
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() {
+                if (released) return;
                 if (source == null) owner.setPaused(false); else owner.sourceKey(source, 'p');
             }
             @Override public void onPause() {
+                if (released) return;
                 if (source == null) owner.setPaused(true); else owner.sourceKey(source, 's');
             }
-            @Override public void onSkipToPrevious() { owner.sourceKey(source, 'b'); }
-            @Override public void onSkipToNext() { owner.sourceKey(source, 'n'); }
-            @Override public void onRewind() { owner.sourceKey(source, 'r'); }
-            @Override public void onFastForward() { owner.sourceKey(source, 'f'); }
-            @Override public void onStop() { owner.stopServer(); }
+            @Override public void onSkipToPrevious() { if (!released) owner.sourceKey(source, 'b'); }
+            @Override public void onSkipToNext() { if (!released) owner.sourceKey(source, 'n'); }
+            @Override public void onRewind() { if (!released) owner.sourceKey(source, 'r'); }
+            @Override public void onFastForward() { if (!released) owner.sourceKey(source, 'f'); }
+            @Override public void onStop() { if (!released) owner.stopServer(); }
             @Override public void onCustomAction(String action, Bundle extras) {
+                if (released) return;
                 if (STOP.equals(action)) onStop();
                 else if (PAUSE.equals(action) || RESUME.equals(action)) owner.pauseServer(PAUSE.equals(action));
             }
@@ -54,6 +64,10 @@ final class DirectPlayer {
     }
 
     void publish(DirectAudioService.Mix mix, boolean paused) {
+        publish(mix, paused, false);
+    }
+
+    void publish(DirectAudioService.Mix mix, boolean paused, boolean dual) {
         source = mix;
         NowPlaying info = mix == null ? null : mix.info;
         String label = mix == null ? "Direct audio" : "Source " + (mix.slot + 1);
@@ -63,6 +77,9 @@ final class DirectPlayer {
         artist = info != null && !info.artist.isEmpty() ? info.artist : mix == null ? "Live Android audio" : "Sharing device";
         if (info != null && !info.label.isEmpty() && !title.equals(info.label))
             artist = info.artist.isEmpty() ? info.label : info.artist + " · " + info.label;
+        // Some Android players hide notification subtext, so identify both
+        // sessions in the metadata as well, even for identical tracks.
+        if (dual) artist = label + " · " + artist;
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
@@ -127,6 +144,7 @@ final class DirectPlayer {
     }
 
     void release() {
+        released = true;
         session.setActive(false);
         session.release();
     }

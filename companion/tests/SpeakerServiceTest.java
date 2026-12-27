@@ -155,6 +155,103 @@ public class SpeakerServiceTest {
         assertTrue(player.released && !player.active);
     }
 
+    private static DirectAudioService.Peer[] peers(DirectAudioService service) throws Exception {
+        java.lang.reflect.Field field = DirectAudioService.class.getDeclaredField("slots");
+        field.setAccessible(true);
+        return (DirectAudioService.Peer[])field.get(service);
+    }
+
+    @Test public void twoPlayersRouteCommandsAndKeepSurvivingSession() throws Exception {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        DirectAudioService.active = DirectAudioService.receiving = true;
+        service.startPlayer();
+        try {
+            Session first = Session.latest;
+            DirectAudioService.Peer[] slots = peers(service);
+            for (int i = 0; i < 2; i++) {
+                DirectAudioService.Peer peer = slots[i] = new DirectAudioService.Peer(i, true, false);
+                peer.connected = true;
+                peer.mix = new DirectAudioService.Mix();
+                peer.mix.direct = true;
+                peer.mix.slot = i;
+                peer.mix.info = NowPlaying.parse(new org.json.JSONObject().put("title", "Track " + i), null);
+            }
+            service.pauseServer(true);
+            Session second = Session.latest;
+            assertNotSame(first, second);
+            assertTrue(first.active && second.active);
+            android.app.NotificationManager manager = service.getSystemService(android.app.NotificationManager.class);
+            for (int i = 0; i < 2; i++) {
+                Session session = i == 0 ? first : second;
+                Notification card = Shadows.shadowOf(manager).getNotification(2 + i);
+                assertSame(session.token, card.extras.getParcelable(Notification.EXTRA_MEDIA_SESSION));
+                assertEquals("Track " + i, card.extras.getCharSequence(Notification.EXTRA_TITLE));
+                assertTrue(session.metadata.getString(MediaMetadata.METADATA_KEY_ARTIST).startsWith("Source " + (i+1)));
+                Intent action = Shadows.shadowOf(card.actions[1].actionIntent).getSavedIntent();
+                assertEquals(i, action.getIntExtra("slot", -1));
+                assertEquals(slots[i].mix.id, action.getIntExtra("source", -1));
+            }
+            second.callback.onCustomAction("server.play", null);
+            assertFalse(DirectAudioService.paused);
+            second.callback.onPause();
+            assertTrue(slots[1].mix.sourcePaused);
+            assertFalse(slots[0].mix.sourcePaused);
+            second.callback.onPlay();
+            first.callback.onPause();
+            assertTrue(slots[0].mix.sourcePaused);
+            assertFalse(slots[1].mix.sourcePaused);
+            assertEquals("Play source", Shadows.shadowOf(manager).getNotification(2).actions[1].title);
+            assertEquals("Pause source", Shadows.shadowOf(manager).getNotification(3).actions[1].title);
+            DirectAudioService.Peer removed = slots[0];
+            slots[0] = null;
+            service.pauseServer(true);
+            assertTrue(first.released && second.active);
+            assertNull(Shadows.shadowOf(manager).getNotification(3));
+            assertSame(second.token, Shadows.shadowOf(manager).getNotification(2).extras
+                    .getParcelable(Notification.EXTRA_MEDIA_SESSION));
+            first.callback.onCustomAction("server.play", null);
+            assertTrue(DirectAudioService.paused);
+            second.callback.onPause();
+            assertTrue(slots[1].mix.sourcePaused);
+            slots[0] = removed;
+            service.pauseServer(false);
+            assertSame(second.token, Shadows.shadowOf(manager).getNotification(2).extras
+                    .getParcelable(Notification.EXTRA_MEDIA_SESSION));
+            assertSame(Session.latest.token, Shadows.shadowOf(manager).getNotification(3).extras
+                    .getParcelable(Notification.EXTRA_MEDIA_SESSION));
+            Session.latest.callback.onPlay();
+            assertFalse(slots[0].mix.sourcePaused);
+            assertTrue(slots[1].mix.sourcePaused);
+            service.onDestroy();
+            assertTrue(Session.latest.released && second.released);
+            assertNull(Shadows.shadowOf(manager).getNotification(3));
+        } finally { if (DirectAudioService.active) service.onDestroy(); }
+    }
+
+    @Test public void tcpLossRetriesOnlyThatSourceOverAdbWithoutChangingCodec() throws Exception {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        DirectAudioService.active = DirectAudioService.receiving = true;
+        service.startPlayer();
+        try {
+            DirectAudioService.Peer[] slots = peers(service);
+            for (int i = 0; i < 2; i++) {
+                slots[i] = new DirectAudioService.Peer(i, true, false);
+                slots[i].mix = new DirectAudioService.Mix();
+                slots[i].connected = slots[i].traffic.tcp = slots[i].opus = true;
+                slots[i].retry = new Intent().putExtra("adbOpus", true);
+            }
+            java.lang.reflect.Method finish = DirectAudioService.class.getDeclaredMethod(
+                    "finishPeer", DirectAudioService.Peer.class, String.class);
+            finish.setAccessible(true);
+            finish.invoke(service, slots[1], "Stream ended.");
+            assertTrue(slots[1].closed);
+            assertTrue(slots[1].retry.getBooleanExtra("tcpFallback", false));
+            assertTrue(slots[1].retry.getBooleanExtra("adbOpus", false));
+            assertFalse(slots[0].closed);
+            assertFalse(slots[0].retry.hasExtra("tcpFallback"));
+        } finally { service.onDestroy(); }
+    }
+
     @Test public void sourceAndServerActionsStayIndependent() throws Exception {
         DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
         DirectAudioService.active = DirectAudioService.receiving = true;

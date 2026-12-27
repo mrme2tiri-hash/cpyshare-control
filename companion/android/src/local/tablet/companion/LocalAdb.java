@@ -58,11 +58,13 @@ final class LocalAdb {
         }
     }
 
-    // Counts WRTE payloads consumed by the audio reader, before Opus decoding.
+    // Counts ADB packets or TLS reads consumed before audio decoding.
     static final class Traffic {
         private long bytes, packets;
         private int largest;
         volatile long lastPacket;
+        volatile boolean tcp;
+        volatile String fallback = "";
 
         synchronized void record(int size) {
             if (size > 0) lastPacket = android.os.SystemClock.elapsedRealtime();
@@ -72,8 +74,9 @@ final class LocalAdb {
         }
 
         synchronized String sample(long elapsedMs) {
-            String result = "ADB · " + bytes * 1000 / elapsedMs + " B/s · "
-                    + packets + (packets == 1 ? " packet" : " packets") + " · Max " + largest + " B";
+            String label = tcp ? "TCP audio · TLS" : fallback.isEmpty() ? "ADB" : "ADB · TCP fallback (" + fallback + ")";
+            String result = label + " · " + bytes * 1000 / elapsedMs + " B/s · "
+                    + packets + (tcp ? " reads" : packets == 1 ? " packet" : " packets") + " · Max " + largest + " B";
             reset();
             return result;
         }
@@ -175,7 +178,7 @@ final class LocalAdb {
     interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
     static void listen(Context c, String host, Socket socket, int port, boolean wireless,
-                       boolean duplicate, boolean opus, Traffic traffic, Player player) throws Exception {
+                       boolean duplicate, boolean opus, Traffic traffic, TcpAudio relay, Player player) throws Exception {
         if (wireless) port = SharingDevices.refresh(c, host, port);
         try (AdbConnection adb = connect(c, host, socket, port, wireless)) {
             if (wireless && host != null) c.getSharedPreferences("direct", Context.MODE_PRIVATE)
@@ -199,7 +202,23 @@ final class LocalAdb {
                     + (opus ? " audio_codec=opus audio_bit_rate=192000 send_device_meta=false send_stream_meta=false send_dummy_byte=false send_frame_meta=true"
                             : " audio_codec=raw raw_stream=true")
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
+            boolean direct = false;
+            if (relay != null) {
+                try {
+                    relay.connect(c, adb, socket, id);
+                    direct = true;
+                } catch (Exception failed) {
+                    relay.close();
+                    if (socket.isClosed() || failed instanceof InterruptedException) throw failed;
+                    traffic.fallback = failed instanceof SocketTimeoutException
+                            ? "source could not reach listener" : failed.getClass().getSimpleName();
+                }
+            }
             try (AdbStream shell = adb.open(command)) {
+                if (direct) {
+                    player.play(relay.start(traffic), adb);
+                    return;
+                }
                 for (int attempt = 0; attempt < 60 && !shell.isClosed(); attempt++) {
                     Thread.sleep(100);
                     AdbStream audio;

@@ -32,8 +32,7 @@ final class AudioServer implements Closeable {
     private static final class ServerKey extends X509ExtendedKeyManager {
         final PrivateKey key;
         final X509Certificate certificate;
-        ServerKey(boolean remember, boolean reconnect) throws Exception {
-            String name = remember ? ALIAS + ".saved" : ALIAS;
+        ServerKey(String name, boolean remember, boolean reconnect) throws Exception {
             KeyStore store = KeyStore.getInstance("AndroidKeyStore");
             store.load(null);
             if (remember && store.containsAlias(name)) {
@@ -69,8 +68,18 @@ final class AudioServer implements Closeable {
     }
 
     AudioServer(InetAddress local, int minutes, AudioInvite saved) throws Exception {
+        this(local, minutes, saved, minutes != 0 || saved != null ? ALIAS + ".saved" : ALIAS);
+    }
+
+    static AudioServer relay(InetAddress local, int slot) throws Exception {
+        if (slot < 0 || slot > 1 || !local.isSiteLocalAddress()) throw new IOException("Invalid relay");
+        // Separate aliases keep simultaneous handshakes and saved pairings independent.
+        return new AudioServer(local, 0, null, ALIAS + ".relay." + slot);
+    }
+
+    private AudioServer(InetAddress local, int minutes, AudioInvite saved, String alias) throws Exception {
         if (minutes != 0) AudioPair.label(minutes);
-        ServerKey key = new ServerKey(minutes != 0 || saved != null, saved != null);
+        ServerKey key = new ServerKey(alias, minutes != 0 || saved != null, saved != null);
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(new KeyManager[]{key}, null, null);
         String pin = hex(MessageDigest.getInstance("SHA-256").digest(key.certificate.getEncoded()));
@@ -99,12 +108,24 @@ final class AudioServer implements Closeable {
     Socket accept() throws IOException { return accept(false); }
 
     Socket accept(boolean remote) throws IOException {
+        return accept(remote, null, deadline);
+    }
+
+    Socket acceptRelay(InetAddress expectedHost) throws IOException {
+        return accept(false, expectedHost, System.nanoTime() + TimeUnit.SECONDS.toNanos(7));
+    }
+
+    private Socket accept(boolean remote, InetAddress expectedHost, long deadline) throws IOException {
         for (int tries = 0; tries < 5 && System.nanoTime() < deadline; tries++) {
             listener.setSoTimeout((int)Math.max(1, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())));
             Socket socket = listener.accept();
             peer = socket;
             try {
-                AudioControl.offer((SSLSocket)socket, remote, false);
+                if (expectedHost == null) AudioControl.offer((SSLSocket)socket, remote, false);
+                else if (!expectedHost.equals(socket.getInetAddress())) {
+                    socket.close();
+                    continue;
+                }
                 socket.setSoTimeout(3500);
                 socket.setTcpNoDelay(true);
                 byte[] answer = new byte[expected.length];
