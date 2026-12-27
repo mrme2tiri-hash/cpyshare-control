@@ -17,7 +17,7 @@ public final class PairReply extends BroadcastReceiver {
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Wireless debugging setup",
                 NotificationManager.IMPORTANCE_HIGH));
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(CHANNEL).getImportance() == 0) {
-            new AlertDialog.Builder(activity).setTitle("Allow pairing notifications")
+            new AppDialog(activity).setTitle("Allow pairing notifications")
                     .setMessage("Enable notifications for cpyshare and Wireless debugging setup, then tap Use notification again.")
                     .setPositiveButton("Notification settings", (d, i) -> {
                         try { activity.startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -38,7 +38,7 @@ public final class PairReply extends BroadcastReceiver {
         manager.notify(ID, notification(activity, "Choose Pair device with pairing code, then reply with the pairing port and six digits separated by a space.")
                 .setOngoing(true).setTimeoutAfter(120000).addAction(action.build()).build());
         status.setText("Reply to the pairing notification within two minutes. Then enter the connection port.");
-        new AlertDialog.Builder(activity).setTitle("Check the notification shade")
+        new AppDialog(activity).setTitle("Check the notification shade")
                 .setMessage("Pull down and expand Pair this device. In Developer options open Wireless debugging → Pair device with pairing code. Keep that screen open and reply with the pairing port and code within two minutes.")
                 .setPositiveButton("Developer options", (d,i) -> {
                     try { activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)); }

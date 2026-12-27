@@ -37,6 +37,7 @@ public final class BridgeQrActivity extends Activity {
             close.setOnClickListener(v -> finish());
             body.addView(close);
             setContentView(body);
+            if (DirectAudioActivity.isTV(this)) AppDialog.navigation(body, true);
             close.requestFocus();
             body.postDelayed(this::finish, 120000);
         } catch (java.io.IOException invalid) { finish(); }

@@ -48,7 +48,7 @@ final class Help {
             load(a);
             String[] t = topics.get(key);
             if (t == null) return;
-            new AlertDialog.Builder(a).setTitle(t[1]).setMessage(t[2])
+            new AppDialog(a).setTitle(t[1]).setMessage(t[2])
                     .setPositiveButton("OK", null).setNeutralButton("FAQ", (d,i) -> faq(a)).show();
         });
         int size = Math.round(48 * density);
@@ -77,7 +77,7 @@ final class Help {
             q.setText(t[1]);
             q.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             q.setTag((t[1]+" "+t[2]).toLowerCase(Locale.ROOT));
-            q.setOnClickListener(v -> new AlertDialog.Builder(a).setTitle(t[1])
+            q.setOnClickListener(v -> new AppDialog(a).setTitle(t[1])
                     .setMessage(t[2]).setPositiveButton("OK", null).show());
             items.addView(q);
         }
@@ -101,9 +101,9 @@ final class Help {
                 scroll.scrollTo(0,0);
             }
         });
-        AlertDialog dialog = new AlertDialog.Builder(a).setTitle("Frequently asked questions")
+        AlertDialog dialog = new AppDialog(a).setTitle("Frequently asked questions")
                 .setView(body).setPositiveButton("Close",null).setNeutralButton("About",(d,i) ->
-                    new AlertDialog.Builder(a).setTitle("cpyshare control · 0.9.8")
+                    new AppDialog(a).setTitle("cpyshare control · 0.9.9")
                     .setMessage("Built with scrcpy, Android Debug Bridge, adblib, libadb-android, Conscrypt, Bouncy Castle, spake2-android (LGPL v3), ZXing and Audio Share.\n\ngithub.com/mrme2tiri-hash/cpyshare-control")
                     .setPositiveButton("OK",null).show()).show();
         dialog.getWindow().setLayout(-1, (int)(a.getResources().getDisplayMetrics().heightPixels * .86));

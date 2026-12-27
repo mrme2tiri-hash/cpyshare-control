@@ -35,6 +35,19 @@ fn mdns_address(line: &str) -> Option<String> {
     Some(address.to_string())
 }
 
+// Only use a connect advertisement for the exact authorized service.
+// Similar serial numbers and temporary pairing ports can coexist on the LAN.
+fn wireless_address(services: &str, transport: &str) -> Option<String> {
+    let name = transport.split("._adb-").next()?;
+    services.lines().find_map(|line| {
+        let (instance, _) = line.split_once("_adb-tls-connect._tcp")?;
+        if instance.trim().trim_end_matches('.') != name {
+            return None;
+        }
+        mdns_address(line)
+    })
+}
+
 fn property(transport: &str, key: &str) -> String {
     adb(&["-s", transport, "shell", "getprop", key]).unwrap_or_default()
 }
@@ -55,13 +68,7 @@ pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
         let address = if transport.parse::<std::net::SocketAddr>().is_ok() {
             Some(transport.to_string())
         } else {
-            mdns.lines()
-                .filter(|line| line.contains("_adb-tls-connect"))
-                .find(|line| {
-                    let service = transport.split("._adb-").next().unwrap_or(transport);
-                    line.starts_with(service)
-                })
-                .and_then(mdns_address)
+            wireless_address(&mdns, transport)
         };
 
         let mut identity = property(transport, "ro.serialno");
@@ -134,6 +141,16 @@ pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovery_ignores_prefixes_and_pairing_ports() {
+        let services = "adb-12 _adb-tls-connect._tcp 192.0.2.10:41000\nadb-1 _adb-tls-pairing._tcp 192.0.2.11:41001\nadb-1 _adb-tls-connect._tcp 192.0.2.11:41002";
+        assert_eq!(
+            wireless_address(services, "adb-1._adb-tls-connect._tcp").as_deref(),
+            Some("192.0.2.11:41002")
+        );
+        assert_eq!(wireless_address(services, "adb"), None);
+    }
 
     #[test]
     fn parses_compact_mdns_line() {

@@ -357,7 +357,7 @@ public final class DirectAudioService extends Service {
         captureStats = "";
         captureMode = CapturePcm.Mode.from(prefs.getString("captureMode", ""));
         mode = savedMode(prefs);
-        autoSync = prefs.getBoolean("autoSync", false);
+        autoSync = prefs.getBoolean("autoSync", true);
         reduceClicks = prefs.getBoolean("clicks", false);
         channels = prefs.getInt("channels", ListeningPcm.STEREO);
         active = true;
@@ -449,11 +449,9 @@ public final class DirectAudioService extends Service {
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
             } catch (Exception error) {
                 result = peer.opusError != null ? peer.opusError : peer.connected ? "Device disconnected."
-                        : tv != null && intent.getBooleanExtra("adbWireless", false)
-                        ? (authorized[0] ? "ADB connected but audio stopped. " : "Wireless ADB failed. Use Test connection and check the connection port. ")
-                                + error.getClass().getSimpleName()
+                        : tv != null && authorized[0] ? "Audio playback could not start. Check the listening device’s output and retry."
+                        : tv != null ? AdbSetup.failureMessage(error, intent.getBooleanExtra("adbWireless", false))
                         : duplicate ? "Sharing device speakers require Android 13+, an updated bridge and an app that allows capture."
-                        : tv != null ? "Wake the sharing device, check the ADB port and approve this device. Android 11+ required."
                         : bridge ? "Check that the PC is signed in, the sharing device is awake and both addresses are unchanged."
                         : reconnect ? "Saved connection failed. Check Wi-Fi and expiry or pair again."
                         : minutes > 0 ? "Pairing failed. Check Wi-Fi and device storage."

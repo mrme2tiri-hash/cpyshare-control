@@ -16,6 +16,11 @@ pub(crate) const QUALITY: Profile = &[("MAX_SIZE", "1280"), ("MAX_FPS", "30"), (
 pub fn install_style() {
     let css = gtk::CssProvider::new();
     css.load_from_data("
+        .cpyshare-dialog button { border-radius: 12px; min-height: 34px; padding: 4px 12px; }
+        .cpyshare-dialog entry { border-radius: 10px; min-height: 36px; }
+        .cpyshare-dialog button:focus-visible, .cpyshare-dialog entry:focus-within {
+            outline: 2px solid @accent_color; outline-offset: 2px; }
+        .cpyshare-dialog .dialog-action-area { padding: 8px 14px 14px; }
         .cpyshare-help > button { padding: 3px; min-width: 22px; min-height: 22px; }
         .cpyshare-help > button label { min-width: 18px; min-height: 18px; padding: 0;
             border: 1px solid alpha(currentColor, 0.65); border-radius: 50%; font-weight: bold; }
@@ -585,6 +590,9 @@ fn preferences(
     app.append(&login);
     general.add_titled(&page(&app), Some("app"), "App");
     let shared = column(12);
+    let title = label("Audio streaming");
+    title.add_css_class("title-3");
+    shared.append(&title);
     shared.append(&heading("Device A → PC → Device B", "bridge"));
     let bridge = crate::direct_audio::bridge();
     shared.append(&bridge);
@@ -593,7 +601,7 @@ fn preferences(
     shared.append(&crate::direct_audio::receiver());
     general.add_titled(&page(&shared), Some("audio"), "Audio");
     let tools = diagnostics(status);
-    let faq_link = gtk::Button::with_label("Frequently asked questions");
+    let faq_link = gtk::Button::with_label("FAQ & Help");
     let target = general.downgrade();
     faq_link.connect_clicked(move |_| {
         if let Some(stack) = target.upgrade() {
@@ -759,12 +767,15 @@ pub fn show(app: &adw::Application) {
         devices.add.set_halign(gtk::Align::Center);
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
+        let audio = label("Audio streaming");
+        audio.add_css_class("title-3");
+        body.append(&audio);
         body.append(&crate::direct_audio::receiver());
         body.append(&crate::direct_audio::bridge());
         let tools = gtk::Expander::new(Some("Extra"));
         tools.set_child(Some(&crate::desktop::controls()));
         body.append(&tools);
-        let help = gtk::Expander::new(Some("FAQ & about"));
+        let help = gtk::Expander::new(Some("FAQ & Help"));
         help.set_child(Some(&faq()));
         body.append(&help);
         win.present();
@@ -828,6 +839,9 @@ pub fn show(app: &adw::Application) {
     hero.append(&image);
     hero.append(&identity);
     hero.append(&action);
+    let title = label("Mirroring");
+    title.add_css_class("title-2");
+    body.append(&title);
     body.append(&hero);
 
     let hint = gtk::Box::new(gtk::Orientation::Horizontal, 10);

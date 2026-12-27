@@ -118,7 +118,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void style(Button b, boolean primary) {
-        boolean focus = b.hasFocus() && !b.isInTouchMode();
+        boolean focus = !tv && b.hasFocus() && !b.isInTouchMode();
         GradientDrawable d = shape(primary ? accent : fill, 12);
         if (focus) d.setStroke(dp(3), dark ? Color.WHITE : 0xff053366);
         b.setBackground(d);
@@ -132,6 +132,7 @@ public final class DirectAudioActivity extends Activity {
         b.setTextSize(15);
         b.setAllCaps(false);
         b.setSelected(primary);
+        if (tv) AppDialog.navigation(b, dark);
         b.setOnFocusChangeListener((v, focus) -> style(b, b.isSelected()));
         b.setOnClickListener(action);
         style(b, primary);
@@ -226,7 +227,7 @@ public final class DirectAudioActivity extends Activity {
             codec[i] = button(codecs, "", false, v -> {
                 boolean opus = (DirectAudioService.opusSources & (1 << index)) != 0;
                 String next = opus ? "PCM" : "Opus";
-                new AlertDialog.Builder(this).setTitle("Switch source " + (index + 1) + " to " + next + "?")
+                new AppDialog(this).setTitle("Switch source " + (index + 1) + " to " + next + "?")
                         .setMessage("This source will reconnect briefly. "
                                 + (opus ? "PCM is lossless and uses more data." : "Opus uses less data at 192 kbps."))
                         .setPositiveButton("Switch", (d, which) -> command(opus ? "pcm" : "opus", index))
@@ -268,6 +269,31 @@ public final class DirectAudioActivity extends Activity {
         first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
         settings.addView(first, -1, dp(52));
         text(settings, "When off, the app opens Mirroring.", 14, muted);
+        text(settings, "Audio processing", 18, ink);
+        CheckBox clicks = new CheckBox(this);
+        clicks.setText("Reduce crackling");
+        clicks.setTextColor(ink);
+        clicks.setMinHeight(dp(48));
+        clicks.setChecked(prefs.getBoolean("clicks", false));
+        clicks.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("clicks", on).apply();
+            DirectAudioService.reduceClicks = on;
+        });
+        LinearLayout clicksRow = box(settings, true);
+        clicksRow.addView(clicks, new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(this, clicksRow, "clicks", accent);
+        LinearLayout syncRow = box(settings, true);
+        CheckBox sync = new CheckBox(this);
+        sync.setText("Automatic synchronization · Experimental");
+        sync.setTextColor(ink);
+        sync.setMinHeight(dp(48));
+        sync.setChecked(prefs.getBoolean("autoSync", true));
+        sync.setOnCheckedChangeListener((v, on) -> {
+            prefs.edit().putBoolean("autoSync", on).apply();
+            DirectAudioService.autoSync = on;
+        });
+        syncRow.addView(sync, new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(this, syncRow, "sync", accent);
         heading(settings, "Interruptions & recovery", "interrupt");
         option(settings, "Pause source when interrupted", "interrupt", true);
         option(settings, "Pause source on Stop", "pauseStop", true);
@@ -285,10 +311,11 @@ public final class DirectAudioActivity extends Activity {
         awake.setChecked(prefs.getBoolean("awake", false));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
         settings.addView(awake, -1, dp(52));
-        button(extras, "FAQ & about", false, v -> Help.faq(this));
+        button(extras, "FAQ & Help", false, v -> Help.faq(this));
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
         setContentView(root);
+        if (tv) AppDialog.navigation(root, dark);
         if (tv && sharing) (adbMode ? adbTab : send).requestFocus();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED)
@@ -315,7 +342,7 @@ public final class DirectAudioActivity extends Activity {
             String[] options = new String[modes.length];
             for (int i = 0; i < modes.length; i++)
                 options[i] = modes[i].label + " · " + modes[i].description;
-            new AlertDialog.Builder(this).setTitle("Capture on this device")
+            new AppDialog(this).setTitle("Capture on this device")
                     .setItems(options, (dialog, index) -> {
                         prefs.edit().putString("captureMode", modes[index].name()).apply();
                         captureCaption();
@@ -325,7 +352,7 @@ public final class DirectAudioActivity extends Activity {
         savedReceiver = box(share, false);
         send = button(share, "Start sharing", tv, v -> beginSharing(0));
         button(share, "Pair and remember receiver", false, v ->
-            new AlertDialog.Builder(this).setTitle("Remember one receiver")
+            new AppDialog(this).setTitle("Remember one receiver")
                 .setItems(AudioPair.LABELS, (dialog, index) -> beginSharing(AudioPair.MINUTES[index]))
                 .setNegativeButton("Cancel", null).show());
         text(share, "Keep invitations private. Pair only your own devices.", 14, muted);
@@ -373,7 +400,7 @@ public final class DirectAudioActivity extends Activity {
             if (sending) beginSharing(-1);
             else start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("saved", true));
         });
-        button(group, sending ? "Manage saved receiver" : "Forget sender", false, v -> new AlertDialog.Builder(this)
+        button(group, sending ? "Manage saved receiver" : "Forget sender", false, v -> new AppDialog(this)
                 .setTitle("Forget saved " + peer + "?").setMessage("You’ll need another pairing code to reconnect.")
                 .setPositiveButton("Forget", (dialog, which) -> {
                     AudioPair.forget(this, sending);
@@ -418,7 +445,7 @@ public final class DirectAudioActivity extends Activity {
         button(routes, "On this device", false, v -> localAdb());
         savedBridge = button(routes, "Via PC bridge", false, v -> {
             if (SavedBridge.exists(this)) bridgeChoice(null, false);
-            else new AlertDialog.Builder(this).setTitle("Via PC bridge")
+            else new AppDialog(this).setTitle("Via PC bridge")
                     .setMessage("On Linux open General → Audio → PC audio bridge. Start the bridge and scan the code on the sharing device or PC. You can also paste its invite here.")
                     .setPositiveButton("OK", null).show();
         });
@@ -462,38 +489,15 @@ public final class DirectAudioActivity extends Activity {
         stability = button(more, "Stability", false, v -> choose(QualityPcm.Mode.STABILITY));
         info = text(receiver, "", 14, muted);
         choose(DirectAudioService.savedMode(prefs));
-        channel = button(receiver, "", false, v -> new AlertDialog.Builder(this)
+        channel = button(receiver, "", false, v -> new AppDialog(this)
                 .setTitle("Listen through both speakers")
                 .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
                 .setNegativeButton("Cancel", null).show());
         selectChannel(prefs.getInt("channels", ListeningPcm.STEREO));
-        CheckBox clicks = new CheckBox(this);
-        clicks.setText("Reduce crackling");
-        clicks.setTextColor(ink);
-        clicks.setChecked(prefs.getBoolean("clicks", false));
-        clicks.setOnCheckedChangeListener((v, on) -> {
-            prefs.edit().putBoolean("clicks", on).apply();
-            DirectAudioService.reduceClicks = on;
-        });
-        LinearLayout clicksRow = box(receiver, true);
-        clicksRow.addView(clicks, new LinearLayout.LayoutParams(0, -2, 1));
-        Help.question(this, clicksRow, "clicks", accent);
-        LinearLayout syncRow = box(receiver, true);
-        CheckBox sync = new CheckBox(this);
-        sync.setText("Automatic synchronization · Experimental");
-        sync.setTextColor(ink);
-        sync.setMinHeight(dp(48));
-        sync.setChecked(prefs.getBoolean("autoSync", false));
-        sync.setOnCheckedChangeListener((v, on) -> {
-            prefs.edit().putBoolean("autoSync", on).apply();
-            DirectAudioService.autoSync = on;
-        });
-        syncRow.addView(sync, new LinearLayout.LayoutParams(0, -2, 1));
-        Help.question(this, syncRow, "sync", accent);
         syncNow = button(receiver, "Sync now", false, v -> {
             int live = DirectAudioService.ready;
             if (live == 3) {
-                new AlertDialog.Builder(this).setTitle("Clear queued audio for which source?")
+                new AppDialog(this).setTitle("Clear queued audio for which source?")
                         .setItems(new String[]{"Source 1", "Source 2"}, (d, index) -> command("catchUp", index))
                         .setNegativeButton("Cancel", null).show();
             } else if (live != 0) command("catchUp", live == 1 ? 0 : 1);
@@ -516,7 +520,7 @@ public final class DirectAudioActivity extends Activity {
                     return;
                 }
                 if (code.minutes == 0) listen(value, 0);
-                else new AlertDialog.Builder(this).setTitle("Remember this sender?")
+                else new AppDialog(this).setTitle("Remember this sender?")
                         .setMessage("Save for " + AudioPair.label(code.minutes)
                                 + " and replace any previously saved sender. Reconnect only when you choose Listen to saved sender.")
                         .setPositiveButton("Save and listen", (dialog, which) -> listen(value, code.minutes))
@@ -542,7 +546,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void bridgeChoice(String code, boolean enroll) {
-        new AlertDialog.Builder(this)
+        new AppDialog(this)
                 .setTitle(enroll ? "Save this PC bridge until revoked?" : "PC audio bridge")
                 .setItems(new String[]{"This device only", "This device + PC speakers",
                         "This device + sharing device (Android 13+)", "This device + sharing device (Android 13+) + PC"}, (dialog, index) -> {
@@ -554,7 +558,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void forgetBridge() {
-        new AlertDialog.Builder(this).setTitle("Forget bridge?")
+        new AppDialog(this).setTitle("Forget bridge?")
                 .setMessage("Remove access from this device and revoke it on the PC if reachable.")
                 .setPositiveButton("Forget", (dialog, which) -> {
                     forgetBridge.setEnabled(false);
@@ -587,7 +591,7 @@ public final class DirectAudioActivity extends Activity {
         }
         int live = DirectAudioService.ready;
         if (live == 3) {
-            new AlertDialog.Builder(this).setTitle("Restart which source?")
+            new AppDialog(this).setTitle("Restart which source?")
                     .setItems(new String[]{"Source 1", "Source 2"}, (d, index) -> restartSource(index, details))
                     .setNegativeButton("Cancel", null).show();
         } else if (live != 0) restartSource(live == 1 ? 0 : 1, details);
@@ -599,7 +603,7 @@ public final class DirectAudioActivity extends Activity {
             command("restart", index);
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Restart audio")
+        new AppDialog(this).setTitle("Restart audio")
                 .setItems(reusable ? new String[]{"Clear buffer and resume live", "Reconnect to source"} : new String[]{"Clear buffer and resume live"},
                         (d, choice) -> command(choice == 0 ? "catchUp" : "reconnect", index))
                 .setNegativeButton("Cancel", null).show();
@@ -655,21 +659,14 @@ public final class DirectAudioActivity extends Activity {
             qr.setImageBitmap(ScanActivity.renderCode("cpyadb/" + address));
             qr.setAdjustViewBounds(true);
             qr.setMaxHeight(getResources().getDisplayMetrics().heightPixels / 2);
-            new AlertDialog.Builder(this).setTitle(address).setView(qr)
+            new AppDialog(this).setTitle(address).setView(qr)
                     .setMessage("Address only. Choose the connection method on the listening device.")
                     .setPositiveButton("Close", null).show();
         } catch (Exception offline) { adbStatus.setText("Connect to a private Wi-Fi or Ethernet network."); }
     }
 
     private void localAdb() {
-        String last = prefs.getString("lastTv", "");
-        if (last.isEmpty()) localAdb("");
-        else new AlertDialog.Builder(this).setTitle("Saved sharing device")
-                .setItems(new String[]{"Listen to " + last, "Enter another address", "Forget address"}, (d, i) -> {
-                    if (i == 2) prefs.edit().remove("lastTv").remove("remoteWireless")
-                            .remove("remoteTlsPort").remove("remoteLegacyPort").apply();
-                    else localAdb(i == 0 ? last : "");
-                }).setNegativeButton("Cancel", null).show();
+        SharingDevices.show(this, prefs, (ip, port) -> new AdbSetup(this, ip, port, this::start));
     }
 
     private void localAdb(String addressText) {
@@ -835,7 +832,7 @@ public final class DirectAudioActivity extends Activity {
                     || value.startsWith("ADB connected") || value.equals("Connection timed out."))) {
                 String address = pendingWireless;
                 pendingWireless = null;
-                new AlertDialog.Builder(DirectAudioActivity.this).setTitle("Could not start listening")
+                new AppDialog(DirectAudioActivity.this).setTitle("Could not start listening")
                         .setMessage(value).setPositiveButton("Review connection", (d,i) -> localAdb(address))
                         .setNegativeButton("Close", null).show();
             }

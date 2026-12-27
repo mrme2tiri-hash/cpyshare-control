@@ -106,6 +106,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         cancel.setOnClickListener(v -> finish());
         body.addView(cancel, -1, -2);
         setContentView(body);
+        if (DirectAudioActivity.isTV(this)) AppDialog.navigation(body, true);
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) { open(); }

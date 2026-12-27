@@ -1,0 +1,119 @@
+package local.tablet.companion;
+
+import android.app.*;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.*;
+import android.view.*;
+import android.widget.*;
+
+/** Keep native dialog semantics, including secure windows and list navigation. */
+final class AppDialog extends AlertDialog.Builder {
+    private final Activity owner;
+    private final boolean dark;
+    private final int ink, accent, fill;
+
+    AppDialog(Activity activity) {
+        super(activity);
+        owner = activity;
+        android.util.TypedValue value = new android.util.TypedValue();
+        activity.getTheme().resolveAttribute(android.R.attr.isLightTheme, value, true);
+        dark = value.data == 0;
+        ink = dark ? 0xfff0f5ff : 0xff142237;
+        accent = dark ? 0xff9ecbff : 0xff135ea8;
+        fill = dark ? 0xff2a3c53 : 0xffe6eef7;
+    }
+
+    private static int dp(View v, int n) {
+        return Math.round(v.getResources().getDisplayMetrics().density * n);
+    }
+
+    private static GradientDrawable surface(View v, int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(v, radius));
+        d.setColor(color);
+        return d;
+    }
+
+    static void navigation(View root, boolean dark) {
+        if (root instanceof ViewGroup && !(root instanceof ListView)) {
+            ViewGroup group = (ViewGroup)root;
+            for (int i = 0; i < group.getChildCount(); i++) navigation(group.getChildAt(i), dark);
+            return;
+        }
+        if (!(root instanceof Button || root instanceof EditText || root instanceof ImageButton
+                || root instanceof SeekBar || root instanceof ListView)) return;
+        GradientDrawable ring = surface(root, Color.TRANSPARENT, 12);
+        ring.setStroke(dp(root, 3), dark ? Color.WHITE : 0xff091d35);
+        GradientDrawable edge = surface(root, Color.TRANSPARENT, 12);
+        edge.setStroke(dp(root, 5), dark ? 0xff091d35 : Color.WHITE);
+        LayerDrawable outline = new LayerDrawable(new Drawable[]{edge, ring});
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_enabled, android.R.attr.state_focused}, outline);
+        if (root instanceof ListView) {
+            GradientDrawable selection = surface(root, dark ? 0xff365579 : 0xffc7e1ff, 10);
+            selection.setStroke(dp(root, 3), dark ? Color.WHITE : 0xff091d35);
+            ((ListView)root).setSelector(selection);
+        } else {
+            root.setDefaultFocusHighlightEnabled(false);
+            root.setForeground(states);
+            root.setStateListAnimator(null);
+        }
+    }
+
+    @Override public AlertDialog create() {
+        AlertDialog dialog = super.create();
+        View previous = owner.getCurrentFocus();
+        dialog.setOnShowListener(ignored -> {
+            Window window = dialog.getWindow();
+            View decor = window.getDecorView();
+            window.setBackgroundDrawable(new InsetDrawable(
+                    surface(decor, dark ? 0xff192638 : Color.WHITE, 22), dp(decor, 12)));
+            window.setDimAmount(.58f);
+            style(decor);
+            if (DirectAudioActivity.isTV(owner)) navigation(decor, dark);
+            int width = Math.min(dp(decor, 584), owner.getWindow().getDecorView().getWidth());
+            if (width > 0) window.setLayout(width, window.getAttributes().height);
+        });
+        dialog.setOnDismissListener(ignored -> {
+            if (previous != null && previous.isShown() && previous.isEnabled()
+                    && !previous.isInTouchMode() && !owner.isFinishing()) previous.requestFocus();
+        });
+        return dialog;
+    }
+
+    private void style(View view) {
+        if (view instanceof ListView) return; // Native adapter owns recycled rows.
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++) style(group.getChildAt(i));
+            return;
+        }
+        if (!(view instanceof TextView)) return;
+        TextView text = (TextView)view;
+        text.setTextColor(ink);
+        if (view instanceof CompoundButton) {
+            ((CompoundButton)view).setButtonTintList(ColorStateList.valueOf(accent));
+            text.setMinHeight(dp(view, 48));
+        } else if (view instanceof Button || view instanceof EditText) {
+            boolean primary = view.getId() == android.R.id.button1;
+            boolean secondary = view.getId() == android.R.id.button2 || view.getId() == android.R.id.button3;
+            int color = primary ? (dark ? 0xff102034 : Color.WHITE) : secondary ? accent : ink;
+            if (view instanceof Button) text.setAllCaps(false);
+            text.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
+                    new int[]{(color & 0xffffff) | 0x77000000, color}));
+            text.setHintTextColor(dark ? 0xffb7c8df : 0xff52647a);
+            text.setMinHeight(dp(view, 48));
+            text.setStateListAnimator(null);
+            text.setBackgroundTintList(null);
+            text.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3386beff),
+                    surface(view, primary ? accent : secondary ? Color.TRANSPARENT : fill, 12), null));
+            text.setPadding(dp(view, 12), dp(view, 8), dp(view, 12), dp(view, 8));
+            if (!primary && !secondary && view.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)view.getLayoutParams();
+                lp.topMargin = dp(view, 6);
+                view.setLayoutParams(lp);
+            }
+        }
+    }
+}

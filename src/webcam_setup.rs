@@ -165,6 +165,7 @@ async fn setup(
         })
         .secondary_text(text)
         .build();
+    dialog.add_css_class("cpyshare-dialog");
     dialog.add_button("Cancel", gtk::ResponseType::Cancel);
     dialog
         .add_button("Install Webcam", gtk::ResponseType::Accept)

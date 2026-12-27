@@ -51,7 +51,7 @@ public final class MainActivity extends Activity {
         if (themeChoice < 0 || themeChoice >= THEMES.length) themeChoice = 0;
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        boolean dark = themeChoice == 2 || (themeChoice == 0 && night);
+        boolean dark = themeChoice == 2 || (themeChoice == 0 && (night || DirectAudioActivity.isTV(this)));
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         ink = dark ? 0xffeef3fc : 0xff172335;
         muted = dark ? 0xffb3c2d7 : 0xff52647a;
@@ -82,7 +82,7 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseTheme() {
-        dialog = new AlertDialog.Builder(this).setTitle("Appearance")
+        dialog = new AppDialog(this).setTitle("Appearance")
                 .setSingleChoiceItems(THEMES, themeChoice, (d, index) -> {
                     d.dismiss();
                     if (index == themeChoice || busy) return;
@@ -307,7 +307,7 @@ public final class MainActivity extends Activity {
             return insets;
         });
         LinearLayout body = box(null, false);
-        body.setPadding(dp(16), dp(12), dp(16), dp(24));
+        body.setPadding(dp(16), dp(DirectAudioActivity.isTV(this) ? 28 : 12), dp(16), dp(28));
         scroll.addView(body, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_HORIZONTAL));
         scroll.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, h) -> {
             int width = Math.min(dp(560), c - a - v.getPaddingLeft() - v.getPaddingRight());
@@ -346,7 +346,7 @@ public final class MainActivity extends Activity {
             if (!busy && !polling) command("status");
         });
         forget = button(body, "Forget this session", v -> {
-            dialog = new AlertDialog.Builder(this).setTitle("Forget this session?")
+            dialog = new AppDialog(this).setTitle("Forget this session?")
                     .setMessage("This stops audio playback on this device. On the PC, disconnect the old session and choose Pair device over USB or Wi-Fi.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (d, which) -> endSession()).show();
@@ -374,7 +374,7 @@ public final class MainActivity extends Activity {
         pairingActions = line(pairing);
         paste = half(pairingActions, "Paste code", v -> pasteCode());
         pair = half(pairingActions, "Pair", v -> submitCode());
-        summary.setFocusableInTouchMode(true);
+
 
         controls = box(body, false);
         LinearLayout session = box(controls, true);
@@ -429,13 +429,10 @@ public final class MainActivity extends Activity {
         new Toggle(camera, "Flip top/bottom", "flip");
 
 
-        button(body, "FAQ & about", v -> Help.faq(this));
+        button(body, "FAQ & Help", v -> Help.faq(this));
         setContentView(scroll);
         if (DirectAudioActivity.isTV(this)) {
-            scroll.getViewTreeObserver().addOnGlobalFocusChangeListener((old, current) -> {
-                if (old != null) { old.setScaleX(1f); old.setScaleY(1f); old.setElevation(0f); }
-                if (current != null) { current.setScaleX(1.05f); current.setScaleY(1.1f); current.setElevation(dp(8)); }
-            });
+            AppDialog.navigation(scroll, actionText != 0xffffffff);
         }
         // Android 11+ needs the window's decor view before looking up the insets controller.
         styleBars();
@@ -496,7 +493,7 @@ public final class MainActivity extends Activity {
             field.setText(values.optString(i));
             form.addView(field);
         }
-        dialog = new AlertDialog.Builder(this).setTitle(audio ? "Audio settings" : "Video settings").setView(scroll)
+        dialog = new AppDialog(this).setTitle(audio ? "Audio settings" : "Video settings").setView(scroll)
                 .setNegativeButton("Cancel", null).setPositiveButton("Review", null).show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String[] parts = new String[fields.length];
@@ -531,7 +528,7 @@ public final class MainActivity extends Activity {
     private void hideKeyboard() {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(code.getWindowToken(), 0);
         code.clearFocus();
-        summary.requestFocus();
+        if (DirectAudioActivity.isTV(this) && pair.isShown()) pair.requestFocus();
     }
 
     private void submitCode() {
@@ -759,7 +756,7 @@ public final class MainActivity extends Activity {
 
     private void confirm(String cmd, String explanation) {
         if (isFinishing() || isDestroyed()) return;
-        dialog = new AlertDialog.Builder(this).setTitle("Apply change?").setMessage(explanation)
+        dialog = new AppDialog(this).setTitle("Apply change?").setMessage(explanation)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Apply", (d, which) -> command("confirm." + cmd)).show();
     }

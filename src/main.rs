@@ -980,7 +980,7 @@ fn log_box() -> gtk::Expander {
     let inner = gtk::Box::new(gtk::Orientation::Vertical, 8);
     inner.append(&btns);
     inner.append(&sw);
-    let exp = gtk::Expander::new(Some("Log"));
+    let exp = gtk::Expander::new(Some("Diagnostics"));
     exp.set_child(Some(&inner));
     exp.connect_expanded_notify(move |e| {
         if e.is_expanded() {
@@ -1139,8 +1139,11 @@ fn request_device_selection(
         {
             dialog.set_transient_for(Some(&parent));
         }
+        dialog.add_css_class("cpyshare-dialog");
         dialog.add_button("Cancel", gtk::ResponseType::Cancel);
-        dialog.add_button("Switch", gtk::ResponseType::Other(1));
+        dialog
+            .add_button("Switch", gtk::ResponseType::Other(1))
+            .add_css_class("suggested-action");
         dialog.add_button("Run together", gtk::ResponseType::Other(2));
 
         let message = gtk::Label::new(Some(
@@ -1198,6 +1201,7 @@ fn confirm_device_removal(button: &gtk::Button, result: &gtk::Label) {
     if let Some(window) = window.as_ref() {
         dialog.set_transient_for(Some(window));
     }
+    dialog.add_css_class("cpyshare-dialog");
     dialog.add_button("Cancel", gtk::ResponseType::Cancel);
     let remove = dialog.add_button("Remove device", gtk::ResponseType::Accept);
     remove.add_css_class("destructive-action");
@@ -1317,8 +1321,9 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
             if let Some(parent) = parent.as_ref() {
                 dialog.set_transient_for(Some(parent));
             }
+            dialog.add_css_class("cpyshare-dialog");
             dialog.add_button("Cancel", gtk::ResponseType::Cancel);
-            dialog.add_button("Add & select", gtk::ResponseType::Accept);
+            dialog.add_button("Add & select", gtk::ResponseType::Accept).add_css_class("suggested-action");
 
             let fields = gtk::Box::new(gtk::Orientation::Vertical, 8);
             fields.set_margin_top(12);
@@ -1458,6 +1463,16 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                                     } else {
                                         format!("{} — {}", device.model, device.identity)
                                     };
+                                    let route = if !device.wireless.is_empty() {
+                                        &device.wireless
+                                    } else if !device.legacy.is_empty() {
+                                        &device.legacy
+                                    } else if !device.usb.is_empty() {
+                                        "USB"
+                                    } else {
+                                        "Address unavailable"
+                                    };
+                                    let title = format!("{title} · {route} · Authorized");
                                     let description = match device.saved_name.as_ref() {
                                         Some(saved) => format!(
                                             "{title} — Already saved: {saved}"

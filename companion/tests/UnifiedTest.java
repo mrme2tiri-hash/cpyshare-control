@@ -66,6 +66,7 @@ public class UnifiedTest {
             assertNotNull(find(root, "Pair with code first."));
             assertNull(Shadows.shadowOf(view).getNextStartedService());
             find(root, "Legacy ADB · unencrypted").performClick();
+            find(root, "Manage legacy ADB").performClick();
             find(root, "Disable legacy ADB").performClick();
             android.app.AlertDialog confirm = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             assertNotSame(dialog, confirm);
@@ -76,6 +77,35 @@ public class UnifiedTest {
             assertEquals(5555, request.getIntExtra("adbPort", 0));
             assertFalse(request.getBooleanExtra("adbWireless", true));
             assertFalse(view.getSharedPreferences("direct", 0).getBoolean("captureHere", false));
+        }
+    }
+
+    @Test public void explicitSyncOptOutAndManualPcmAreIndependent() {
+        Context c = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = c.getSharedPreferences("direct", 0);
+        prefs.edit().putBoolean("autoSync", false).putBoolean("adbOpus", false).apply();
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity view = screen.get();
+            View root = view.findViewById(android.R.id.content);
+            find(root, "Extra · App preferences").performClick();
+            assertFalse(((CheckBox)find(root, "Automatic synchronization · Experimental")).isChecked());
+            String old = "192.168.10.1", ip = "192.168.10.2";
+            prefs.edit().putString("lastTv", old).putInt("remoteTlsPort", 33333).apply();
+            Intent[] request = {null};
+            new AdbSetup(view, ip, 33334, i -> request[0] = i);
+            ShadowLooper.idleMainLooper();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View form = dialog.getWindow().getDecorView();
+            assertTrue(((RadioButton)find(form, "Opus · 192 kbps · Recommended for Wi-Fi")).isChecked());
+            assertNotNull(find(form, "33334"));
+            find(form, "Legacy ADB · unencrypted").performClick();
+            find(form, "PCM · Lossless").performClick();
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            assertFalse(request[0].getBooleanExtra("adbOpus", true));
+            assertEquals(2, SharingDevices.saved(prefs).size());
+            SharingDevices.forget(prefs, ip);
+            assertEquals(java.util.Collections.singleton(old), SharingDevices.saved(prefs));
+            assertEquals(33333, prefs.getInt(SharingDevices.key(old) + "TlsPort", 0));
         }
     }
 
@@ -240,7 +270,7 @@ public class UnifiedTest {
             assertTrue(find(root, "Listen").isSelected());
             assertNotNull(find(root, "Connect"));
             assertNull(find(root, "Start sharing"));
-            find(root, "FAQ & about").performClick();
+            find(root, "FAQ & Help").performClick();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(dialog.isShowing());
             dialog.dismiss();
@@ -329,14 +359,17 @@ public class UnifiedTest {
         assertFalse(DirectAudioService.hasSignal(new byte[1024], 1024));
     }
 
-    @Test public void syncIsOptInAndManualSyncTargetsOnlySelectedSource() {
+    @Test public void syncDefaultsOnAndManualSyncTargetsOnlySelectedSource() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity view = screen.get();
             View root = view.findViewById(android.R.id.content);
-            CheckBox sync = (CheckBox)find(root, "Automatic synchronization · Experimental");
-            assertFalse(sync.isChecked());
-            assertNull(find(root, "Sync now"));
+            assertNull(find(root, "Automatic synchronization · Experimental"));
             find(root, "Extra · App preferences").performClick();
+            CheckBox sync = (CheckBox)find(root, "Automatic synchronization · Experimental");
+            assertTrue(sync.isChecked());
+            sync.performClick();
+            assertFalse(view.getSharedPreferences("direct", 0).getBoolean("autoSync", true));
+            assertNull(find(root, "Sync now"));
             assertFalse(((CheckBox)find(root, "Switch to PCM if Opus fails")).isChecked());
             assertTrue(((CheckBox)find(root, "Reconnect stalled ADB audio")).isChecked());
             CheckBox startup = (CheckBox)find(root, "Sync once after connecting");
@@ -393,6 +426,8 @@ public class UnifiedTest {
             find(root, "Quality").performClick();
             assertEquals(QualityPcm.Mode.QUALITY, DirectAudioService.mode);
             assertNotNull(find(root, "Channels · Stereo"));
+            assertNull(find(root, "Reduce crackling"));
+            find(root, "Extra · App preferences").performClick();
             find(root, "Reduce crackling").performClick();
             assertTrue(DirectAudioService.reduceClicks);
             assertTrue(DirectAudioService.active);
@@ -476,7 +511,7 @@ public class UnifiedTest {
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             View setup = dialog.getWindow().getDecorView();
             find(setup, "Legacy ADB · unencrypted").performClick();
-            find(setup, "Opus · 192 kbps · Recommended for Wi-Fi").performClick();
+            assertTrue(((RadioButton)find(setup, "Opus · 192 kbps · Recommended for Wi-Fi")).isChecked());
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             Intent add = Shadows.shadowOf(view).getNextStartedService();
             assertEquals("add", add.getAction());

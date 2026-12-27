@@ -354,6 +354,7 @@ pub fn change(
                 })
                 .secondary_text(note)
                 .build();
+            dialog.add_css_class("cpyshare-dialog");
             dialog.add_button("Cancel", gtk::ResponseType::Cancel);
             dialog.add_button(
                 if matches!(change, Change::VideoOff) {

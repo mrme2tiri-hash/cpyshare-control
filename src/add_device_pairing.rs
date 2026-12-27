@@ -63,6 +63,7 @@ async fn offer_restart(result: &gtk::Label) -> io::Result<()> {
         .text("Restart the ADB server?")
         .secondary_text("The running ADB server did not recognize wireless pairing. Restarting it with cpyshare’s ADB will disconnect all ADB sessions on this PC, including USB and scrcpy. Close other Android tools first.")
         .build();
+    dialog.add_css_class("cpyshare-dialog");
     dialog.add_button("Cancel", gtk::ResponseType::Cancel);
     dialog.add_button("Restart ADB", gtk::ResponseType::Accept);
     dialog.set_default_response(gtk::ResponseType::Cancel);

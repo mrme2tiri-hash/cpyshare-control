@@ -232,9 +232,27 @@ public class LaunchTest {
             android.graphics.Rect pad = new android.graphics.Rect();
             badge.getBackground().getPadding(pad);
             assertEquals(Math.round(13 * density), pad.left);
-            View faq = find(root, "FAQ & about");
+            View faq = find(root, "FAQ & Help");
             assertEquals(Math.round(6 * density), ((android.view.ViewGroup.MarginLayoutParams)
                     faq.getLayoutParams()).topMargin);
+        }
+    }
+
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    public void tvFocusSkipsSummaryAndDoesNotZoom() throws Exception {
+        Intent intent = new Intent(RuntimeEnvironment.getApplication(), MainActivity.class).putExtra("pcControls", true);
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
+            checkScreen(controller.get(), null, "System");
+            View root = controller.get().findViewById(android.R.id.content);
+            View summary = find(root, "Screen mirroring can work without companion controls.");
+            assertFalse(summary.isFocusable());
+            for (String action : new String[]{"Audio streaming", "FAQ & Help"}) {
+                View button = find(root, action);
+                assertTrue(button.requestFocusFromTouch());
+                assertNotNull(button.getForeground());
+                assertEquals(1f, button.getScaleX(), 0f);
+                assertEquals(1f, button.getScaleY(), 0f);
+            }
         }
     }
 

@@ -1,4 +1,4 @@
-# cpyshare control 0.9.8 · Android audio streaming
+# cpyshare control 0.9.9 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.8 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.9.9 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.9.8.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.9.9.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -52,7 +52,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.9.8 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.9.9 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -88,7 +88,7 @@ These are refill targets. Hardware and transport delays vary. The receiver waits
 Playback controls work during playback. These settings persist on this receiver and leave the transmitted audio intact.
 
 - **Channels → Mono mix** averages the two channels and sends the result to both ears. It can reduce a noisy channel but can also cancel sounds that are out of phase. Use **Left only** and **Right only** to compare the channels and keep the clearer one in both ears.
-- **Reduce crackling** looks for a large single-sample spike between quiet slopes and interpolates it. **Samples smoothed** counts edits across both channels. It can soften a genuine sharp transient. Disable it if it makes the sound worse. It cannot repair sustained distortion, dropouts, or restricted playback. Stereo and no filtering are the defaults.
+- **Extra → Audio processing → Reduce crackling** looks for a large single-sample spike between quiet slopes and interpolates it. **Samples smoothed** counts edits across both channels. It can soften a genuine sharp transient. Disable it if it makes the sound worse. It cannot repair sustained distortion, dropouts, or restricted playback. Stereo and no filtering are the defaults.
 
 ## Diagnose crackling
 
@@ -115,7 +115,7 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 ## Reducing listening delay
 
-**Automatic synchronization · Experimental** is off by default. On the listening device, enable it under **Playback mode**. Each source monitors its own queue. After at least two seconds of sustained excess, Android can play that source 0.5–2% faster while preserving pitch. Large read gaps, underruns or low reserves suspend correction. Recent gaps raise the reserve temporarily. Gradual correction keeps the queue intact. The one-second overflow limit still applies.
+**Automatic synchronization · Experimental** defaults to on. A previously saved choice is preserved. If playback wavers or starts stuttering, try turning it off in **Extra · App preferences → Audio processing**. You can still use **Sync now**. Each source monitors its own queue. After at least two seconds of sustained excess, Android can play that source 0.5–2% faster while preserving pitch. Large read gaps, underruns or low reserves suspend correction. Recent gaps raise the reserve temporarily. Gradual correction keeps the queue intact. The one-second overflow limit still applies.
 
 **Show diagnostics** reports the excess over the playback target and the requested speed. A speed of 1.020× recovers about 20 ms per second under steady input. If Android rejects speed control, **Software sync** blends short, matching sections of stereo audio to gradually shorten playback. The app tries Android speed control again when a new output opens. The queue measures waiting audio on the listener. It cannot measure lip sync with the sharing device’s screen.
 
@@ -141,13 +141,19 @@ For normal sharing, use **Share → Android capture**. For ADB audio the sharing
 4. Choose **Wireless debugging · encrypted → Pair with code**. On the sharing device, select **Pair device with pairing code** in system settings. Leave this screen open. Enter the temporary pairing port and all six digits, including any leading zero. For setup on one screen use split screen or **Use notification**, expand **Pair this device** in the notification shade and reply with the port, a space and the code within two minutes. If local access is blocked, pair from the listening device.
 5. After pairing, enter the **connection port** beside **IP address & port** on the main Wireless debugging screen. Choose **Test connection** to check ADB authorization without starting audio. If it succeeds, choose **Listen** on the listening device or **Save port** for local port management. Check this port again if the network or device restarts.
 
-Each installation has its own ADB identity. Pairing one client does not grant another installation access. The companion retains its key through in-place updates. The pairing code is never saved by the app. Android uses separate self-signed certificates for pairing and connections. The first encrypted connection trusts the address you entered and saves the daemon’s public key. If that key changes, pair again. Use Developer options to revoke authorization. Forgetting the last address only removes the connection shortcut.
+Each installation has its own ADB identity. Pairing one client does not grant another installation access. The companion retains its key through in-place updates. The pairing code is never saved by the app. Android uses separate self-signed certificates for pairing and connections. The first encrypted connection trusts the address you entered and saves the daemon’s public key. If that key changes, pair again. Use Developer options to revoke authorization. Forgetting an address removes the shortcut and its name and ports. Pairing is separate.
+
+### Find and save sharing devices
+
+Use **Find nearby** to look for Wireless debugging connection ports advertised on the local network. Confirm the address and port against the sharing device before continuing. Discovery does not grant authorization. If your router blocks discovery, enter the address manually.
+
+Give the device an optional name. **Listen** saves the address, name and selected port. Open **On this device** again to choose a saved device, edit its name or port, add a device or choose **Forget**. Saved pairing status is local. Use **Test connection** to check current availability.
 
 ### Enable or disable legacy port 5555
 
 If ADB debugging already opens port 5555, choose **Legacy ADB · unencrypted**, enter 5555 and approve the system prompt. **Check port 5555** only checks local reachability. A blocked loopback connection does not tell you whether another device can connect.
 
-To switch modes, enter the **current** connection port in the paired Wireless debugging form or enter an existing, authorized classic ADB port under Legacy ADB. Choose **Enable legacy port 5555** and confirm. Android may disconnect existing sessions. Check the result, select **Legacy ADB** explicitly and enter 5555. The app never falls back to plaintext on its own.
+On a listening device, expand **Manage legacy ADB** to see the port controls. To switch modes, enter the **current** connection port in the paired Wireless debugging form or enter an existing, authorized classic ADB port under Legacy ADB. Choose **Enable legacy port 5555** and confirm. Android may disconnect existing sessions. Check the result, select **Legacy ADB** explicitly and enter 5555. The app never falls back to plaintext on its own.
 
 Legacy ADB traffic is unencrypted. Never forward port 5555 or use it on a shared network. Stopping audio leaves the debugging setting unchanged. When finished, choose **Disable legacy ADB** and confirm, then verify the setting on the sharing device. Wireless debugging has a separate switch. A device restart may change these settings.
 
@@ -163,7 +169,7 @@ Adjust media volume on each device separately. Some devices also scale captured 
 
 ## ADB audio on the listening device
 
-For direct ADB, choose **PCM** (lossless, default) or **Opus** (192 kbps). Opus needs a compatible encoder on the sharing device and a decoder on the listener. For Wi-Fi, try Opus first. To switch during playback, tap **ADB codec** or the numbered source’s codec and confirm **Switch**. Only that source reconnects. Expect a short gap while capture starts again. The PC bridge and Android capture keep their existing formats.
+Each new direct ADB setup starts with **Opus** (192 kbps). Select **PCM** manually for lossless audio. Reconnecting an existing stream keeps its current codec. Opus needs a compatible encoder on the sharing device and a decoder on the listener. For Wi-Fi, try Opus first. To switch during playback, tap **ADB codec** or the numbered source’s codec and confirm **Switch**. Only that source reconnects. Expect a short gap while capture starts again. The PC bridge and Android capture keep their existing formats.
 
 In **Extra · App preferences**, enable **Switch to PCM if Opus fails** to reconnect that source using PCM after a codec or format failure. This is off by default. PCM uses around eight times as much data. A lost connection alone does not trigger a codec switch. The separate retry option controls reconnecting after a network interruption.
 

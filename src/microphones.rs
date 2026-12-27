@@ -261,8 +261,11 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
                 {
                     dialog.set_transient_for(Some(&parent));
                 }
+                dialog.add_css_class("cpyshare-dialog");
                 dialog.add_button("Cancel", gtk::ResponseType::Cancel);
-                dialog.add_button("Switch", gtk::ResponseType::Other(1));
+                dialog
+                    .add_button("Switch", gtk::ResponseType::Other(1))
+                    .add_css_class("suggested-action");
                 dialog.add_button("Run together", gtk::ResponseType::Other(2));
                 dialog.set_default_response(gtk::ResponseType::Cancel);
 

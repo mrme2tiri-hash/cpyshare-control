@@ -313,6 +313,7 @@ impl Panel {
         {
             dialog.set_transient_for(Some(&window));
         }
+        dialog.add_css_class("cpyshare-dialog");
         dialog.add_button("Cancel", gtk::ResponseType::Cancel);
         let accept = dialog.add_button(button, gtk::ResponseType::Accept);
         dialog.set_default_response(gtk::ResponseType::Cancel);
@@ -328,6 +329,8 @@ impl Panel {
             accept.add_css_class("destructive-action");
             message.push_str("\n\n");
             message.push_str(state.warning());
+        } else {
+            accept.add_css_class("suggested-action");
         }
         let body = label(&message);
         body.set_margin_start(18);
