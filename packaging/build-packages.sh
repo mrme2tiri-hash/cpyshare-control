@@ -13,7 +13,12 @@ audio="$work/home/.local/lib/cpyshare-control/audio-share"
 for variant in standard full; do
     name=cpyshare-control
     other=cpyshare-control-full
-    if [[ $variant == full ]]; then name=cpyshare-control-full; other=cpyshare-control; fi
+    audio_deps=''
+    if [[ $variant == full ]]; then
+        name=cpyshare-control-full
+        other=cpyshare-control
+        audio_deps=', libpipewire-0.3-0t64, libpulse0'
+    fi
     root="$work/$variant"
     app="$root/usr/lib/cpyshare-control"
     doc="$root/usr/share/doc/$name"
@@ -78,7 +83,7 @@ Package: $name
 Version: $version-1
 Architecture: amd64
 Maintainer: cpyshare control contributors <mrme2tiri-hash@users.noreply.github.com>
-Depends: bash, python3 (>= 3.10), systemd, util-linux, desktop-file-utils, adb, libgtk-4-1, libadwaita-1-0, libglib2.0-0t64, libc6 (>= 2.39), pulseaudio-utils, openssl, curl, tar, gzip, pkexec
+Depends: bash, python3 (>= 3.10), systemd, util-linux, desktop-file-utils, adb, libgtk-4-1, libadwaita-1-0, libglib2.0-0t64, libc6 (>= 2.39), pulseaudio-utils, openssl, curl, tar, gzip, pkexec$audio_deps
 Conflicts: $other
 Description: Android mirroring and audio routing ($variant)
 DEB

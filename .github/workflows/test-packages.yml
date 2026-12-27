@@ -8,7 +8,7 @@ jobs:
   android:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Check periodic synchronization
@@ -36,16 +36,16 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_PROFILE_RELEASE_OPT_LEVEL: '2'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Install build tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev rpm rpm2cpio cpio pulseaudio-utils desktop-file-utils
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev libadwaita-1-dev rpm rpm2cpio cpio libpipewire-0.3-0t64 pulseaudio-utils desktop-file-utils
           rustup update stable --no-self-update
           rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/registry
@@ -70,6 +70,17 @@ jobs:
               app="$root/usr/lib/cpyshare-control"
               test -x "$root/usr/bin/cpyshare-control"
               test -x "$app/cpyshare-control"
+              bash -n "$root/usr/bin/cpyshare-control"
+              if [[ $ext == deb ]]; then
+                # Exercise the user installer with an isolated home and no real services.
+                mkdir -p "$root/home" "$root/bin"
+                printf '#!/bin/sh\nexit 0\n' > "$root/bin/systemctl"
+                chmod +x "$root/bin/systemctl"
+                sed -i "s|/usr/bin/cpyshare-control|$root/usr/bin/cpyshare-control|g" "$app/packaging/install-user.sh"
+                HOME="$root/home" PATH="$root/bin:$PATH" bash "$app/packaging/install-user.sh"
+                test -x "$root/home/.local/bin/cpyshare-control"
+                test -s "$root/home/.config/systemd/user/cpyshare-companion.service"
+              fi
               cmp "$app/companion/cpyshare-companion.apk" companion/cpyshare-companion.apk
               if [[ $variant == cpyshare-control-full ]]; then
                 "$app/as-cmd" --version
