@@ -594,6 +594,7 @@ fn preferences(
     let general_body = column(8);
     scope.add_titled(&device_body, Some("device"), "Device settings");
     scope.add_titled(&general_body, Some("general"), "General");
+    scope.add_titled(&page(&faq()), Some("help"), "Help");
     let picker = column(0);
     picker.set_halign(gtk::Align::Center);
     device_body.append(&picker);
@@ -618,7 +619,7 @@ fn preferences(
     general.add_titled(&page(&shared), Some("audio"), "Audio");
     let tools = diagnostics(status);
     let faq_link = gtk::Button::with_label("FAQ & Help");
-    let target = general.downgrade();
+    let target = scope.downgrade();
     faq_link.connect_clicked(move |_| {
         if let Some(stack) = target.upgrade() {
             stack.set_visible_child_name("help");
@@ -626,7 +627,6 @@ fn preferences(
     });
     tools.prepend(&faq_link);
     general.add_titled(&page(&tools), Some("extra"), "Extra");
-    general.add_titled(&page(&faq()), Some("help"), "Help");
 
     let device = column(12);
     let display_name = Rc::new(std::cell::RefCell::new(profile.name.clone()));
