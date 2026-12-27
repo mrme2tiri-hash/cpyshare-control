@@ -527,6 +527,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     code.set_input_purpose(gtk::InputPurpose::Digits);
     let auto_pair = wireless_picker::Port::new(&pair_port);
     let auto_connect = wireless_picker::Port::new(&connect_port);
+    let checked = std::rc::Rc::new(std::cell::RefCell::new(None::<(String, u16)>));
     let result = gtk::Label::new(None);
     result.set_xalign(0.0);
     result.set_wrap(true);
@@ -543,6 +544,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
         );
         let connect = connect.clone();
         let connection = connect_port.clone();
+        let automatic = auto_connect.clone();
         pair.connect_clicked(move |button| {
             let addr = match pairing_fields::address(&ip.text(), &port.text()) {
                 Ok(value) => value,
@@ -561,6 +563,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             let host = ip.text().trim().to_owned();
             let pairing = port.text().trim().parse::<u16>().ok();
             let (ip, connection, connect) = (ip.clone(), connection.clone(), connect.clone());
+            let automatic = automatic.clone();
             result.set_text("Pairing...");
             let (button, result, code) = (button.clone(), result.clone(), code.clone());
             glib::spawn_future_local(async move {
@@ -586,12 +589,13 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                             if let Ok(Ok(Some(address))) = found {
                                 if let Some((_, value)) = pairing_fields::split(&address) {
                                     let port = value.parse::<u16>().ok();
-                                    if port != pairing && port != Some(5555) && connect.is_sensitive()
+                                    if port == pairing || port == Some(5555) {
+                                        break;
+                                    }
+                                    automatic.fill(port);
+                                    if connect.is_sensitive()
                                         && (connection.text().is_empty() || connection.text().as_str() == value)
                                     {
-                                        if connection.text().is_empty() {
-                                            connection.set_text(&value);
-                                        }
                                         connect.emit_clicked();
                                         return;
                                     }
@@ -629,7 +633,9 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             auto_pair.clone(), auto_connect.clone(), code.clone(), wireless.clone(),
             modern_port.clone(), result.clone(),
         );
+        let checked = checked.clone();
         ip.connect_changed(move |_| {
+            checked.replace(None);
             pair.reset();
             connection.reset();
             code.set_text("");
@@ -639,6 +645,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
         });
     }
     let menu = {
+        let fallback = checked.clone();
         let (pair, connection, known, wireless) = (
             auto_pair.clone(), auto_connect.clone(), modern_port.clone(), wireless.clone(),
         );
@@ -646,7 +653,15 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             let pairing = pairing_fields::unique_port(services, host, "_adb-tls-pairing");
             let modern = pairing_fields::unique_port(services, host, "_adb-tls-connect");
             pair.fill(pairing);
-            let modern = modern.filter(|port| Some(*port) != pairing);
+            if modern.is_some() {
+                fallback.replace(None);
+            }
+            let modern = modern.or_else(|| {
+                if !pairing_fields::mdns_ports(services, host, "_adb-tls-connect").is_empty() {
+                    return None;
+                }
+                fallback.borrow().as_ref().filter(|(ip, _)| ip == host).map(|(_, port)| *port)
+            }).filter(|port| Some(*port) != pairing);
             connection.fill(modern);
             known.set(modern);
             wireless.set_sensitive(modern.is_some());
@@ -678,6 +693,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
             result.set_text(
                 "Checking legacy :5555, mDNS and the selected device's wireless-port property...",
             );
+            let checked = checked.clone();
             let (button, ip, pair_port, connect_port, result, wireless, modern_port) = (
                 button.clone(),
                 ip.clone(),
@@ -710,6 +726,8 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
                         if let [port] = report.pairing.as_slice() {
                             pair_port.fill(Some(*port));
                         }
+                        checked.replace(report.modern.filter(|_| report.modern_available)
+                            .map(|port| (host.clone(), port)));
                         modern_port.set(report.modern);
                         wireless.set_sensitive(report.modern_available && report.modern.is_some());
                         if report.modern_available {
