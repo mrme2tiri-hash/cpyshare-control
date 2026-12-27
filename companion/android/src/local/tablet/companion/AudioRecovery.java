@@ -51,4 +51,34 @@ final class AudioRecovery {
             return minimum >= 120 ? Decision.SYNC : Decision.KEEP;
         }
     }
+
+    // Measured in active playback time. A new renderer (resume, reconnect,
+    // manual sync or mode change) starts a fresh interval for just that source.
+    static final class Periodic {
+        static final int[] MINUTES = {3, 5, 7, 10, 15, 30};
+        static int interval(int minutes) {
+            for (int choice : MINUTES) if (minutes == choice) return choice;
+            return 7;
+        }
+
+        private long elapsed;
+        private int minutes;
+        private Startup window = new Startup();
+
+        boolean sample(int requested, long step, long incoming, long played, int excess, boolean unstable) {
+            if (requested != minutes) {
+                minutes = requested;
+                elapsed = 0;
+                window = new Startup();
+            }
+            if (minutes == 0) return false;
+            elapsed += Math.max(0, Math.min(step, 3000));
+            if (elapsed < minutes * 60000L) return false;
+            Startup.Decision decision = window.sample(step, incoming, played, excess, unstable);
+            if (decision == Startup.Decision.WAIT) return false;
+            elapsed = 0;
+            window = new Startup();
+            return decision == Startup.Decision.SYNC;
+        }
+    }
 }

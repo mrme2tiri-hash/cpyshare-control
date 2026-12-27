@@ -1017,6 +1017,12 @@ public final class DirectAudioService extends Service {
         }
     }
 
+    private int periodicMinutes() {
+        if (!option("periodicSync", true)) return 0;
+        return AudioRecovery.Periodic.interval(getSharedPreferences("direct", MODE_PRIVATE)
+                .getInt("periodicMinutes", 7));
+    }
+
     private void render(Peer peer, TrackOutput output, QualityPcm.Mode selected,
                         long epoch, long revision, boolean sync) throws Exception {
         long startedAt = SystemClock.elapsedRealtime(), sampleAt = startedAt, received = peer.received, head = output.head();
@@ -1025,6 +1031,7 @@ public final class DirectAudioService extends Service {
         QualityPcm player = new QualityPcm(output, selected, sampleAt, directAdb);
         if (sync) player.enableSync();
         AudioRecovery.Startup startup = new AudioRecovery.Startup();
+        AudioRecovery.Periodic periodic = new AudioRecovery.Periodic();
         int lastRefills = 0;
         int underruns = output.underruns();
         float gain = 1f;
@@ -1042,13 +1049,15 @@ public final class DirectAudioService extends Service {
             String signal = peer.lastRead == 0 || now - peer.lastRead > 250 ? "Waiting for data"
                     : now - peer.lastAudible > 250 ? "Silent samples" : "Audio";
             int queued = Math.round(peer.queue.depth() * 128 / 48f);
+            boolean unstable = player.priming() || total != underruns || player.refills() != lastRefills
+                    || peer.lastLongGap > sampleAt || peer.stopping;
+            lastRefills = player.refills();
+            int minutes = periodicMinutes();
             if (peer.startupUntil > now) {
                 int target = player.targetMs();
                 AudioRecovery.Startup.Decision decision = startup.sample(elapsed, incoming - received,
                         (played - head) & 0xffffffffL, queued - target,
-                        player.priming() || total != underruns || player.refills() != lastRefills
-                                || peer.lastLongGap > sampleAt);
-                lastRefills = player.refills();
+                        unstable);
                 if (decision != AudioRecovery.Startup.Decision.WAIT) main.post(() -> {
                     if (stopped || paused || peer.closed || slots[peer.index] != peer
                             || revision != peer.revision || selected != mode || sync != autoSync
@@ -1059,6 +1068,17 @@ public final class DirectAudioService extends Service {
                         restart(peer.index, false, true);
                         temporaryNotice("Synced source " + (peer.index + 1) + " after connecting.");
                     }
+                });
+            } else if (periodic.sample(minutes, elapsed, incoming - received, (played - head) & 0xffffffffL,
+                    queued - player.targetMs(), unstable)) {
+                int target = player.targetMs();
+                main.post(() -> {
+                    if (stopped || paused || peer.closed || peer.stopping || !peer.connected || slots[peer.index] != peer
+                            || revision != peer.revision || selected != mode || sync != autoSync
+                            || epoch != publishedEpoch || minutes != periodicMinutes()
+                            || peer.lastLongGap > now || peer.queue.depth() * 128 / 48 < target + 120) return;
+                    restart(peer.index, false, true);
+                    temporaryNotice("Periodic sync · Source " + (peer.index + 1));
                 });
             }
             String adjustment = !sync ? " · Rate adjustment " + player.correctionHz() + " Hz"

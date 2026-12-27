@@ -1,0 +1,32 @@
+name: Test packages
+on:
+  push:
+    branches: ['test/0.11.5']
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check periodic synchronization
+        run: |
+          javac -d "$RUNNER_TEMP" companion/android/src/local/tablet/companion/AudioRecovery.java companion/tests/PeriodicSyncTest.java
+          java -cp "$RUNNER_TEMP" local.tablet.companion.PeriodicSyncTest
+      - name: Build isolated test APK
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          sed -i -e 's/package="local.tablet.companion"/package="local.tablet.companion.test"/' \
+            -e 's/android:name="\./android:name="local.tablet.companion./g' \
+            -e 's/android:label="cpyshare control"/android:label="cpyshare test"/' companion/android/AndroidManifest.xml
+          bash companion/build.sh
+          mkdir artifacts
+          cp companion/build/cpyshare-companion.apk artifacts/cpyshare-0.11.5-test.apk
+          cd artifacts
+          sha256sum *.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-test
+          path: artifacts

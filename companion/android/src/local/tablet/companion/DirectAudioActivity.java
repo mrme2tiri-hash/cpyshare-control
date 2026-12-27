@@ -446,6 +446,23 @@ public final class DirectAudioActivity extends Activity {
         LinearLayout startup = box(settings, true);
         option(startup, "Sync once after connecting", "startupSync", true);
         Help.question(this, startup, "startupSync", accent);
+        LinearLayout periodic = box(settings, true);
+        option(periodic, "Periodic synchronization", "periodicSync", true);
+        Help.question(this, periodic, "periodicSync", accent);
+        int[] intervals = AudioRecovery.Periodic.MINUTES;
+        String[] times = new String[intervals.length];
+        for (int i = 0; i < times.length; i++) times[i] = intervals[i] + " minutes";
+        int current = AudioRecovery.Periodic.interval(prefs.getInt("periodicMinutes", 7));
+        button(settings, "Check interval · " + current + " minutes", false, v -> {
+            int selected = java.util.Arrays.binarySearch(intervals, AudioRecovery.Periodic.interval(
+                    prefs.getInt("periodicMinutes", 7)));
+            new AppDialog(this).setTitle("Periodic synchronization interval")
+                    .setSingleChoiceItems(times, selected, (dialog, index) -> {
+                        prefs.edit().putInt("periodicMinutes", intervals[index]).apply();
+                        caption((Button)v, "Check interval · " + times[index]);
+                        dialog.dismiss();
+                    }).setNegativeButton("Cancel", null).show();
+        });
         heading(settings, "Interruptions & recovery", "interrupt");
         option(settings, "Pause source when interrupted", "interrupt", true);
         option(settings, "Pause source on Stop", "pauseStop", true);
