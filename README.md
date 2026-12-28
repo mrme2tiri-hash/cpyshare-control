@@ -87,10 +87,6 @@ The standard install leaves Webcam greyed out on an unconfigured PC. To use it, 
 
 Installation leaves capture off. Turn **Webcam ON** on the PC once for the selected device to authorize its virtual camera. The paired Android companion can then control it. If the driver needs signing, a reboot or an additional repository, see [webcam setup](packaging/portable-capture.md).
 
-## Retire the earlier tablet-gui installation
-
-After updating and checking your cpyshare profiles, run `python3 tools/retire-tablet-gui.py` as your desktop user. Review the preview before running `python3 tools/retire-tablet-gui.py --apply`. The script archives known legacy files, stops and disables old user services, and requests sudo only for recognized USB plug-in rules. It keeps shared webcam support, signing keys and ADB. Review any reported shell aliases or mixed udev rules separately.
-
 ## Uninstall
 
 Open **General → Extra → Copy uninstall command** on Linux. Paste into a terminal and close the app before pressing Enter. The copied command includes review of recorded packages by default. To remove an older unrecorded pavucontrol install, explicitly select **Include pavucontrol even without a record**. This option can remove a pre-existing copy.
