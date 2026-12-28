@@ -6,16 +6,16 @@ I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop to
 
 ## Finding controls
 
-On Linux, open **Preferences** in the main window. The back arrow returns to the session.
+On Linux, select **Theme** between **Preferences** and **FAQ & Help**, or open **Preferences → General → App → Theme** to choose Blue (default), AMOLED Dark or Light. The choice applies to all devices on this desktop. The dashboard also opens **Audio streaming** and **FAQ & Help** directly. The back arrow returns to the session.
 
-- **Device settings** shows the selected device above **Profile**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
-- **General** holds app startup options, shared audio routes, extra tools and a searchable **Help** tab. Both audio tabs lead to the same PC bridge.
+- **Device settings** shows the selected device above **Profile**, **Companion**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
+- **General** holds app startup options, shared audio routes and extra tools. **Help** is a separate searchable tab. Both audio tabs lead to the same PC bridge.
 - On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
-- Automatic synchronization defaults to on. Find it and Reduce crackling under **Extra → Audio processing**. Use **Sync now** on the listener to clear delayed audio. **Sync once after connecting** defaults to on and also checks for excess delay after codec and speaker changes. See [Source media controls](companion/tv/README.md#android-media-controls) for the compact mixer controls, live media details and separate server actions in Android’s player. On the sharing device, open **Share → ADB audio** for setup and an address QR. [Direct listening](companion/tv/README.md#adb-audio-on-the-listening-device) connects to the sharing device without a PC.
+- Automatic synchronization defaults to on. Find it and Reduce crackling under **Extra → Audio processing**. Use **Sync now** on the listener to clear delayed audio. **Sync once after connecting** defaults to on and also checks for excess delay after codec and speaker changes. See [Source media controls](companion/tv/README.md#android-media-controls) for the compact mixer controls, live media details and separate server actions in Android’s player. On the sharing device, open **Share → ADB capture** for setup and an address QR. [Direct listening](companion/tv/README.md#adb-capture-on-the-listening-device) connects to the sharing device without a PC.
 - Try **Quality** for normal playback or **Stability** to test a bursty connection. [Keep both devices playing](companion/tv/README.md#sharing-device-speakers) using Android capture or, on compatible Android 13+ sources, ADB duplication.
 - To keep a valid [PC pairing lease](docs/direct-audio.md#remember-a-pc-control-pairing), choose **Pause link**, update both sides in place and use **Reconnect**.
 
-If Android shows **Pairing required**, unlock Android, click **Device settings → Profile → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant companion controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).
+If Android shows **Pairing required**, unlock Android, click **Device settings → Companion → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant companion controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).
 
 Select **?** beside a setting for an explanation. The FAQ works offline on both platforms.
 
@@ -179,7 +179,7 @@ Click **+** beside the device picker to add a device or the pencil to edit its n
 
 **Mirroring controls** starts and stops the session. **Video** groups presets, window, input and video quality. **Audio** groups playback, duplication, Audio Share, live levels and both volume sliders. **Mic & camera** groups microphone and webcam controls. The separate audio and video editors save only the fields they display.
 
-In **Device settings → Profile**, check the USB or Wi-Fi connection and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
+In **Device settings → Profile**, check the USB or Wi-Fi connection. Open **Companion** and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
 For PC audio, choose **Device settings → Audio → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, start **Audio Share integration** on the PC to open the listener. Route individual apps to **cpyshare Speakers** and leave your physical output as the default. Turning off **PC → Device** on Android leaves the Linux service running. **Audio Share** appears in Android’s media controls. **Pause** keeps the link open, **Play** resumes live audio, and **Stop audio** closes the receiver.
 

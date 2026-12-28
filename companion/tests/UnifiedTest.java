@@ -60,42 +60,57 @@ public class UnifiedTest {
             DirectAudioActivity activity = screen.get();
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
             Switch check = (Switch)find(activity.getWindow().getDecorView(), "Direct media controls");
-            Switch audio = (Switch)find(activity.getWindow().getDecorView(), "Direct TCP audio");
-            Switch fallback = (Switch)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
-            assertEquals(audio.getSwitchMinWidth(), fallback.getSwitchMinWidth());
-            assertEquals(audio.getThumbDrawable().getCurrent().getIntrinsicWidth(),
-                    fallback.getThumbDrawable().getCurrent().getIntrinsicWidth());
-            ViewGroup audioRow = (ViewGroup) audio.getParent();
-            assertNotNull(audioRow.getBackground());
-            assertNotNull(((View) fallback.getParent()).getBackground());
-            assertEquals(audioRow.getChildAt(1).getLayoutParams().width, fallback.getPaddingEnd());
-            assertFalse(fallback.isChecked());
-            fallback.performClick();
-            assertTrue(TcpAudio.allowFallback(activity));
-            assertNotNull(audio);
-            assertTrue(audio.isChecked());
-            assertNotNull(check);
+            View root = activity.findViewById(android.R.id.content);
+            Switch pcm = (Switch)find(root, "Switch to PCM if Opus fails");
+            assertEquals(check.getSwitchMinWidth(), pcm.getSwitchMinWidth());
+            assertEquals(check.getThumbDrawable().getCurrent().getIntrinsicWidth(),
+                    pcm.getThumbDrawable().getCurrent().getIntrinsicWidth());
+            ViewGroup row = (ViewGroup) check.getParent();
+            assertNotNull(row.getBackground());
+            assertNotNull(((View) pcm.getParent()).getBackground());
+            assertEquals(row.getChildAt(1).getLayoutParams().width, pcm.getPaddingEnd());
             assertTrue(check.isChecked());
             check.performClick();
-            assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", true));
-            assertTrue(audio.isChecked());
-            audio.performClick();
+            find(root, "Audio transport · Direct TCP").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View form = dialog.getWindow().getDecorView();
+            Switch fallback = (Switch)find(form, "Fall back to ADB transport");
+            assertFalse(fallback.isChecked());
+            fallback.performClick();
+            dialog.getButton(-1).performClick();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertTrue(TcpAudio.allowFallback(activity));
+            find(root, "Share").performClick();
+            assertFalse(find(root, "ADB capture").isLongClickable());
+            find(root, "Listen").performClick();
+            assertTrue(find(root, "On this device").performLongClick());
+            dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            form = dialog.getWindow().getDecorView();
+            fallback = (Switch)find(form, "Fall back to ADB transport");
+            assertTrue(fallback.isChecked());
+            find(form, "Via ADB").performClick();
+            assertFalse(fallback.isEnabled());
+            dialog.getButton(-1).performClick();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
+            assertNotNull(find(root, "Audio transport · Via ADB"));
             assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", true));
         }
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity activity = screen.get();
-            find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
-            Switch audio = (Switch)find(activity.getWindow().getDecorView(), "Direct TCP audio");
-            assertFalse(audio.isChecked());
-            Switch media = (Switch)find(activity.getWindow().getDecorView(), "Direct media controls");
-            assertFalse(media.isChecked());
-            media.performClick();
-            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", false));
-            Switch fallback = (Switch)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
+            View root = activity.findViewById(android.R.id.content);
+            find(root, "Extra · App preferences").performClick();
+            assertFalse(((Switch)find(root, "Direct media controls")).isChecked());
+            find(root, "Audio transport · Via ADB").performClick();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            View form = dialog.getWindow().getDecorView();
+            find(form, "Direct TCP (recommended)").performClick();
+            Switch fallback = (Switch)find(form, "Fall back to ADB transport");
+            assertTrue(fallback.isEnabled());
             assertTrue(fallback.isChecked());
             fallback.performClick();
+            dialog.getButton(-1).performClick();
+            org.robolectric.shadows.ShadowLooper.idleMainLooper();
             assertFalse(TcpAudio.allowFallback(activity));
-            audio.performClick();
             assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
         }
     }
@@ -117,7 +132,7 @@ public class UnifiedTest {
         audio.readFully(received);
         assertArrayEquals(frame, received);
         assertEquals(-1, audio.read());
-        assertTrue(stats.sample(1000).startsWith("TCP audio · TLS · 32771 B/s"));
+        assertTrue(stats.sample(1000).startsWith("Direct TCP · TLS · 32771 B/s"));
     }
 
     @Test public void tcpAudioRejectsTruncatedAndUnboundedTickets() throws Exception {
@@ -553,7 +568,7 @@ public class UnifiedTest {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity view = screen.get();
             View root = view.findViewById(android.R.id.content);
-            assertNotNull(find(root, "ADB mode"));
+            assertNotNull(find(root, "ADB capture"));
             assertNotNull(find(root, "Via PC bridge"));
             find(root, "On this device").performClick();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
@@ -684,7 +699,7 @@ public class UnifiedTest {
             View root = screen.get().findViewById(android.R.id.content);
             assertTrue(find(root, "Share").isSelected());
             assertTrue(find(root, "Android capture").isSelected());
-            find(root, "ADB audio").performClick();
+            find(root, "ADB capture").performClick();
             assertNotNull(find(root, "Show address QR"));
             assertNull(find(root, "Start sharing"));
             String local = "Start local ADB capture · Experimental";
@@ -770,7 +785,7 @@ public class UnifiedTest {
             assertFalse(view.getSharedPreferences("direct", 0).getBoolean("autoSync", true));
             assertNull(find(root, "Sync now"));
             assertFalse(((Switch)find(root, "Switch to PCM if Opus fails")).isChecked());
-            assertTrue(((Switch)find(root, "Reconnect stalled ADB audio")).isChecked());
+            assertTrue(((Switch)find(root, "Reconnect stalled ADB capture")).isChecked());
             Switch startup = (Switch)find(root, "Sync once after connecting");
             assertTrue(startup.isChecked());
             startup.performClick();
@@ -903,7 +918,7 @@ public class UnifiedTest {
             DirectAudioService.active = DirectAudioService.receiving = true;
             DirectAudioService.occupied = DirectAudioService.ready = DirectAudioService.adbSources = 1;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
-            assertNotNull(find(root, "ADB codec · PCM"));
+            assertNotNull(find(root, "Audio codec · PCM"));
             find(root, "Add second source").performClick();
             assertNotNull(find(root, "On this device"));
             view.onActivityResult(25, Activity.RESULT_OK, new Intent().putExtra("invite", "cpyadb/192.168.10.6"));

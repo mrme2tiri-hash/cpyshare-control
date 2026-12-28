@@ -309,6 +309,7 @@ pub fn controls(status: &gtk::Label, name: crate::dashboard::DisplayName) -> gtk
     root.append(&crate::control_row("Flip top/bottom", &flip_buttons));
 
     let preview = gtk::Button::with_label(&preview_label(&current));
+    crate::appearance::session_action(&preview, current["preview"] == true);
     preview.set_tooltip_text(Some(
         "Start this webcam first. Preview expiry stays pinned to this device, even if the GUI closes."
     ));
@@ -336,6 +337,7 @@ pub fn controls(status: &gtk::Label, name: crate::dashboard::DisplayName) -> gtk
             }
             if let (Some(button), Ok(current)) = (weak_button.upgrade(), settings(&id)) {
                 button.set_label(&preview_label(&current));
+                crate::appearance::session_action(&button, current["preview"] == true);
                 if !ui.busy.get() {
                     let (angle, mirrored, flipped) = initial_transform(&current);
                     syncing.set(true);

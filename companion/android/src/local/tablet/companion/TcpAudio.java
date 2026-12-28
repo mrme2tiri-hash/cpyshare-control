@@ -23,7 +23,7 @@ final class TcpAudio implements Closeable {
 
     static final class Unavailable extends IOException {
         Unavailable(Exception cause) {
-            super("TCP audio could not connect. Retry or turn off Direct TCP audio in Extra to use ADB.", cause);
+            super("Direct TCP audio could not connect. Retry or choose Via ADB in Extra → Audio transport.", cause);
         }
     }
 

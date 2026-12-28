@@ -1,3 +1,4 @@
+mod appearance;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use std::path::PathBuf;
@@ -822,7 +823,9 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
         });
     }
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    for button in [&pair, &discover, &connect] {
+    buttons.set_homogeneous(true);
+    connect.add_css_class("suggested-action");
+    for button in [&discover, &connect] {
         buttons.append(button);
     }
     let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -834,6 +837,10 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     }
     let host_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     ip.set_hexpand(true);
+    let address = gtk::Label::new(Some("Device IP"));
+    address.add_css_class("heading");
+    address.set_xalign(0.0);
+    root.append(&address);
     host_row.append(&ip);
     host_row.append(&menu);
     root.append(&host_row);
@@ -841,13 +848,21 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     for (name, port) in [("Pair", &pair_port), ("Connect", &connect_port)] {
         port.set_placeholder_text(Some("Port"));
         port.set_input_purpose(gtk::InputPurpose::Digits);
-        ports.append(&gtk::Label::new(Some(name)));
+        let label = gtk::Label::new(Some(name));
+        label.set_hexpand(true);
+        label.set_xalign(0.0);
+        ports.append(&label);
         ports.append(port);
     }
     root.append(&ports);
-    root.append(&code);
+    let pairing = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    code.set_hexpand(true);
+    pairing.append(&code);
+    pairing.append(&pair);
+    root.append(&pairing);
     root.append(&buttons);
     let choices = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    choices.set_homogeneous(true);
     choices.append(&legacy);
     choices.append(&wireless);
     root.append(&choices);
@@ -1033,6 +1048,7 @@ fn log_window() {
         .default_height(500)
         .child(&bx)
         .build();
+    win.add_css_class("cpyshare-dialog");
     load_log(&tv);
     win.present();
 }

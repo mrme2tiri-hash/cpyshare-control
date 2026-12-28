@@ -1,4 +1,4 @@
-# cpyshare control 0.13.0 · Android audio streaming
+# cpyshare control 0.13.1 · Android audio streaming
 
 The app follows the system light or dark setting by default. Choose **Theme** above **FAQ & Help** in Audio streaming or Mirroring to change it. AMOLED Dark uses black backgrounds with white text and accents. Light uses system colors on Android 12 and newer. Select **Use cpyshare blue** for the classic palette.
 
@@ -10,7 +10,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.13.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.13.1 source. Open **Device settings → Companion**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -26,7 +26,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.13.0.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.13.1.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -71,12 +71,12 @@ The button next to Mute shows the current speaker route for direct ADB and saved
 Use the same APK on each Android device. Start with one ordinary or remembered connection. The second connection uses a separate one-time invite and leaves the saved pairing intact. Choose one direction at a time.
 
 - **One sharing device to two listeners.** Once the first listener connects, reopen Audio streaming on the sharing device. Select **Add second listener**. On the other listening device scan the new QR and tap **Connect** within two minutes. Keep both codes private. Each admits only one listener. **Cancel invite** keeps the first connection. The sharing device captures once and sends two encrypted streams. Each receiver controls its own playback and may have a different delay.
-- **Two sources to one listening device.** Tap **Add second source** on the listening device. For Android capture, scan or paste the second sender’s one-time invite and choose **Listen to both**. For a second ADB connection, choose **ADB mode → On this device** and enter a different sharing device’s address, or scan its address QR. You can also add a saved PC bridge. The listening device mixes both streams at half level each to reduce clipping. The channel, click filter and quality settings apply to both. The remaining stream returns to full level when the other disconnects.
+- **Two sources to one listening device.** Tap **Add second source** on the listening device. For Android capture, scan or paste the second sender’s one-time invite and choose **Listen to both**. For a second ADB connection, choose **ADB capture → On this device** and enter a different sharing device’s address, or scan its address QR. You can also add a saved PC bridge. The listening device mixes both streams at half level each to reduce clipping. The channel, click filter and quality settings apply to both. The remaining stream returns to full level when the other disconnects.
 - Use the numbered **Stop source** or **Stop listener** buttons to disconnect one device. The overall Stop control ends the session. A freed slot can be reused. An extra stream uses roughly 1.54 Mbit/s plus network overhead. Prefer a stable private network.
 
 ## Remember the listening device for later
 
-1. Install 0.13.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.13.1 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -151,19 +151,19 @@ If audio lags behind the picture or responds late to Play or Pause on the sharin
 
 ## Restart and interruptions
 
-**Reconnect stalled ADB audio** is on by default in **Extra · App preferences**. After eight seconds without new decoded frames, the listener reconnects just the affected direct ADB source, keeping its codec and speaker settings. This can briefly interrupt capture. Silent audio frames count as data. Pausing the listener suspends the check. A sharing app that stops sending frames entirely during a pause can also trigger it.
+**Reconnect stalled ADB capture** is on by default in **Extra · App preferences**. After eight seconds without new decoded frames, the listener reconnects just the affected direct ADB source, keeping its codec and speaker settings. This can briefly interrupt capture. Silent audio frames count as data. Pausing the listener suspends the check. A sharing app that stops sending frames entirely during a pause can also trigger it.
 
-Automatic recovery allows up to two reconnects. Thirty seconds of steady input restores the retry budget. For failures that close the connection, use the separate **Retry lost ADB or saved bridge connections** option. If playback stays stuck, hold **Restart → Reconnect to source**. Diagnostics distinguish missing ADB audio packets, a wait for decoded audio, and stalled playback. Missing packets alone cannot establish whether the sharing device or network caused a stall.
+Automatic recovery allows up to two reconnects. Thirty seconds of steady input restores the retry budget. For failures that close the connection, use the separate **Retry lost ADB or saved bridge connections** option. If playback stays stuck, hold **Restart → Reconnect to source**. Diagnostics distinguish missing ADB capture packets, a wait for decoded audio, and stalled playback. Missing packets alone cannot establish whether the sharing device or network caused a stall.
 
 Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** to clear the queue or reconnect on direct ADB or a saved bridge. Compare **Show diagnostics → Underruns** before and after a stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
 
 ## Set up ADB on the sharing device
 
-For normal sharing, use **Share → Android capture**. For ADB audio the sharing device needs Android 11 or later, a compatible audio implementation and explicit debugging authorization.
+For normal sharing, use **Share → Android capture**. For ADB capture the sharing device needs Android 11 or later, a compatible audio implementation and explicit debugging authorization.
 
-1. Open **Audio streaming → Share → ADB audio**. If Developer options are hidden, open **Settings → About** and select Build number or the device name seven times. Menu names vary by manufacturer.
+1. Open **Audio streaming → Share → ADB capture**. If Developer options are hidden, open **Settings → About** and select Build number or the device name seven times. Menu names vary by manufacturer.
 2. In Developer options enable **Wireless debugging** if available. Use a private network you trust. Debugging gives the paired client broad access. Only pair your own devices.
-3. Choose where to run the client. On a separate listening device open **Listen → ADB mode → On this device** and enter the sharing device’s private IPv4 address. You can also scan **Show address QR**, which supplies only the address. To manage the sharing device locally, choose **Share → ADB audio → Manage ADB ports** on it.
+3. Choose where to run the client. On a separate listening device open **Listen → ADB capture → On this device** and enter the sharing device’s private IPv4 address. You can also scan **Show address QR**, which supplies only the address. To manage the sharing device locally, choose **Share → ADB capture → Manage ADB ports** on it.
 4. Choose **Wireless debugging · encrypted → Pair with code**. On the sharing device, select **Pair device with pairing code** in system settings. Leave this screen open. Enter the temporary pairing port and all six digits, including any leading zero. For setup on one screen use split screen or **Use notification**, expand **Pair this device** in the notification shade and reply with the port, a space and the code within two minutes. If local access is blocked, pair from the listening device.
 5. After pairing, enter the **connection port** beside **IP address & port** on the main Wireless debugging screen. Choose **Test connection** to check ADB authorization without starting audio. If it succeeds, choose **Listen** on the listening device or **Save port** for local port management. Check this port again if the network or device restarts.
 
@@ -199,19 +199,21 @@ For Android 13+ sources and supported apps, choose **Keep sharing device speaker
 
 Adjust media volume on each device separately. Some devices also scale captured samples with system volume. Simultaneous playback can produce echo. If the sharing device stays silent, stop all captures, check the sharing device output and ARC settings, then restart the sharing device if necessary. After updating Linux with no active stream, run `systemctl --user try-restart cpyshare-bridge.service` to reload a running saved bridge without revoking its pairing.
 
-## ADB audio on the listening device
+## ADB capture on the listening device
 
-**Direct TCP audio** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. The separate **Switch to ADB if TCP audio fails** option is off by default. Enable it to allow a fallback during setup or after an interruption. Only the affected source changes transport and its codec stays the same. With fallback disabled, automatic retries use TCP. To opt out, turn off **Extra → Direct TCP audio** and reconnect. Existing choices are preserved. **Direct media controls** is on by default for artwork, progress and playback commands. Turn it off and reconnect to use the previous ADB helper.
+Choose **Extra → Audio transport** or long-press **On this device** under **Listen → ADB capture** on the listener. Both open the same local preference.
+
+**Direct TCP** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. The separate **Fall back to ADB transport** option is off by default. Enable it to allow a fallback during setup or after an interruption. Only the affected source changes transport and its codec stays the same. With fallback disabled, automatic retries use TCP. To opt out, choose **Extra → Audio transport → Via ADB** and reconnect. Existing choices are preserved. **Direct media controls** is on by default for artwork, progress and playback commands. Turn it off and reconnect to use the previous ADB helper.
 
 On direct ADB sources, including those using TCP audio, the adaptive buffer target decreases by 8 ms after each ten seconds of stable playback. Long gaps, starvation and refilling postpone the next decrease. Cinema keeps its fixed target.
 
-Each new direct ADB setup starts with **Opus** (192 kbps). Select **PCM** manually for lossless audio. Reconnecting an existing stream keeps its current codec. Opus needs a compatible encoder on the sharing device and a decoder on the listener. For Wi-Fi, try Opus first. To switch during playback, tap **ADB codec** or the numbered source’s codec and confirm **Switch**. Only that source reconnects. Expect a short gap while capture starts again. The PC bridge and Android capture keep their existing formats.
+Each new direct ADB setup starts with **Opus** (192 kbps). Select **PCM** manually for lossless audio. Reconnecting an existing stream keeps its current codec. Opus needs a compatible encoder on the sharing device and a decoder on the listener. For Wi-Fi, try Opus first. To switch during playback, tap **Audio codec** or the numbered source’s codec and confirm **Switch**. Only that source reconnects. Expect a short gap while capture starts again. The PC bridge and Android capture keep their existing formats.
 
 In **Extra · App preferences**, enable **Switch to PCM if Opus fails** to reconnect that source using PCM after a codec or format failure. This is off by default. PCM uses around eight times as much data. A lost connection alone does not trigger a codec switch. The separate retry option controls reconnecting after a network interruption.
 
 [Pair or authorize the sharing device](#set-up-adb-on-the-sharing-device) and choose **Listen**. The listening device uploads the bundled scrcpy 5.0.1 server and requests audio only in the selected format. It needs no PC or companion on the sharing device. The sharing device can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods.
 
-**Show diagnostics** identifies each source’s active transport. **TCP audio · TLS** shows payload bytes per second, read count and largest read. **ADB** shows payload bytes per second, packet count and largest packet. **TCP fallback** explains when audio reverted to ADB. The 1 MiB limit applies to a single incoming ADB message on each connection. Smaller packets are normal. A stereo PCM source needs about 192,000 bytes/s on average. Two need 384,000 bytes/s before network overhead. Opus at 192 kbps uses roughly 24,000 bytes/s per source plus framing. The playback queue and frame rate are measured after decoding.
+**Show diagnostics** identifies each source’s active transport. **Direct TCP · TLS** shows payload bytes per second, read count and largest read. **Via ADB** shows payload bytes per second, packet count and largest packet. **Fallback** explains when audio reverted to ADB. The 1 MiB limit applies to a single incoming ADB message on each connection. Smaller packets are normal. A stereo PCM source needs about 192,000 bytes/s on average. Two need 384,000 bytes/s before network overhead. Opus at 192 kbps uses roughly 24,000 bytes/s per source plus framing. The playback queue and frame rate are measured after decoding.
 
 Changing playback presets keeps the direct ADB queue. If sound falls behind the picture, hold **Restart**, select the affected source if prompted and choose **Clear buffer and resume live**. This skips queued audio.
 
@@ -229,7 +231,7 @@ This route uses scrcpy on Linux to capture one authorized Android 11+ source. Th
 
 Update the sharing and listening devices with the same APK. Before starting on Linux choose **Let Android choose speakers**. Turn on **Show private QR on sharing device** to display the one-time invite on the sharing device. Turn on **Remember one listening device until revoked** for repeat use. Anyone who obtains the enrollment invite first can claim access. The sharing device handoff uses the selected ADB transport, which can expose the invite on legacy Wi-Fi. Only use a trusted network. Leave sharing device display off for a PC-only QR.
 
-Scan once, tap **Connect**, approve saving and choose speakers. Press Back to close the QR code on the sharing device. Keep the PC window open for the initial stream. Stop playback on the listening device, then use **Audio streaming → Listen → ADB mode → Via PC bridge** for later sessions, even with the PC app closed. The PC must be awake with the user service running. The sharing device must be awake and authorized. Use stable LAN addresses. If an address changes, revoke and pair again.
+Scan once, tap **Connect**, approve saving and choose speakers. Press Back to close the QR code on the sharing device. Keep the PC window open for the initial stream. Stop playback on the listening device, then use **Audio streaming → Listen → ADB capture → Via PC bridge** for later sessions, even with the PC app closed. The PC must be awake with the user service running. The sharing device must be awake and authorized. Use stable LAN addresses. If an address changes, revoke and pair again.
 
 Linux enables the user service `cpyshare-bridge.service`. It waits for the saved listening device’s TLS connection before starting capture, checks the sharing device identity and can reconnect to the saved private ADB address on port 5555. The listening device stores a separate credential protected by Android Keystore. Neither the normal PC control lease nor a timed Android pairing grants this access.
 

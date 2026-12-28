@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-const WIDTH: i32 = 432;
-const HEIGHT: i32 = 548;
+const WIDTH: i32 = 548;
+const HEIGHT: i32 = 804;
 pub(crate) type Profile = &'static [(&'static str, &'static str)];
 pub(crate) const LATENCY: Profile = &[("MAX_SIZE", "800"), ("MAX_FPS", "30"), ("VIDEO_BR", "4M")];
 pub(crate) const QUALITY: Profile = &[("MAX_SIZE", "1280"), ("MAX_FPS", "30"), ("VIDEO_BR", "8M")];
@@ -16,11 +16,6 @@ pub(crate) const QUALITY: Profile = &[("MAX_SIZE", "1280"), ("MAX_FPS", "30"), (
 pub fn install_style() {
     let css = gtk::CssProvider::new();
     css.load_from_data("
-        .cpyshare-dialog button { border-radius: 12px; min-height: 34px; padding: 4px 12px; }
-        .cpyshare-dialog entry { border-radius: 10px; min-height: 36px; }
-        .cpyshare-dialog button:focus-visible, .cpyshare-dialog entry:focus-within {
-            outline: 2px solid @accent_color; outline-offset: 2px; }
-        .cpyshare-dialog .dialog-action-area { padding: 8px 14px 14px; }
         .cpyshare-help > button { padding: 3px; min-width: 22px; min-height: 22px; }
         .cpyshare-help > button label { min-width: 18px; min-height: 18px; padding: 0;
             border: 1px solid alpha(currentColor, 0.65); border-radius: 50%; font-weight: bold; }
@@ -30,8 +25,6 @@ pub fn install_style() {
         .cpyshare-choice button:hover { background-color: alpha(currentColor, 0.07); }
         .cpyshare-choice { font-weight: bold; font-size: 1.18em; }
         .cpyshare-icon { border-radius: 14px; padding: 11px; background: alpha(@accent_color, 0.13); color: @accent_color; }
-        .cpyshare-stop { color: @destructive_color; background-color: alpha(@destructive_color, 0.12); }
-        .cpyshare-stop:hover { background-color: alpha(@destructive_color, 0.2); }
         .cpyshare-controls > row { padding: 0 14px; min-height: 50px; }
         .cpyshare-capture { padding: 8px 10px 10px; }
         .on-off button { min-width: 32px; min-height: 28px; padding: 1px 9px; font-size: 0.88em; font-weight: bold; }
@@ -41,6 +34,7 @@ pub fn install_style() {
         .on-off button:not(:checked):hover { background-color: alpha(currentColor, 0.12); }
     ");
     if let Some(display) = gtk::gdk::Display::default() {
+        crate::appearance::install(&display);
         gtk::style_context_add_provider_for_display(
             &display,
             &css,
@@ -177,6 +171,7 @@ fn session(
     action.set_valign(gtk::Align::Center);
     action.set_sensitive(false);
     action.add_css_class("pill");
+    crate::appearance::session_action(&action, false);
     let running = Rc::new(Cell::new(false));
     let pending = Rc::new(Cell::new(false));
     let generation = Rc::new(Cell::new(0u64));
@@ -266,18 +261,10 @@ fn session(
                             } else {
                                 summary.remove_css_class("accent");
                             }
-                            let (verb, style) = if state.running {
-                                ("Stop", "cpyshare-stop")
-                            } else {
-                                ("Start", "suggested-action")
-                            };
-                            if button.label().as_deref() != Some(verb)
-                                || !button.has_css_class(style)
-                            {
+                            let verb = if state.running { "Stop" } else { "Start" };
+                            if button.label().as_deref() != Some(verb) {
                                 button.set_label(verb);
-                                button.remove_css_class("cpyshare-stop");
-                                button.remove_css_class("suggested-action");
-                                button.add_css_class(style);
+                                crate::appearance::session_action(&button, state.running);
                             }
                             if summary.text() != state.summary {
                                 summary.set_text(&state.summary);
@@ -575,6 +562,8 @@ fn profile_editor(
 struct Preferences {
     body: gtk::Box,
     scope: gtk::Stack,
+    general: gtk::Stack,
+    theme: gtk::DropDown,
     device: gtk::Stack,
     picker: gtk::Box,
 }
@@ -602,6 +591,8 @@ fn preferences(
     let general = self::tabs(&general_body);
 
     let app = column(12);
+    let (theme_row, theme) = crate::appearance::picker(status);
+    app.append(&theme_row);
     app.append(&crate::desktop::controls());
     let (login, startup) = crate::login_row();
     app.append(&login);
@@ -631,20 +622,17 @@ fn preferences(
     let device = column(12);
     let display_name = Rc::new(std::cell::RefCell::new(profile.name.clone()));
     let (companion, pc_audio) = crate::audio_share::panels(display_name.clone());
-    device.append(&profile_editor(
-        profile,
-        devices,
-        &startup,
-        display_name.clone(),
-    ));
-    device.append(&crate::pairing_box(status));
+    let editor = profile_editor(profile, devices, &startup, display_name.clone());
+    editor.add_css_class("cp-panel");
+    device.append(&editor);
+    let pairing = crate::pairing_box(status);
+    pairing.add_css_class("cp-panel");
+    device.append(&pairing);
     let warning = label(crate::audio_share::LEGACY_WARNING);
     warning.add_css_class("warning");
     device.append(&warning);
     device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
 
-    device.append(&heading("Companion pairing", "pair"));
-    device.append(&companion);
     device.append(&heading("Automation", "startup"));
     device.append(&crate::usb_start::controls(id));
     device.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -652,6 +640,12 @@ fn preferences(
     device.append(&devices.add);
     device.append(&devices.remove);
     tabs.add_titled(&page(&device), Some("profile"), "Profile");
+
+    let companion_page = column(12);
+    companion_page.append(&heading("Companion pairing", "pair"));
+    companion.add_css_class("cp-panel");
+    companion_page.append(&companion);
+    tabs.add_titled(&page(&companion_page), Some("companion"), "Companion");
 
     let stream = column(14);
     let window = group();
@@ -721,6 +715,8 @@ fn preferences(
     Preferences {
         body,
         scope,
+        general,
+        theme,
         device: tabs,
         picker,
     }
@@ -759,6 +755,7 @@ pub fn show(app: &adw::Application) {
         .default_height(HEIGHT)
         .content(&root)
         .build();
+    win.add_css_class("cpyshare");
     let status = label("");
     let devices = crate::device_controls(&status);
     let body = column(16);
@@ -789,7 +786,10 @@ pub fn show(app: &adw::Application) {
         body.append(&crate::direct_audio::receiver());
         body.append(&crate::direct_audio::bridge());
         let tools = gtk::Expander::new(Some("Extra"));
-        tools.set_child(Some(&crate::desktop::controls()));
+        let options = column(10);
+        options.append(&crate::appearance::picker(&status).0);
+        options.append(&crate::desktop::controls());
+        tools.set_child(Some(&options));
         body.append(&tools);
         let help = gtk::Expander::new(Some("FAQ & Help"));
         help.set_child(Some(&faq()));
@@ -857,8 +857,17 @@ pub fn show(app: &adw::Application) {
     hero.append(&action);
     let title = label("Mirroring");
     title.add_css_class("title-2");
-    body.append(&title);
-    body.append(&hero);
+    let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    title.set_hexpand(true);
+    top.append(&title);
+    let audio_link = gtk::Button::with_label("Audio streaming");
+    audio_link.add_css_class("cp-nav");
+    top.append(&audio_link);
+    body.append(&top);
+    let session_card = column(8);
+    session_card.add_css_class("cp-panel");
+    session_card.append(&hero);
+    body.append(&session_card);
 
     let hint = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     hint.append(&gtk::Image::from_icon_name("network-wireless-symbolic"));
@@ -867,7 +876,7 @@ pub fn show(app: &adw::Application) {
     hint.append(&hint_text);
     hint.append(&restart);
 
-    body.append(&hint);
+    session_card.append(&hint);
 
     let (preset, advanced, audio_settings) = presets(&status);
     let list = group();
@@ -888,7 +897,35 @@ pub fn show(app: &adw::Application) {
         &crate::device_screen::row(&status),
     );
     let (cursor, _) = crate::window_preference_row("Cursor", "MOUSE_FREE", &status);
-    item(&list, "input-mouse-symbolic", &cursor);
+    // Phone and pointer, drawn in the current foreground at any scale.
+    let pointer = gtk::DrawingArea::new();
+    pointer.set_content_width(22);
+    pointer.set_content_height(22);
+    pointer.set_valign(gtk::Align::Center);
+    pointer.set_draw_func(|area, cr, _, _| {
+        cr.set_source_color(&area.style_context().color());
+        cr.set_line_width(1.7);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.move_to(16., 6.);
+        cr.line_to(16., 3.);
+        cr.curve_to(16., 2., 15., 1., 14., 1.);
+        cr.line_to(4., 1.);
+        cr.curve_to(3., 1., 2., 2., 2., 3.);
+        cr.line_to(2., 19.);
+        cr.curve_to(2., 20., 3., 21., 4., 21.);
+        cr.line_to(10., 21.);
+        cr.move_to(7., 4.);
+        cr.line_to(11., 4.);
+        cr.move_to(9., 9.);
+        cr.line_to(21., 14.);
+        cr.line_to(16., 16.);
+        cr.line_to(14., 21.);
+        cr.close_path();
+        let _ = cr.stroke();
+    });
+    cursor.prepend(&pointer);
+    item(&list, "", &cursor);
     body.append(&list);
 
     let capture = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -913,6 +950,37 @@ pub fn show(app: &adw::Application) {
     settings.set_icon_name("preferences-system-symbolic");
     settings.set_tooltip_text(Some("Preferences"));
     header.pack_end(&settings);
+    let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let preferences_link = gtk::Button::with_label("Preferences");
+    footer.set_homogeneous(true);
+    let help_link = gtk::Button::with_label("FAQ & Help");
+    for link in [&preferences_link, &help_link] {
+        link.add_css_class("cp-nav");
+    }
+    footer.append(&preferences_link);
+    footer.append(&crate::appearance::shortcut(&prefs.theme));
+    footer.append(&help_link);
+    body.append(&footer);
+    for (link, page) in [
+        (preferences_link, "device"),
+        (audio_link, "general"),
+        (help_link, "help"),
+    ] {
+        let open = settings.downgrade();
+        let scope = prefs.scope.downgrade();
+        let general = prefs.general.downgrade();
+        link.connect_clicked(move |_| {
+            if let (Some(open), Some(scope), Some(general)) =
+                (open.upgrade(), scope.upgrade(), general.upgrade())
+            {
+                scope.set_visible_child_name(page);
+                if page == "general" {
+                    general.set_visible_child_name("audio");
+                }
+                open.set_active(true);
+            }
+        });
+    }
     let open = settings.downgrade();
     let (scope, tab) = (prefs.scope.downgrade(), prefs.device.downgrade());
     rename.connect_clicked(move |_| {
@@ -935,11 +1003,13 @@ pub fn show(app: &adw::Application) {
             "view-restore-symbolic"
         });
         button.set_tooltip_text(Some(if small { "Full view" } else { "Compact view" }));
+        top.set_visible(!small);
+        footer.set_visible(!small);
         image.set_visible(!small);
         video_row.set_visible(!small);
         preset_row.set_visible(!small);
         if let Some(window) = weak.upgrade() {
-            window.set_default_size(WIDTH, if small { HEIGHT - 100 } else { HEIGHT });
+            window.set_default_size(WIDTH, if small { HEIGHT - 235 } else { HEIGHT });
         }
     });
     let weak = win.downgrade();
@@ -970,16 +1040,6 @@ pub fn show(app: &adw::Application) {
             } else {
                 "cpyshare control"
             }));
-            window.set_default_size(
-                WIDTH,
-                if open {
-                    585
-                } else if compact.is_active() {
-                    HEIGHT - 100
-                } else {
-                    HEIGHT
-                },
-            );
         }
     });
     win.present();

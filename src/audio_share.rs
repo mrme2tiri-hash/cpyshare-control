@@ -513,6 +513,13 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     error.set_visible(false);
     error.connect_label_notify(|label| label.set_visible(!label.text().is_empty()));
     page.append(&error);
+    // Installation and pairing failures must also be visible on the Companion tab.
+    let pairing_error = label("");
+    pairing_error.add_css_class("error");
+    for property in ["label", "visible"] {
+        error.bind_property(property, &pairing_error, property).sync_create().build();
+    }
+    pairing.append(&pairing_error);
 
     let panel = Rc::new(Panel {
         id: device.id,

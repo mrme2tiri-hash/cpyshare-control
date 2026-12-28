@@ -1,0 +1,119 @@
+window.cpyshare, .cpyshare headerbar {
+  background: @cp_page;
+  color: @cp_ink;
+  box-shadow: none;
+}
+.cpyshare headerbar { border-bottom: 1px solid alpha(@cp_ink,0.10); }
+.cpyshare .accent { color: @cp_accent; }
+.cpyshare .cp-panel, .cpyshare .cpyshare-capture {
+  background: @cp_card;
+  color: @cp_ink;
+  border-radius: 20px;
+  box-shadow: none;
+  padding: 14px;
+}
+.cpyshare .cpyshare-controls { background: transparent; box-shadow: none; }
+.cpyshare .cpyshare-controls > row {
+  background: @cp_card;
+  color: @cp_ink;
+  border-radius: 15px;
+  margin: 3px 0;
+  min-height: 58px;
+  border: none;
+  padding: 0 16px;
+}
+.cpyshare button.text-button, .cpyshare dropdown > button,
+.cpyshare entry {
+  background: @cp_fill;
+  color: @cp_ink;
+  border-radius: 14px;
+  box-shadow: none;
+  border: none;
+}
+.cpyshare button.cp-nav, .cpyshare .cp-theme > button {
+  min-height: 38px;
+  padding: 2px 18px;
+  border-radius: 24px;
+  font-weight: bold;
+}
+.cpyshare .linked, .cpyshare .cpyshare-tabs { background: @cp_fill; border-radius: 22px; }
+.cpyshare .linked > button, .cpyshare .cpyshare-tabs > button {
+  border-radius: 20px;
+  margin: 0;
+  min-height: 34px;
+}
+.cpyshare .cpyshare-controls .on-off button { min-width: 46px; }
+.cpyshare .linked > button:checked, .cpyshare .cpyshare-tabs > button:checked,
+.cpyshare button.suggested-action {
+  background: @cp_accent;
+  color: @cp_on;
+  border-radius: 22px;
+}
+.cpyshare .on-off button.off:checked { background: mix(@cp_fill,@cp_ink,0.22); color: @cp_ink; }
+.cpyshare button:hover { filter: brightness(1.12); }
+.cpyshare button:focus-visible, .cpyshare entry:focus-within { outline: 2px solid @cp_accent; outline-offset: 1px; }
+.cpyshare .cpyshare-choice button { background: transparent; }
+.cpyshare .cpyshare-icon { color: @cp_accent; background: @cp_fill; }
+.cpyshare .cp-panel entry { min-height: 38px; }
+.cpyshare .cp-panel button.text-button { min-height: 34px; padding: 3px 14px; }
+.cpyshare .cpyshare-capture .on-off button { min-width: 46px; }
+
+/* Dialogs are separate top-level windows, not dashboard descendants. */
+window.cpyshare-dialog { border: 1px solid alpha(@cp_ink,0.18); border-radius: 18px; }
+window.cpyshare-dialog, .cpyshare-dialog headerbar,
+.cpyshare-dialog .dialog-action-area {
+  background: @cp_card;
+  color: @cp_ink;
+  box-shadow: none;
+}
+.cpyshare-dialog headerbar { border-bottom: 1px solid alpha(@cp_ink,0.10); }
+.cpyshare-dialog .dialog-action-area { padding: 8px 14px 14px; }
+.cpyshare-dialog entry, .cpyshare-dialog textview text,
+.cpyshare-dialog dropdown > button, .cpyshare-dialog button.text-button,
+.cpyshare .cp-theme > button {
+  background: @cp_fill;
+  color: @cp_ink;
+  box-shadow: none;
+  border: none;
+}
+.cpyshare-dialog entry { border-radius: 12px; min-height: 38px; padding: 0 12px; }
+.cpyshare-dialog button.text-button {
+  border-radius: 22px;
+  min-height: 34px;
+  padding: 4px 14px;
+}
+.cpyshare-dialog button.suggested-action {
+  background: @cp_accent;
+  color: @cp_on;
+}
+.cpyshare-dialog button:focus-visible, .cpyshare-dialog entry:focus-within {
+  outline: 2px solid @cp_accent;
+  outline-offset: 1px;
+}
+popover > contents, popover > arrow, popover list {
+  background: @cp_card;
+  color: @cp_ink;
+}
+popover > contents { border-radius: 16px; }
+popover list > row:selected { background: @cp_fill; color: @cp_ink; }
+.cpyshare .cp-theme popover button { padding: 8px 16px; }
+.cpyshare button.cpyshare-start {
+  background: #18734b;
+  color: white;
+  border-radius: 22px;
+}
+.cpyshare button.cpyshare-stop, .cpyshare button.destructive-action,
+.cpyshare-dialog button.destructive-action {
+  background: #bf3042;
+  color: white;
+  border-radius: 22px;
+}
+.cpyshare check:checked, .cpyshare-dialog check:checked {
+  background: @cp_accent;
+  color: @cp_on;
+  border-color: @cp_accent;
+}
+.cpyshare .cp-panel button.pill { min-width: 62px; }
+.cpyshare-dialog button.text-button:hover, .cpyshare button.text-button:hover {
+  box-shadow: inset 0 0 0 1px alpha(currentColor,0.34);
+}

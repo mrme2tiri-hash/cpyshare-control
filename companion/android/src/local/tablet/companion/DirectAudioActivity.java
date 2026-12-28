@@ -194,7 +194,7 @@ public final class DirectAudioActivity extends Activity {
     private Button listenTab, shareTab;
     private boolean sharing, adbMode;
     private LinearLayout methods, adbPanel;
-    private Button androidTab, adbTab, restart;
+    private Button androidTab, adbTab, restart, transportButton;
     private TextView adbStatus;
     private boolean adding, showStats;
     private int shareMinutes;
@@ -472,9 +472,7 @@ public final class DirectAudioActivity extends Activity {
                         dialog.dismiss();
                     }).setNegativeButton("Cancel", null).show();
         });
-        group(settings, "Audio transport");
-        option(settings, "Direct TCP audio", "audioTcp", true, "audioTcp");
-        option(settings, "Switch to ADB if TCP audio fails", "adbFallback", false);
+        transportButton = button(settings, transportLabel(), false, v -> chooseTransport());
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         group(settings, "Media controls");
         option(settings, "Direct media controls", "mediaTcp", true, "mediaTcp");
@@ -486,7 +484,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Pause source on Stop", "pauseStop", true);
         option(settings, "Resume after temporary interruptions", "resume", false);
         group(settings, "Connection recovery");
-        option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);
+        option(settings, "Reconnect stalled ADB capture", "stallRecovery", true);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
         heading(settings, "Background playback", "awake");
         Switch awake = colors.toggle(this);
@@ -515,7 +513,7 @@ public final class DirectAudioActivity extends Activity {
         sender = card(body);
         methods = box(sender, true);
         androidTab = button(methods, "Android capture", true, v -> selectMethod(false));
-        adbTab = button(methods, "ADB audio", false, v -> selectMethod(true));
+        adbTab = button(methods, "ADB capture", false, v -> selectMethod(true));
         adbPanel = box(sender, false);
         addAdbSetup();
         share = box(sender, false);
@@ -624,9 +622,13 @@ public final class DirectAudioActivity extends Activity {
         heading(connect, "Device → Device", "direct");
         savedSender = box(connect, false);
         LinearLayout via = box(null, false);
-        heading(via, "ADB mode", "adbListen");
+        heading(via, "ADB capture", "adbListen");
         LinearLayout routes = box(via, true);
-        button(routes, "On this device", false, v -> localAdb());
+        Button local = button(routes, "On this device", false, v -> localAdb());
+        local.setOnLongClickListener(v -> {
+            chooseTransport();
+            return true;
+        });
         savedBridge = button(routes, "Via PC bridge", false, v -> {
             if (SavedBridge.exists(this)) bridgeChoice(null, false);
             else new AppDialog(this).setTitle("Via PC bridge")
@@ -812,6 +814,54 @@ public final class DirectAudioActivity extends Activity {
                 .setItems(reusable ? new String[]{"Clear buffer and resume live", "Reconnect to source"} : new String[]{"Clear buffer and resume live"},
                         (d, choice) -> command(choice == 0 ? "catchUp" : "reconnect", index))
                 .setNegativeButton("Cancel", null).show();
+    }
+
+    private String transportLabel() {
+        return "Audio transport · " + (prefs.getBoolean("audioTcp", true) ? "Direct TCP" : "Via ADB");
+    }
+
+    private void chooseTransport() {
+        LinearLayout form = box(null, false);
+        form.setPadding(dp(16), dp(8), dp(16), dp(8));
+        heading(form, "Audio transport", "audioTcp");
+        text(form, "Applies when this device next listens using ADB capture.", 14, muted);
+        RadioGroup choices = new RadioGroup(this);
+        form.addView(choices, -1, -2);
+        RadioButton direct = new RadioButton(this);
+        direct.setText("Direct TCP (recommended)");
+        RadioButton adb = new RadioButton(this);
+        adb.setText("Via ADB");
+        for (RadioButton choice : new RadioButton[]{direct, adb}) {
+            choice.setId(View.generateViewId());
+            choices.addView(choice, -1, -2);
+        }
+        boolean tcp = prefs.getBoolean("audioTcp", true);
+        choices.check(tcp ? direct.getId() : adb.getId());
+        Switch fallback = colors.toggle(this);
+        fallback.setText("Fall back to ADB transport");
+        switchRow(form, fallback, "adbFallback");
+        // Preserve the opt-in while Via ADB makes fallback inapplicable.
+        boolean[] pending = {TcpAudio.allowFallback(this)};
+        fallback.setEnabled(tcp);
+        fallback.setChecked(tcp && pending[0]);
+        fallback.setAlpha(tcp ? 1f : .45f);
+        choices.setOnCheckedChangeListener((group, id) -> {
+            boolean enabled = id == direct.getId();
+            if (!enabled) pending[0] = fallback.isChecked();
+            fallback.setEnabled(enabled);
+            fallback.setAlpha(enabled ? 1f : .45f);
+            fallback.setChecked(enabled && pending[0]);
+        });
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        new AppDialog(this).setView(scroll)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    SharedPreferences.Editor edit = prefs.edit().putBoolean("audioTcp", direct.isChecked());
+                    if (direct.isChecked()) edit.putBoolean("adbFallback", fallback.isChecked());
+                    edit.apply();
+                    caption(transportButton, transportLabel());
+                }).show();
     }
 
     private void selectMethod(boolean adb) {
@@ -1061,7 +1111,7 @@ public final class DirectAudioActivity extends Activity {
                 boolean adb = (DirectAudioService.adbSources & (1 << i)) != 0;
                 boolean opus = (DirectAudioService.opusSources & (1 << i)) != 0;
                 codec[i].setVisibility(listening && connected && adb ? View.VISIBLE : View.GONE);
-                caption(codec[i], (mask == 3 ? "Source " + (i + 1) : "ADB codec") + (opus ? " · Opus" : " · PCM"));
+                caption(codec[i], (mask == 3 ? "Source " + (i + 1) : "Audio codec") + (opus ? " · Opus" : " · PCM"));
                 disconnect[i].setVisibility(active && mask == 3 && (live == 3 || !connected)
                         ? View.VISIBLE : View.GONE);
                 caption(disconnect[i], connected ? (listening ? "Stop source " : "Stop listener ") + (i+1)

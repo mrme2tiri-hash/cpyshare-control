@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · Companion 0.13.0
+# Audio streaming and remembered pairing · Companion 0.13.1
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -13,13 +13,13 @@ See the [Android audio guide](../companion/tv/README.md) for Audio streaming and
 | Android → Linux → Android | [PC audio bridge](../companion/tv/README.md#pc-audio-bridge) | Authorized sharing device and Linux PC. Optionally remember one listening device until revoked. |
 | Linux → Android | **Device settings → Audio → Audio Share** | Paired companion and optional Audio Share server |
 
-For direct ADB connections the listener tries **Direct TCP audio** by default. It keeps ADB connected for setup and controls. To allow a failed TCP connection to switch to ADB audio with the same codec, enable **Extra → Switch to ADB if TCP audio fails**. This option is off by default. To use ADB for audio immediately, disable **Direct TCP audio** in **Extra** and reconnect. See [testing and diagnostics](testing-0.12.0.md).
+For direct ADB connections the listener tries **Direct TCP** by default. It keeps ADB connected for setup and controls. To allow a failed TCP connection to switch to ADB audio with the same codec, enable **Extra → Audio transport → Fall back to ADB transport**. This option is off by default. To use ADB for audio immediately, choose **Extra → Audio transport → Via ADB** and reconnect. See [testing and diagnostics](testing-0.12.0.md).
 
 Android capture runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.
 
 ## Test direct audio
 
-1. Install the matching companion APK on each Android device (Android 10 or later). Use **Device settings → Profile → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
+1. Install the matching companion APK on each Android device (Android 10 or later). Use **Device settings → Companion → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
 2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
 3. On the source, select **Audio streaming → Share → Start sharing**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
 4. Scan the QR using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
@@ -64,7 +64,7 @@ Click the pencil beside the selected device on Linux. Enter a unique display nam
 
 ## Remember a PC control pairing
 
-1. On Linux open **Device settings → Profile**. Use USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
+1. On Linux open **Device settings → Companion**. Use USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
 2. Set **Remember pairing (minutes)** before selecting **Pair device**. Zero keeps session-only behavior. Select 1–10,080 minutes for a fixed lease of up to seven days. Complete the normal eight-digit PIN exchange. Check the expiry displayed on both devices.
 3. Choose **Pause link** to close the connection and retain the lease. Reopen Linux, select the same device, unlock Android and click **Reconnect**. Reconnecting never extends the original expiry. A PC restart also permits this manual reconnect. There is no automatic audio capture or automatic grant of ADB access.
 4. Choose **Forget pairing** on Linux to revoke early, even while offline. After expiry, device removal, a change of signing key, loss of Android app data or a missing Android Keystore credential, pair again. Use **Forget pairing** first if a previous lease is still listed. A given Android installation remembers one PC session at a time.

@@ -38,6 +38,7 @@ pub fn receiver() -> gtk::Expander {
         .placeholder_text("Paste one-time invite")
         .build();
     let button = gtk::Button::with_label("Listen");
+    crate::appearance::session_action(&button, false);
     body.append(&status);
     body.append(&entry);
     body.append(&button);
@@ -67,6 +68,7 @@ pub fn receiver() -> gtk::Expander {
                 "Audio ended. Check the network and pacat, then request a new invite."
             });
             b.set_label("Listen");
+            crate::appearance::session_action(&b, false);
             e.set_sensitive(true);
         }
         glib::ControlFlow::Continue
@@ -74,6 +76,7 @@ pub fn receiver() -> gtk::Expander {
     button.connect_clicked(move |b| {
         if player.borrow_mut().take().is_some() {
             b.set_label("Listen");
+            crate::appearance::session_action(b, false);
             entry.set_sensitive(true);
             status.set_text("Stopped.");
             return;
@@ -93,6 +96,7 @@ pub fn receiver() -> gtk::Expander {
         entry.set_sensitive(false);
         status.set_text("Connecting…");
         b.set_label("Stop listening");
+        crate::appearance::session_action(b, true);
         let weak = Rc::downgrade(&player);
         let info = status.downgrade();
         glib::spawn_future_local(async move {
@@ -182,6 +186,7 @@ pub fn bridge() -> gtk::Expander {
     form.append(&forget);
     let status = gtk::Label::builder().wrap(true).xalign(0.).build();
     let start = gtk::Button::with_label("Start bridge");
+    crate::appearance::session_action(&start, false);
     body.append(&start);
     let restart = gtk::Button::with_label("Restart bridge audio");
     restart.set_visible(false);
@@ -319,6 +324,7 @@ pub fn bridge() -> gtk::Expander {
         *pipe.borrow_mut()=child.stdin.take();
         form.set_sensitive(false);
         b.set_label("Stop bridge");
+        crate::appearance::session_action(b, true);
         status.set_text("Checking source…");
         let (tx,rx)=std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -369,6 +375,7 @@ pub fn bridge() -> gtk::Expander {
                         form.set_sensitive(true);
                         b.set_sensitive(true);
                         b.set_label("Start bridge");
+                        crate::appearance::session_action(&b, false);
                         if !failed && let Some(refresh)=refresh.upgrade(){refresh.emit_clicked();}
                         return glib::ControlFlow::Break;
                     }

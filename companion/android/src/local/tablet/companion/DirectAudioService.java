@@ -672,7 +672,7 @@ public final class DirectAudioService extends Service {
                 || peer.codecFailure || !TcpAudio.allowFallback(this)) return false;
         peer.retry = new Intent(peer.retry).putExtra("tcpFallback", true);
         replace(peer, 0);
-        notice = "TCP audio interrupted. Reconnecting source " + (peer.index + 1) + " over ADB…";
+        notice = "Direct TCP audio interrupted. Reconnecting source " + (peer.index + 1) + " over ADB…";
         return true;
     }
 
@@ -693,7 +693,7 @@ public final class DirectAudioService extends Service {
             return;
         }
         if (!message.isEmpty() && peer.traffic.tcp && !peer.codecFailure && !TcpAudio.allowFallback(this))
-            message = "TCP audio interrupted. Retry or turn off Direct TCP audio in Extra to use ADB.";
+            message = "Direct TCP audio interrupted. Retry or choose Via ADB in Extra → Audio transport.";
         if (!peer.connected) invitation = "";
         slots[peer.index] = null;
         mixes[peer.index] = null;
@@ -944,7 +944,7 @@ public final class DirectAudioService extends Service {
                 } else if (ended instanceof EOFException) {
                     peer.opusError = "Opus stream ended unexpectedly. Reconnect to the sharing device.";
                 } else {
-                    peer.opusError = "ADB audio interrupted. Check the connection to the sharing device.";
+                    peer.opusError = "Audio via ADB interrupted. Check the connection to the sharing device.";
                 }
             }
             // Closing the queue wakes playback, including while paused or priming.

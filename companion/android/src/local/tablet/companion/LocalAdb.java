@@ -74,7 +74,7 @@ final class LocalAdb {
         }
 
         synchronized String sample(long elapsedMs) {
-            String label = tcp ? "TCP audio · TLS" : fallback.isEmpty() ? "ADB" : "ADB · TCP fallback (" + fallback + ")";
+            String label = tcp ? "Direct TCP · TLS" : fallback.isEmpty() ? "Via ADB" : "Via ADB · Fallback (" + fallback + ")";
             String result = label + " · " + bytes * 1000 / elapsedMs + " B/s · "
                     + packets + (tcp ? " reads" : packets == 1 ? " packet" : " packets") + " · Max " + largest + " B";
             reset();
