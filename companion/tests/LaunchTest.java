@@ -278,5 +278,5 @@ public class LaunchTest {
     @Test public void appIcon() throws Exception { launch(false, 0, "System"); }
     @Test public void usbPairing() throws Exception { launch(true, 0, "System"); }
     @Test public void savedLightMode() throws Exception { launch(true, 1, "Light"); }
-    @Test public void savedDarkMode() throws Exception { launch(false, 2, "Dark"); }
+    @Test public void savedDarkMode() throws Exception { launch(false, 2, "AMOLED Dark"); }
 }

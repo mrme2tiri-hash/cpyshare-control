@@ -1,6 +1,6 @@
 # cpyshare control 0.13.0 · Android audio streaming
 
-On Android 12 and newer, cpyshare uses the system color palette by default. In **Mirroring → Theme**, choose **Use cpyshare blue** to switch palettes. System, Light and Dark remain separate appearance choices. Older devices use blue automatically.
+On Android 12 and newer, cpyshare uses the system color palette by default. In **Mirroring → Theme**, choose **Use cpyshare blue** to switch palettes. AMOLED Dark uses a pure black background, including when System follows dark mode. Choose cpyshare blue for the original navy surfaces on any supported Android version.
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 

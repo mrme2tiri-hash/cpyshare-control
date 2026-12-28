@@ -25,8 +25,12 @@ public class UnifiedTest {
     @Test public void paletteFollowsPlatformAndRespectsBlueOptOut() {
         Context c = RuntimeEnvironment.getApplication();
         assertEquals(android.os.Build.VERSION.SDK_INT >= 31, Palette.dynamic(c));
+        assertEquals(0xff000000, new Palette(c, true).page);
+        assertEquals(0xff121212, new Palette(c, true).card);
+        assertNotEquals(0xff000000, new Palette(c, false).page);
         c.getSharedPreferences("appearance", 0).edit().putBoolean("dynamic", false).apply();
         assertFalse(Palette.dynamic(c));
+        assertEquals(0xff0e1621, new Palette(c, true).page);
         assertEquals(0xff9ecbff, new Palette(c, true).accent);
         assertEquals(0xff135ea8, new Palette(c, false).accent);
     }

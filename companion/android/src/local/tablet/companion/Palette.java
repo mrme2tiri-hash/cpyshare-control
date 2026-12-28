@@ -11,24 +11,32 @@ import android.widget.Switch;
 final class Palette {
     final int page, card, fill, accent, onAccent, ink, muted;
 
+    static boolean blue(Context c) {
+        return !c.getSharedPreferences("appearance", 0).getBoolean("dynamic", true);
+    }
+
     static boolean dynamic(Context c) {
-        return Build.VERSION.SDK_INT >= 31 &&
-                c.getSharedPreferences("appearance", 0).getBoolean("dynamic", true);
+        return Build.VERSION.SDK_INT >= 31 && !blue(c);
     }
 
     Palette(Context c, boolean dark) {
-        if (dynamic(c)) {
-            page = c.getColor(dark ? android.R.color.system_neutral1_900 : android.R.color.system_neutral1_50);
-            card = c.getColor(dark ? android.R.color.system_neutral2_800 : android.R.color.system_neutral1_10);
-            fill = c.getColor(dark ? android.R.color.system_accent2_700 : android.R.color.system_accent2_100);
+        boolean classic = blue(c);
+        boolean system = dynamic(c);
+        if (dark) {
+            page = classic ? 0xff0e1621 : 0xff000000;
+            card = classic ? 0xff192638 : 0xff121212;
+            fill = classic ? 0xff2a3c53 : 0xff262626;
+        } else {
+            page = system ? c.getColor(android.R.color.system_neutral1_50) : 0xfff3f6fa;
+            card = system ? c.getColor(android.R.color.system_neutral1_10) : 0xffffffff;
+            fill = system ? c.getColor(android.R.color.system_accent2_100) : 0xffe6eef7;
+        }
+        if (system) {
             accent = c.getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
             onAccent = dark ? c.getColor(android.R.color.system_accent1_800) : 0xffffffff;
             ink = c.getColor(dark ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
             muted = c.getColor(dark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700);
         } else {
-            page = dark ? 0xff0e1621 : 0xfff3f6fa;
-            card = dark ? 0xff192638 : 0xffffffff;
-            fill = dark ? 0xff2a3c53 : 0xffe6eef7;
             accent = dark ? 0xff9ecbff : 0xff135ea8;
             onAccent = dark ? 0xff102034 : 0xffffffff;
             ink = dark ? 0xfff0f5ff : 0xff142237;

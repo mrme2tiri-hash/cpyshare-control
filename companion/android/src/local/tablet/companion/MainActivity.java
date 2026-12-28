@@ -41,13 +41,14 @@ import org.json.JSONObject;
 
 /** Remote for the single cpyshare control profile approved on the PC. */
 public final class MainActivity extends Activity {
-    private static final String[] THEMES = {"System", "Light", "Dark"};
+    private final String[] THEMES = {"System", "Light", "AMOLED Dark"};
     private int themeChoice;
     private int ink, muted, accent, actionText, cardColor, soft, page, errorColor;
     private Button appearance;
     private android.widget.CheckBox echoOverride;
 
     private void applyTheme() {
+        THEMES[2] = Palette.blue(this) ? "Blue Dark" : "AMOLED Dark";
         themeChoice = getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
         if (themeChoice < 0 || themeChoice >= THEMES.length) themeChoice = 0;
         boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
@@ -85,11 +86,12 @@ public final class MainActivity extends Activity {
 
     private void chooseTheme() {
         AppDialog builder = new AppDialog(this);
-        if (android.os.Build.VERSION.SDK_INT >= 31)
-            builder.setNeutralButton(Palette.dynamic(this) ? "Use cpyshare blue" : "Use system colors", (d, which) -> {
+        String alternate = !Palette.blue(this) ? "Use cpyshare blue"
+                : android.os.Build.VERSION.SDK_INT >= 31 ? "Use system colors" : "Use AMOLED dark";
+        builder.setNeutralButton(alternate, (d, which) -> {
                 if (busy) return;
                 getSharedPreferences("appearance", MODE_PRIVATE).edit()
-                        .putBoolean("dynamic", !Palette.dynamic(this)).apply();
+                        .putBoolean("dynamic", Palette.blue(this)).apply();
                 recreate();
             });
         dialog = builder.setTitle("Appearance")
