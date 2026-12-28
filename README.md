@@ -2,22 +2,30 @@
 
 I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop together in the most efficient way (to me). This project came from that specific use. It might be useful to someone else: A native GTK 4 control panel for Android mirroring on Linux. It uses [scrcpy](https://github.com/Genymobile/scrcpy) for mirroring and [Android Debug Bridge (ADB)](https://developer.android.com/tools/adb) from the Android Open Source Project for USB and Wi-Fi connections. The optional Android companion controls the session and receives audio from selected PC apps through [Audio Share](https://github.com/mkckr0/audio-share).
 
-![cpyshare control with a demo device](docs/cpyshare-control.png)
+[Update Linux or Android](docs/updating.md) · [Download the latest release](https://github.com/mrme2tiri-hash/cpyshare-control/releases/latest)
 
-## Finding controls
+<p>
+  <img src="docs/cpyshare-control.png" width="40%" alt="Linux Mirroring dashboard with a demo phone">
+  <img src="docs/android-listen.png" width="27%" alt="Android Listen screen with ADB capture and playback modes">
+  <img src="docs/android-share.png" width="27%" alt="Android Share screen with capture and pairing options">
+</p>
 
-On Linux, select **Theme** between **Preferences** and **FAQ & Help**, or open **Preferences → General → App → Theme** to choose Blue (default), AMOLED Dark or Light. The choice applies to all devices on this desktop. The dashboard also opens **Audio streaming** and **FAQ & Help** directly. The back arrow returns to the session.
+[Android guide](companion/tv/README.md) · [PC pairing](docs/audio-share.md#4-install-and-pair-from-the-pc)
 
-- **Device settings** shows the selected device above **Profile**, **Companion**, **Audio**, **Video** and **Mic & camera**. The pencil next to the picker goes straight to **Profile**.
-- **General** holds app startup options, shared audio routes and extra tools. **Help** is a separate searchable tab. Both audio tabs lead to the same PC bridge.
-- On Android, **Mirroring** controls your PC session. In **Audio streaming**, choose **Listen** to receive sound or **Share** to send it. TVs open on Share and phones on Listen when entering this screen.
-- Automatic synchronization defaults to on. Find it and Reduce crackling under **Extra → Audio processing**. Use **Sync now** on the listener to clear delayed audio. **Sync once after connecting** defaults to on and also checks for excess delay after codec and speaker changes. See [Source media controls](companion/tv/README.md#android-media-controls) for the compact mixer controls, live media details and separate server actions in Android’s player. On the sharing device, open **Share → ADB capture** for setup and an address QR. [Direct listening](companion/tv/README.md#adb-capture-on-the-listening-device) connects to the sharing device without a PC.
-- Try **Quality** for normal playback or **Stability** to test a bursty connection. [Keep both devices playing](companion/tv/README.md#sharing-device-speakers) using Android capture or, on compatible Android 13+ sources, ADB duplication.
-- To keep a valid [PC pairing lease](docs/direct-audio.md#remember-a-pc-control-pairing), choose **Pause link**, update both sides in place and use **Reconnect**.
+## Install or update on Linux
 
-If Android shows **Pairing required**, unlock Android, click **Device settings → Companion → Pair device** on Linux, and enter the eight-digit code in **Mirroring**. Screen mirroring alone does not grant companion controls. [Check the pairing status](docs/audio-share.md#4-install-and-pair-from-the-pc).
+Choose your route for [0.13.1](https://github.com/mrme2tiri-hash/cpyshare-control/releases) on x86-64. For updates, keep the same method and edition.
 
-Select **?** beside a setting for an explanation. The FAQ works offline on both platforms.
+| Desktop | Recommended method |
+| --- | --- |
+| Ubuntu 24.04, Mint 22, Zorin OS 18, Debian 13 | DEB · `sudo apt install ./package.deb` |
+| Ubuntu 22.04, Mint 21, Zorin OS 17, Debian 12 | [Build from source](#install-from-github) |
+| Recent Fedora Workstation | RPM · `sudo dnf install ./package.rpm` |
+| Arch, Manjaro, EndeavourOS, openSUSE Tumbleweed | [Build from source](#install-from-github) |
+
+Use the downloaded filename in place of `package.deb` or `package.rpm`. Choose **full** for Audio Share. Local packages require manual updates.
+
+Both DEBs require glibc 2.39+ and t64 libraries. If dependencies are missing, build from source on your system. Avoid replacing system libraries.
 
 ## Install from GitHub
 
@@ -179,7 +187,7 @@ Click **+** beside the device picker to add a device or the pencil to edit its n
 
 **Mirroring controls** starts and stops the session. **Video** groups presets, window, input and video quality. **Audio** groups playback, duplication, Audio Share, live levels and both volume sliders. **Mic & camera** groups microphone and webcam controls. The separate audio and video editors save only the fields they display.
 
-In **Device settings → Profile**, check the USB or Wi-Fi connection. Open **Companion** and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. Choose **Theme → System**, **Light** or **Dark** in the companion. A paired session can reconnect over authorized saved Wi-Fi addresses.
+In **Device settings → Profile**, check the USB or Wi-Fi connection. Open **Companion** and select **Install companion** or **Update companion**. Select **Pair device** and **Copy code**, then paste the eight digits into the Android app. A paired session can reconnect over authorized saved Wi-Fi addresses.
 
 For PC audio, choose **Device settings → Audio → Install Audio Share** on x86-64 Linux or **Install Audio Share on PC** in the paired Android companion. Once paired, start **Audio Share integration** on the PC to open the listener. Route individual apps to **cpyshare Speakers** and leave your physical output as the default. Turning off **PC → Device** on Android leaves the Linux service running. **Audio Share** appears in Android’s media controls. **Pause** keeps the link open, **Play** resumes live audio, and **Stop audio** closes the receiver.
 

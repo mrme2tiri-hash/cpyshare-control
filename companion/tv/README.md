@@ -1,6 +1,11 @@
 # cpyshare control 0.13.1 · Android audio streaming
 
-The app follows the system light or dark setting by default. Choose **Theme** above **FAQ & Help** in Audio streaming or Mirroring to change it. AMOLED Dark uses black backgrounds with white text and accents. Light uses system colors on Android 12 and newer. Select **Use cpyshare blue** for the classic palette.
+[Update the Android APK](../../docs/updating.md#android)
+
+<p>
+  <img src="../../docs/android-listen.png" width="280" alt="Listen on Android with Quality selected">
+  <img src="../../docs/android-share.png" width="280" alt="Share on Android using Android capture">
+</p>
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
