@@ -22,25 +22,31 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
-    @Test public void tcpMediaIsOptInAndCanBeDisabled() {
+    @Test public void tcpAudioDefaultsOnAndMediaStaysIndependent() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity activity = screen.get();
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
             CheckBox check = (CheckBox)find(activity.getWindow().getDecorView(), "TCP media server · Experimental");
-            CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio · Experimental");
+            CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio");
             assertNotNull(audio);
-            assertFalse(audio.isChecked());
-            audio.performClick();
-            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
+            assertTrue(audio.isChecked());
             assertNotNull(check);
             assertFalse(check.isChecked());
             check.performClick();
             assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", false));
             check.performClick();
             assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", true));
-            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
+            assertTrue(audio.isChecked());
             audio.performClick();
             assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", true));
+        }
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity activity = screen.get();
+            find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
+            CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio");
+            assertFalse(audio.isChecked());
+            audio.performClick();
+            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
         }
     }
 

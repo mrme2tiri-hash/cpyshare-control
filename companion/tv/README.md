@@ -1,4 +1,4 @@
-# cpyshare control 0.11.4 · Android audio streaming
+# cpyshare control 0.12.0 · Android audio streaming
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +8,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.11.4 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.12.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +24,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.11.4.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.12.0.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -42,7 +42,7 @@ Turn ADB Debugging off again on the sharing device for direct streaming. If the 
 
 Under each controllable source in **Audio mixer**, the icons are **Previous**, **Rewind**, **Play**, **Pause**, **Fast-forward**, **Next** and **Refresh media info**. Play and Pause send separate commands. The sharing app decides which commands it accepts. Changes affect everyone listening to that source. Refresh is available on connections that support media details.
 
-Android’s player, lock screen and headset control the first available source until you use another source’s playback controls. The compact notification offers Previous, Play or Pause, and Next. Expand it for the screen-shaped server buttons. Android and the device manufacturer decide which actions appear. When no source supports remote controls, Android controls local listening.
+Each controllable source has a separate Android media session. Look for Source 1 or Source 2 under the title. Some devices group the players or display only the most recent session. Android chooses which session receives headset controls. The compact notification offers Previous, Play or Pause, and Next. Expand it for the screen-shaped server buttons. Android and the device manufacturer decide which actions appear. When no source supports remote controls, Android controls local listening.
 
 **Pause server** silences all incoming audio here and keeps the connections open. **Resume server** returns to live sound. The top row in Audio streaming does the same. **Stop server** ends listening and requests a pause on connected sources if **Extra → Pause source on Stop** is enabled. Turn that setting off to leave playback running.
 
@@ -74,7 +74,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.11.4 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.12.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -126,8 +126,10 @@ Playback controls work during playback. These settings persist on this receiver 
 | Send, per listener | Writes taking over 25 ms and frames discarded when that listener’s outgoing queue filled. |
 | Reads, per source | Intervals over 25 ms between received blocks, maximum gap, current queue depth and frames lost to local queue overflow. These numbers include sender stalls and scheduling delays. They do not measure Wi-Fi packet loss. |
 | In / Played | Input and playback-head rates over about two seconds. Expect roughly 48,000 frames/s during steady playback. Waiting for data means no recent reads. Silent samples means very quiet audio is still arriving. |
-| Queue / Target / Output | Current input reserve, adaptive refill target and configured Android output size. These do not measure total latency. |
-| Underruns / Refills | Recent Android underruns and refills since opening this output. Rate adjustment shows the requested correction in Hz. |
+| Queue / Target / Output | Current input reserve, adaptive refill target and estimated audio waiting in Android’s output. **Est. local delay** adds the input reserve and pending output. Capture, network and speaker delays are additional. |
+| Underruns / Refills | How often Android ran out of audio and how often the listener rebuilt its reserve. Compare the recent sample with the session totals for this source. |
+
+**Last 2 s** covers the most recent sample. **Session** shows elapsed time and totals since the source connected. Pause, Restart and Sync now preserve these totals. Reconnecting starts a new session. **Dropped frames** counts the oldest frames discarded when the one-second queue overflowed. The quiet count includes blocks with no sample above about −60 dBFS. Intentional clears during a pause or sync do not count as overflow.
 
 During playback choose **Show diagnostics** to view the counters. The app keeps counters in memory. It does not record clips. Clean sharing device speakers can coexist with distorted playback capture. If only Prime Video crackles and timing counters stay steady, try an available stereo audio track. Neither a channel difference nor a high jump count proves the cause.
 
@@ -197,13 +199,17 @@ Adjust media volume on each device separately. Some devices also scale captured 
 
 ## ADB audio on the listening device
 
+**Direct TCP audio** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. If the TCP audio connection fails, cpyshare tries ADB with the same codec. To opt out, turn off **Extra → Direct TCP audio** and reconnect. Existing choices are preserved. **TCP media server** remains a separate experiment for media details and controls.
+
+On direct ADB sources, including those using TCP audio, the adaptive buffer target decreases by 8 ms after each ten seconds of stable playback. Long gaps, starvation and refilling postpone the next decrease. Cinema keeps its fixed target.
+
 Each new direct ADB setup starts with **Opus** (192 kbps). Select **PCM** manually for lossless audio. Reconnecting an existing stream keeps its current codec. Opus needs a compatible encoder on the sharing device and a decoder on the listener. For Wi-Fi, try Opus first. To switch during playback, tap **ADB codec** or the numbered source’s codec and confirm **Switch**. Only that source reconnects. Expect a short gap while capture starts again. The PC bridge and Android capture keep their existing formats.
 
 In **Extra · App preferences**, enable **Switch to PCM if Opus fails** to reconnect that source using PCM after a codec or format failure. This is off by default. PCM uses around eight times as much data. A lost connection alone does not trigger a codec switch. The separate retry option controls reconnecting after a network interruption.
 
 [Pair or authorize the sharing device](#set-up-adb-on-the-sharing-device) and choose **Listen**. The listening device uploads the bundled scrcpy 5.0.1 server and requests audio only in the selected format. It needs no PC or companion on the sharing device. The sharing device can mute its speakers. App or platform restrictions can prevent capture. Stop playback before switching methods.
 
-**Show diagnostics** reports the ADB payload rate in bytes per second, packet count and largest packet in the latest sample (about two seconds) for each direct source. The 1 MiB limit applies to a single incoming ADB message on each connection. Smaller packets are normal. A stereo PCM source needs about 192,000 bytes/s on average. Two need 384,000 bytes/s before network overhead. Opus at 192 kbps uses roughly 24,000 bytes/s per source plus framing. The playback queue and frame rate are measured after decoding.
+**Show diagnostics** identifies each source’s active transport. **TCP audio · TLS** shows payload bytes per second, read count and largest read. **ADB** shows payload bytes per second, packet count and largest packet. **TCP fallback** explains when audio reverted to ADB. The 1 MiB limit applies to a single incoming ADB message on each connection. Smaller packets are normal. A stereo PCM source needs about 192,000 bytes/s on average. Two need 384,000 bytes/s before network overhead. Opus at 192 kbps uses roughly 24,000 bytes/s per source plus framing. The playback queue and frame rate are measured after decoding.
 
 Changing playback presets keeps the direct ADB queue. If sound falls behind the picture, hold **Restart**, select the affected source if prompted and choose **Clear buffer and resume live**. This skips queued audio.
 

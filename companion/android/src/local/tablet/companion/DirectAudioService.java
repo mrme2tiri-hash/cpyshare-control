@@ -128,10 +128,9 @@ public final class DirectAudioService extends Service {
             replace(peer, 0);
             return;
         }
-        peer.arrivals = new AudioTiming();
         if (catchUp) {
             peer.startupUntil = 0;
-            peer.queue.reset();
+            peer.queue.clear();
         }
         peer.stats = "";
         peer.revision++;
@@ -208,7 +207,8 @@ public final class DirectAudioService extends Service {
             } catch (Exception unavailable) { }
         }
 
-        volatile AudioTiming arrivals = new AudioTiming();
+        final AudioTiming arrivals = new AudioTiming();
+        long sessionStart, sessionRefills, sessionUnderruns;
         volatile long slowWrites;
         volatile AudioServer server;
         volatile TcpAudio relay;
@@ -627,7 +627,7 @@ public final class DirectAudioService extends Service {
                     boolean fallback = intent.getBooleanExtra("tcpFallback", false);
                     if (fallback) peer.traffic.fallback = "stream interrupted";
                     try (Socket socket = new Socket();
-                         TcpAudio relay = !fallback && option("audioTcp", false) ? new TcpAudio(index) : null) {
+                         TcpAudio relay = !fallback && option("audioTcp", true) ? new TcpAudio(index) : null) {
                         peer.relay = relay;
                         peer.connection = socket;
                         if (!stopped && !peer.closed)
@@ -920,10 +920,15 @@ public final class DirectAudioService extends Service {
                 }
                 peer.received += data.length / LivePcm.FRAME_BYTES;
                 peer.lastRead = now;
-                if (hasSignal(data, data.length)) peer.lastAudible = now;
+                boolean audible = hasSignal(data, data.length);
+                if (audible) peer.lastAudible = now;
                 previousRead = now;
                 peer.arrivals.read(now);
-                if (!paused) peer.queue.offer(data, data.length);
+                // Serialize with the pause-time clear so an in-flight block
+                // cannot slip back into the queue after it was emptied.
+                synchronized (peer.queue) {
+                    if (!paused) peer.queue.offer(data, data.length, !audible);
+                }
             }
         } catch (IOException | RuntimeException ended) {
             if (peer.opus && !peer.closed && !stopped) {
@@ -997,6 +1002,7 @@ public final class DirectAudioService extends Service {
 
     private static final class TrackOutput implements QualityPcm.Output {
         final AudioTrack track;
+        long writtenFrames;
 
         TrackOutput(QualityPcm.Mode mode) throws IOException {
             track = SpeakerService.openTrack(48 * 120);
@@ -1004,7 +1010,9 @@ public final class DirectAudioService extends Service {
         }
 
         public int write(byte[] pcm, int offset, int bytes) {
-            return track.write(pcm, offset, bytes, AudioTrack.WRITE_NON_BLOCKING);
+            int n = track.write(pcm, offset, bytes, AudioTrack.WRITE_NON_BLOCKING);
+            if (n > 0) writtenFrames += n / LivePcm.FRAME_BYTES;
+            return n;
         }
         public void start() { track.play(); }
         public int underruns() { return track.getUnderrunCount(); }
@@ -1058,7 +1066,14 @@ public final class DirectAudioService extends Service {
                         peer.reader.start();
                         reading = true;
                     }
-                    render(peer, output, selected, epoch, revision, sync);
+                    QualityPcm player = new QualityPcm(output, selected, SystemClock.elapsedRealtime(), peer.adb != null);
+                    int initialUnderruns = output.underruns();
+                    try {
+                        render(peer, output, player, selected, epoch, revision, sync, initialUnderruns);
+                    } finally {
+                        peer.sessionRefills += player.refills();
+                        peer.sessionUnderruns += Math.max(0, output.underruns() - initialUnderruns);
+                    }
                 } catch (java.io.EOFException ended) {
                     throw ended;
                 } catch (IOException stalled) {
@@ -1087,17 +1102,19 @@ public final class DirectAudioService extends Service {
                 .getInt("periodicMinutes", 7));
     }
 
-    private void render(Peer peer, TrackOutput output, QualityPcm.Mode selected,
-                        long epoch, long revision, boolean sync) throws Exception {
+    private void render(Peer peer, TrackOutput output, QualityPcm player, QualityPcm.Mode selected,
+                        long epoch, long revision, boolean sync, int initialUnderruns) throws Exception {
         long startedAt = SystemClock.elapsedRealtime(), sampleAt = startedAt, received = peer.received, head = output.head();
         boolean directAdb = peer.adb != null;
         peer.traffic.reset();
-        QualityPcm player = new QualityPcm(output, selected, sampleAt, directAdb);
+        if (peer.sessionStart == 0) peer.sessionStart = startedAt;
+        peer.arrivals.beginWindow();
+        long lastDropped = peer.queue.droppedFrames();
         if (sync) player.enableSync();
         AudioRecovery.Startup startup = new AudioRecovery.Startup();
         AudioRecovery.Periodic periodic = new AudioRecovery.Periodic();
         int lastRefills = 0;
-        int underruns = output.underruns();
+        int underruns = initialUnderruns;
         float gain = 1f;
         while (!stopped && !paused && !peer.closed && epoch == publishedEpoch
                 && revision == peer.revision && mode == selected && sync == autoSync) {
@@ -1115,7 +1132,6 @@ public final class DirectAudioService extends Service {
             int queued = Math.round(peer.queue.depth() * 128 / 48f);
             boolean unstable = player.priming() || total != underruns || player.refills() != lastRefills
                     || peer.lastLongGap > sampleAt || peer.stopping;
-            lastRefills = player.refills();
             int minutes = periodicMinutes();
             if (peer.startupUntil > now) {
                 int target = player.targetMs();
@@ -1156,17 +1172,29 @@ public final class DirectAudioService extends Service {
             } else if (incoming > received && played == head && !player.priming()) {
                 signal = "Audio received, output stalled";
             }
+            int pending = AudioTiming.pendingMs(output.writtenFrames, played, output.track.getBufferSizeInFrames());
+            long dropped, quietDropped;
+            synchronized (peer.queue) {
+                dropped = peer.queue.droppedFrames();
+                quietDropped = peer.queue.quietDroppedFrames();
+            }
             String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + (player.priming() ? " · Buffering" : "")
-                    + " · In " + (incoming - received) * 1000 / elapsed
+                    + " · Est. local delay " + (queued + pending) + " ms"
+                    + "\nQueue " + queued + " ms · Target " + player.targetMs() + " ms · Output " + pending + " ms"
+                    + adjustment
+                    + "\nLast " + Math.round(elapsed / 1000f) + " s · " + peer.arrivals.window()
+                    + "\nIn " + (incoming - received) * 1000 / elapsed
                     + " · Played " + ((played - head) & 0xffffffffL) * 1000 / elapsed + " frames/s"
-                    + "\nQueue " + queued
-                    + " ms · Target " + player.targetMs() + " ms · Output "
-                    + Math.round(output.track.getBufferSizeInFrames() / 48f) + " ms"
-                    + "\nUnderruns " + (total - underruns) + " in " + Math.round(elapsed / 1000f)
-                    + " s · Refills " + player.refills() + adjustment
-                    + "\nReads · " + peer.arrivals.summary() + " · Lost frames " + peer.queue.droppedFrames()
+                    + "\nUnderruns " + (total - underruns) + " · Refills " + (player.refills() - lastRefills)
+                    + " · Dropped frames " + (dropped - lastDropped)
+                    + "\nSession " + AudioTiming.duration(now - peer.sessionStart) + " · " + peer.arrivals.summary()
+                    + "\nUnderruns " + (peer.sessionUnderruns + total - initialUnderruns)
+                    + " · Refills " + (peer.sessionRefills + player.refills())
+                    + " · Dropped frames " + dropped + " (" + quietDropped + " quiet)"
                     + (directAdb ? "\n" + peer.traffic.sample(elapsed) : "")
                     + (reduceClicks ? " · Samples smoothed " + player.repaired() : "");
+            lastRefills = player.refills();
+            lastDropped = dropped;
             received = incoming;
             head = played;
             sampleAt = now;

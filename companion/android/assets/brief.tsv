@@ -32,4 +32,4 @@ syncNow	If sound lags or reacts late to Play or Pause on the sharing device, cle
 media	The icons control the sharing device for everyone. Pause server silences only this listener.
 periodicSync	Checks for sustained extra delay during stable playback. It may briefly skip audio.
 mediaTcp	Try source artwork, progress and playback controls over ADB. Reconnect after changing this setting.
-audioTcp	Try a separate encrypted audio connection. Start a new ADB session. Prefer Wireless debugging for secure setup.
+audioTcp	On by default. Audio uses encrypted TCP and falls back to ADB if needed. Reconnect after changing this setting.

@@ -1,9 +1,10 @@
-# Testing cpyshare 0.12.0 · build 44
+# Testing cpyshare 0.12.0 · build 45
 
 Install the signed 0.12.0 APK on the **listener**. It uses the same package and
 certificate as 0.11.5. Android normally prevents installing a lower version
-over a newer one. Both experiments are off by default. Change the
-switches on the listener and reconnect to apply them.
+over a newer one. Direct TCP audio defaults to on. The experimental TCP media server
+defaults to off. Saved choices take precedence. Change either setting on
+the listener and reconnect to apply it.
 
 ## Two background players
 
@@ -24,7 +25,7 @@ switches on the listener and reconnect to apply them.
 
 1. For a baseline, connect over Wireless debugging with **Direct TCP audio**
    off. Note the queue, gaps and underruns under **Show diagnostics**.
-2. Enable **Audio streaming → Extra · App preferences → Direct TCP audio · Experimental**.
+2. Re-enable **Audio streaming → Extra · App preferences → Direct TCP audio**.
    Stop and reconnect to a direct ADB source. Prefer encrypted Wireless
    debugging. The temporary source helper receives the connection details
    over ADB. Legacy ADB leaves that setup unencrypted.
@@ -36,6 +37,14 @@ switches on the listener and reconnect to apply them.
    the listener, look for **ADB · TCP fallback**. An interrupted TCP stream
    may briefly pause while that source reconnects over ADB with the same codec.
    Hold **Restart** and choose **Reconnect to source** to retry TCP.
+
+5. Watch **Est. local delay**, **Last 2 s** and **Session**. Pause and resume
+   on the source, then repeat using **Pause server**. Check whether dropped
+   frames increase and how many were quiet. Compare session totals before
+   and after **Sync now**. They should persist until the source reconnects.
+6. In Quality mode, after a refill, check that the target steps down by
+   8 ms after every ten seconds of stable input until it reaches 60 ms.
+   A long read gap or an empty queue restarts the stability timer.
 
 The listener opens a temporary TLS endpoint on its private IPv4 interface.
 It accepts one connection from the sharing device’s address with a one-use

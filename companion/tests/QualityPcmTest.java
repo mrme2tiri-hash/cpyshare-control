@@ -59,6 +59,54 @@ public class QualityPcmTest {
         assertEquals(0, q.droppedFrames());
     }
 
+    @Test public void directRecoveryWaitsForTenStableSecondsAndPreservesAudio() throws Exception {
+        PcmQueue q = incoming();
+        offer(q, 120);
+        Fake out = new Fake();
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.QUALITY, 0, true);
+        player.pump(q, 0, 0, 0, false);
+        out.underruns++;
+        player.pump(q, 100, 200, 0, false);
+        assertEquals(212, player.targetMs());
+        for (int i = 1; i <= 10; i++) player.pump(q, 100 + 3*i, 0, 0, false);
+        player.pump(q, 10100, 115, 0, false);
+        player.pump(q, 20099, 0, 0, false);
+        assertEquals(212, player.targetMs());
+        player.pump(q, 20100, 0, 0, false);
+        assertEquals(204, player.targetMs());
+        for (int i = 1; i <= 24; i++) player.pump(q, 20100 + i*10000, 0, 0, false);
+        assertEquals(60, player.targetMs());
+        assertEquals(120, q.depth() + out.output.size() / BLOCK.length);
+        assertEquals(0, q.droppedFrames());
+    }
+
+    @Test public void diagnosticsSeparateWindowsAndHandleHeadWrap() {
+        AudioTiming timing = new AudioTiming();
+        timing.read(0);
+        timing.read(600);
+        assertEquals("1 gap >25 ms · max 600 ms", timing.window());
+        timing.read(620);
+        assertEquals("0 gaps >25 ms · max 20 ms", timing.window());
+        assertEquals("1 gap >25 ms · max 600 ms", timing.summary());
+        assertEquals("1:01:01", AudioTiming.duration(3661999));
+        assertEquals(10, AudioTiming.pendingMs((1L << 32) + 580, 100, 1152));
+        assertEquals(24, AudioTiming.pendingMs(2000, 0, 1152));
+        assertEquals(0, AudioTiming.pendingMs(10, 20, 1152));
+    }
+
+    @Test public void overflowCountsEvictedQuietBlocksAndIgnoresPauseOrSyncClears() {
+        PcmQueue q = new PcmQueue(1, BLOCK.length);
+        q.offer(BLOCK, BLOCK.length, true);
+        q.offer(BLOCK, BLOCK.length, false);
+        assertEquals(128, q.quietDroppedFrames());
+        q.offer(BLOCK, BLOCK.length, true);
+        q.clear();
+        assertEquals(256, q.droppedFrames());
+        assertEquals(128, q.quietDroppedFrames());
+        q.reset();
+        assertEquals(0, q.quietDroppedFrames());
+    }
+
     @Test public void primesThenAdjustsOnStarvation() throws Exception {
         for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
             Fake out = new Fake();

@@ -479,7 +479,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
         LinearLayout audioTcp = box(settings, true);
-        option(audioTcp, "Direct TCP audio · Experimental", "audioTcp", false);
+        option(audioTcp, "Direct TCP audio", "audioTcp", true);
         Help.question(this, audioTcp, "audioTcp", accent);
         LinearLayout mediaTcp = box(settings, true);
         option(mediaTcp, "TCP media server · Experimental", "mediaTcp", false);

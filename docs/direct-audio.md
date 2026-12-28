@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · Companion 0.11.4
+# Audio streaming and remembered pairing · Companion 0.12.0
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
@@ -13,7 +13,9 @@ See the [Android audio guide](../companion/tv/README.md) for Audio streaming and
 | Android → Linux → Android | [PC audio bridge](../companion/tv/README.md#pc-audio-bridge) | Authorized sharing device and Linux PC. Optionally remember one listening device until revoked. |
 | Linux → Android | **Device settings → Audio → Audio Share** | Paired companion and optional Audio Share server |
 
-The new direct stream runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.
+For direct ADB connections the listener tries **Direct TCP audio** by default. It keeps ADB connected for setup and controls. If the encrypted audio connection fails, the affected source retries over ADB with the same codec. To use ADB for audio immediately, disable **Direct TCP audio** in **Extra** and reconnect. See [testing and diagnostics](testing-0.12.0.md).
+
+Android capture runs independently of scrcpy. Leave existing playback preferences alone. To avoid hearing a second copy, stop any other audio route carrying the same source to the same speakers.
 
 ## Test direct audio
 
@@ -28,7 +30,7 @@ Each invite admits one receiver, expires after two minutes waiting, and closes a
 
 ### Two devices and media controls
 
-The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a second listener or mixing two senders. Use one fresh invite for each additional device. Only the initial connection can use a saved pairing. The sender shares one capture across independent, bounded queues. If a listener falls behind, its queue discards the oldest samples. On Android each incoming source has a separate track. The top row controls both local streams. Pause discards incoming sound until Play resumes live listening. Android’s media player controls the selected sharing device when supported. Its separate server actions control local listening. Stop follows **Pause source on Stop**. For separate source Play and Pause commands, see [Source media controls](../companion/tv/README.md#android-media-controls). A new Android capture connection needs the sender’s permission. Updated PC bridges negotiate support automatically. Whoever holds a bridge invitation may be able to control playback on the source, so keep it private.
+The [Android guide](../companion/tv/README.md#use-two-devices) covers adding a second listener or mixing two senders. Use one fresh invite for each additional device. Only the initial connection can use a saved pairing. The sender shares one capture across independent, bounded queues. If a listener falls behind, its queue discards the oldest samples. On Android each incoming source has a separate track. The top row controls both local streams. Pause discards incoming sound until Play resumes live listening. Android gets a separate player for each controllable source. Some devices group both players. Its separate server actions control local listening. Stop follows **Pause source on Stop**. For separate source Play and Pause commands, see [Source media controls](../companion/tv/README.md#android-media-controls). A new Android capture connection needs the sender’s permission. Updated PC bridges negotiate support automatically. Whoever holds a bridge invitation may be able to control playback on the source, so keep it private.
 
 Use **Synchronization → Sync now** if audio responds late to Play or Pause. **Sync once after connecting** defaults to on and can trim excess delay after a codec or speaker change. See [Reducing listening delay](../companion/tv/README.md#reducing-listening-delay).
 
@@ -38,7 +40,7 @@ Direct ADB audio can [recover from stalled input](../companion/tv/README.md#rest
 
 - Tap **Restart** on the listener to release and reopen the selected Android audio output while retaining queued audio. Hold it to clear the queue or reconnect a direct ADB source or saved PC bridge. One-time invites stay on the existing connection. They cannot be replayed. Optional retry in **Extra** allows two attempts for a lost direct ADB or saved bridge stream.
 - On the sender, **Restart** rebuilds capture for both listeners within the existing session. Linux **Restart bridge audio** restarts only that bridge’s scrcpy process. Neither action resets the system ADB server or revokes pairing.
-- All four listening modes use separate per-source queues and paced output. Silent samples keep the stream clock running. Read gaps alone no longer force a flush. If the device runs dry, the receiver refills from incoming audio. A one-second input limit bounds memory. Lost frames count overflow. The playback rate can adjust by up to 0.3% on supported devices to correct sustained drift, with a possible small pitch change.
+- All four listening modes use separate per-source queues and paced output. Silent samples keep the stream clock running. Read gaps alone no longer force a flush. If the device runs dry, the receiver refills from incoming audio. A one-second input limit bounds memory. Dropped frames count queue overflow. Quiet drops are included in that total. The playback rate can adjust by up to 0.3% on supported devices to correct sustained drift, with a possible small pitch change.
 - See [playback settings](../companion/tv/README.md#playback-on-the-listening-device) for buffer targets and [sharing device speakers](../companion/tv/README.md#sharing-device-speakers) for simultaneous listening.
 - **Extra · App preferences** controls source pause on Stop and audio interruptions. Explicit Pause still silences the listener locally. On a focus interruption or headset removal the app can also ask the active media app to pause. Android senders suppress this request while another listener is active. Play can resume interrupted media. Automatic resume after temporary focus loss is off by default. Support depends on Android and the player. Older endpoints continue to stream without remote media keys.
 

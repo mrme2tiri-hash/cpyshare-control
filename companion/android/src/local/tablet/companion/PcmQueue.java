@@ -7,13 +7,15 @@ final class PcmQueue {
     private final int[] sizes;
     private int head, count;
     private boolean closed;
-    private long dropped;
+    private long dropped, quietDropped;
+    private final boolean[] quiet;
 
     PcmQueue() { this(12, BYTES); } // 64 ms of full capture blocks
 
     PcmQueue(int limit, int bytes) {
         blocks = new byte[limit][bytes];
         sizes = new int[limit];
+        quiet = new boolean[limit];
     }
 
     synchronized long droppedFrames() { return dropped; }
@@ -21,18 +23,24 @@ final class PcmQueue {
     synchronized int depth() { return count; }
     synchronized void clear() { head = count = 0; }
 
-    synchronized void reset() { clear(); dropped = 0; }
+    synchronized long quietDroppedFrames() { return quietDropped; }
+    synchronized void reset() { clear(); dropped = quietDropped = 0; }
 
-    synchronized void offer(byte[] data, int bytes) {
+    void offer(byte[] data, int bytes) { offer(data, bytes, false); }
+
+    synchronized void offer(byte[] data, int bytes, boolean silent) {
         if (closed) return;
         if (count == blocks.length) {
-            dropped += sizes[head] / LivePcm.FRAME_BYTES;
+            int frames = sizes[head] / LivePcm.FRAME_BYTES;
+            dropped += frames;
+            if (quiet[head]) quietDropped += frames;
             head = (head + 1) % blocks.length;
             count--;
         }
         int tail = (head + count) % blocks.length;
         System.arraycopy(data, 0, blocks[tail], 0, bytes);
         sizes[tail] = bytes;
+        quiet[tail] = silent;
         count++;
         notifyAll();
     }

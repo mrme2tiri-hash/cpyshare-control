@@ -119,7 +119,10 @@ final class QualityPcm {
             // starting. Give the new reserve time to reach the output.
             warmup = mode.outputMs * 48;
             if (priming) refills++;
-        } else if (now - stableSince >= 20000 && !priming) {
+        } else if (directAdb && (gapMs >= 80 || count > underruns || priming || warmup > 0 || depth == 0)) {
+            // Keep the reserve while delivery is uneven or the track is refilling.
+            stableSince = now;
+        } else if (now - stableSince >= (directAdb ? 10000 : 20000) && !priming) {
             target = Math.max(mode.minMs, target - 8);
             stableSince = now;
         }
