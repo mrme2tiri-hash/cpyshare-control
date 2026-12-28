@@ -42,7 +42,7 @@ Turn ADB Debugging off again on the sharing device for direct streaming. If the 
 
 Under each controllable source in **Audio mixer**, the icons are **Previous**, **Rewind**, **Play**, **Pause**, **Fast-forward**, **Next** and **Refresh media info**. Play and Pause send separate commands. The sharing app decides which commands it accepts. Changes affect everyone listening to that source. Refresh is available on connections that support media details.
 
-Each controllable source has a separate Android media session. Look for Source 1 or Source 2 under the title. Some devices group the players or display only the most recent session. Android chooses which session receives headset controls. The compact notification offers Previous, Play or Pause, and Next. Expand it for the screen-shaped server buttons. Android and the device manufacturer decide which actions appear. When no source supports remote controls, Android controls local listening.
+With two controllable sources, tap the opposing arrows in Android’s media player to switch the artwork, progress and controls between sources. Both streams keep playing. The other appears in a separate notification with its own artwork and controls. Allow notifications, pull down the notification shade and expand the other source to use Previous, Play or Pause, and Next. Tap its title to swap which source uses the full player without interrupting playback. Expand the media player for the screen-shaped server buttons. On devices with five slots, the switch may take the place of Stop. Use **Stop both** in the app if needed. Android and the device manufacturer decide which actions appear. When no source supports remote controls, Android controls local listening.
 
 **Pause server** silences all incoming audio here and keeps the connections open. **Resume server** returns to live sound. The top row in Audio streaming does the same. **Stop server** ends listening and requests a pause on connected sources if **Extra → Pause source on Stop** is enabled. Turn that setting off to leave playback running.
 
@@ -199,7 +199,7 @@ Adjust media volume on each device separately. Some devices also scale captured 
 
 ## ADB audio on the listening device
 
-**Direct TCP audio** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. If the TCP audio connection fails, cpyshare tries ADB with the same codec. To opt out, turn off **Extra → Direct TCP audio** and reconnect. Existing choices are preserved. **TCP media server** remains a separate experiment for media details and controls.
+**Direct TCP audio** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. The separate **Switch to ADB if TCP audio fails** option is off by default. Enable it to allow a fallback during setup or after an interruption. Only the affected source changes transport and its codec stays the same. With fallback disabled, automatic retries use TCP. To opt out, turn off **Extra → Direct TCP audio** and reconnect. Existing choices are preserved. **TCP media server** remains a separate experiment for media details and controls.
 
 On direct ADB sources, including those using TCP audio, the adaptive buffer target decreases by 8 ms after each ten seconds of stable playback. Long gaps, starvation and refilling postpone the next decrease. Cinema keeps its fixed target.
 

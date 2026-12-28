@@ -28,6 +28,10 @@ public class UnifiedTest {
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
             CheckBox check = (CheckBox)find(activity.getWindow().getDecorView(), "TCP media server · Experimental");
             CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio");
+            CheckBox fallback = (CheckBox)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
+            assertFalse(fallback.isChecked());
+            fallback.performClick();
+            assertTrue(TcpAudio.allowFallback(activity));
             assertNotNull(audio);
             assertTrue(audio.isChecked());
             assertNotNull(check);
@@ -45,6 +49,10 @@ public class UnifiedTest {
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
             CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio");
             assertFalse(audio.isChecked());
+            CheckBox fallback = (CheckBox)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
+            assertTrue(fallback.isChecked());
+            fallback.performClick();
+            assertFalse(TcpAudio.allowFallback(activity));
             audio.performClick();
             assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("audioTcp", false));
         }

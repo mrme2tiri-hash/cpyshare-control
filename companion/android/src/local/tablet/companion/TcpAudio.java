@@ -17,6 +17,16 @@ final class TcpAudio implements Closeable {
     private AdbStream process;
     private Socket tls;
 
+    static boolean allowFallback(Context context) {
+        return context.getSharedPreferences("direct", Context.MODE_PRIVATE).getBoolean("adbFallback", false);
+    }
+
+    static final class Unavailable extends IOException {
+        Unavailable(Exception cause) {
+            super("TCP audio could not connect. Retry or turn off Direct TCP audio in Extra to use ADB.", cause);
+        }
+    }
+
     TcpAudio(int slot) { this.slot = slot; }
 
     void connect(Context context, AdbConnection adb, Socket control, String id) throws Exception {

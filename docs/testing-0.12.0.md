@@ -1,4 +1,4 @@
-# Testing cpyshare 0.12.0 · build 45
+# Testing cpyshare 0.12.0 · build 46
 
 Install the signed 0.12.0 APK on the **listener**. It uses the same package and
 certificate as 0.11.5. Android normally prevents installing a lower version
@@ -6,20 +6,23 @@ over a newer one. Direct TCP audio defaults to on. The experimental TCP media se
 defaults to off. Saved choices take precedence. Change either setting on
 the listener and reconnect to apply it.
 
-## Two background players
+## Background controls for two sources
 
-1. Connect a source with media controls and choose **Add second source**.
-   Play different tracks. Open Android’s media panel and try the lock screen.
-   Each controllable source gets a separate media session and notification.
-   Check the source number under each title. Some Android versions group
-   players from the same app or show only the most recent session.
-2. Pause one source and skip a track on the other. Check the actual source
-   devices. Each should respond only to its own controls.
-3. **Pause server** on either card should silence both streams on the listener
-   while the source apps keep playing. Resume the server from the other card.
-   **Stop server** ends both streams and respects **Pause source on Stop**.
-4. Disconnect the first device. The remaining card should still control the
-   second device. Add another source and verify both again.
+1. Allow notifications on the listener. Connect one controllable source and
+   choose **Add second source**. Play different tracks and compare the mixer
+   with the system player and the separate notification in the shade.
+2. Expand the other source’s notification. Pause it and skip a track on the
+   full player. Verify that only the intended device responds each time.
+3. Tap the opposing arrows in the full media card. Verify that the source
+   number, title, artwork, elapsed time and controls switch together. Both
+   streams should keep their original playback state. Switch back, then
+   repeat by tapping the other notification’s title.
+4. **Pause server** in the full player should silence both streams on the
+   listener while the source apps keep playing. If Android hides Stop to
+   make room for the switch, use **Stop both** in the app. It respects
+   **Pause source on Stop**.
+5. Disconnect the full player’s source. The remaining source should take
+   over that player, and the extra notification should disappear.
 
 ## Direct TCP audio
 
@@ -33,11 +36,12 @@ the listener and reconnect to apply it.
    describes the independent metadata connection. Try Opus, then manually
    select PCM. Compare with the baseline using the same mode, source and Wi-Fi.
    Check for delay after ten minutes, stuttering and what happens after a pause.
-4. Try two sources. Each uses its own connection. If the source cannot reach
-   the listener, look for **ADB · TCP fallback**. An interrupted TCP stream
-   may briefly pause while that source reconnects over ADB with the same codec.
-   Hold **Restart** and choose **Reconnect to source** to retry TCP.
-
+4. With **Switch to ADB if TCP audio fails** off (the default), a failed
+   TCP connection should retry TCP if recovery is enabled or report a
+   connection error. It should never silently start ADB audio. Enable the
+   switch and repeat. Check for **ADB · TCP fallback** on the affected
+   source and the same codec. Hold **Restart** and choose **Reconnect to
+   source** to retry TCP.
 5. Watch **Est. local delay**, **Last 2 s** and **Session**. Pause and resume
    on the source, then repeat using **Pause server**. Check whether dropped
    frames increase and how many were quiet. Compare session totals before

@@ -34,7 +34,7 @@ public final class DirectAudioService extends Service {
     static volatile int occupied, ready;
     static volatile String notice = "";
     private DirectPlayer player;
-    private DirectPlayer secondPlayer;
+    private Mix secondary;
     private static final int SECOND_NOTICE = 3;
     private final java.util.concurrent.ScheduledExecutorService metadata =
             new java.util.concurrent.ScheduledThreadPoolExecutor(1, new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
@@ -303,58 +303,54 @@ public final class DirectAudioService extends Service {
     }
 
     private void closeSecond() {
-        if (secondPlayer == null) return;
-        secondPlayer.release();
-        secondPlayer = null;
+        if (secondary == null) return;
+        secondary = null;
         getSystemService(NotificationManager.class).cancel(SECOND_NOTICE);
     }
 
+    void selectSource(Mix mix) {
+        if (mix != null && mix == secondary && controllable(mix.slot) == mix) announce(mix);
+    }
+
     private void announce() {
+        announce(player == null ? null : player.source());
+    }
+
+    // Some system players resolve both MediaStyle cards to the same session
+    // by package. Keep just one session, and use direct notification actions
+    // for the other source. Tapping that notification promotes it.
+    private void announce(Mix preferred) {
         if (stopped) return;
         NotificationManager notices = getSystemService(NotificationManager.class);
         if (player != null) {
             Mix first = controllable(0), second = controllable(1);
-            // Keep each session on the same source, including when slot 0
-            // reconnects while slot 1 is still playing.
-            if (first == null || (second != null && player.source() == second)) {
+            if (first == null || (second != null && preferred == second)) {
                 Mix swap = first;
                 first = second;
                 second = swap;
             }
-            if (player.source() != null && player.source() != first) {
+            if (player.source() != null && player.source() != first && player.source() != second) {
+                // Keep the system card in place on swaps. Retire a disconnected session.
                 player.release();
-                if (secondPlayer != null && secondPlayer.source() == first) {
-                    player = secondPlayer;
-                    secondPlayer = null;
-                    notices.cancel(SECOND_NOTICE);
-                } else {
-                    player = new DirectPlayer(this);
-                }
+                player = new DirectPlayer(this);
             }
-            if (secondPlayer != null && secondPlayer.source() != second) closeSecond();
-            if (second != null) {
-                if (secondPlayer == null)
-                    secondPlayer = new DirectPlayer(this, "Direct audio " + second.id);
-                secondPlayer.publish(second, paused, true);
-                notices.notify(SECOND_NOTICE, secondPlayer.notification(paused, status));
-            }
-            player.publish(first, paused, second != null);
+            if (second == null) closeSecond();
+            else secondary = second;
+            player.publish(first, paused, second);
+            if (second != null) notices.notify(SECOND_NOTICE, player.otherNotification(second));
         }
         notices.notify(2, notification(status));
     }
 
-    // Metadata can arrive once a second per source. Avoid republishing the
-    // other card and its artwork, which can also reorder the system players.
     private void updatePlayer(Mix mix) {
-        if (secondPlayer == null) {
-            announce();
-            return;
-        }
-        DirectPlayer target = secondPlayer.source() == mix ? secondPlayer : player;
-        if (target.source() != mix) return;
-        target.publish(mix, paused, true);
-        getSystemService(NotificationManager.class).notify(target == player ? 2 : SECOND_NOTICE,
-                target.notification(paused, status));
+        if (player == null) return;
+        NotificationManager notices = getSystemService(NotificationManager.class);
+        if (mix == secondary) {
+            notices.notify(SECOND_NOTICE, player.otherNotification(mix));
+        } else if (mix == player.source()) {
+            player.publish(mix, paused, secondary);
+            notices.notify(2, notification(status));
+        } else announce();
     }
 
     void sourceKey(Mix mix, int key) {
@@ -462,8 +458,11 @@ public final class DirectAudioService extends Service {
             int index = intent.getIntExtra("slot", -1);
             Peer peer = index >= 0 && index < slots.length ? slots[index] : null;
             if (!active) stopSelf();
-            else if (peer != null && peer.mix.id == intent.getIntExtra("source", -1))
-                sourceKey(peer.mix, intent.getIntExtra("key", 0));
+            else if (peer != null && peer.mix.id == intent.getIntExtra("source", -1)) {
+                if ("source.select".equals(action)) {
+                    selectSource(peer.mix);
+                } else sourceKey(peer.mix, intent.getIntExtra("key", 0));
+            }
             return START_NOT_STICKY;
         }
         if ("route".equals(action)) {
@@ -624,7 +623,7 @@ public final class DirectAudioService extends Service {
                 AudioInvite saved = reconnect ? AudioPair.load(this, send) : null;
                 if (send) sendAudio(peer, minutes, saved);
                 else if (tv != null) {
-                    boolean fallback = intent.getBooleanExtra("tcpFallback", false);
+                    boolean fallback = intent.getBooleanExtra("tcpFallback", false) && TcpAudio.allowFallback(this);
                     if (fallback) peer.traffic.fallback = "stream interrupted";
                     try (Socket socket = new Socket();
                          TcpAudio relay = !fallback && option("audioTcp", true) ? new TcpAudio(index) : null) {
@@ -645,6 +644,8 @@ public final class DirectAudioService extends Service {
                     if (code.minutes != minutes) throw new IOException("Unexpected pairing request");
                     receiveAudio(peer, code, reconnect, intent.getBooleanExtra("pcSpeakers", false), duplicate);
                 }
+            } catch (TcpAudio.Unavailable unable) {
+                result = unable.getMessage();
             } catch (LocalAdb.UnsupportedSpeakers unsupported) {
                 result = unsupported.getMessage();
             } catch (SocketTimeoutException timeout) {
@@ -668,7 +669,7 @@ public final class DirectAudioService extends Service {
 
     private boolean fallbackTcp(Peer peer) {
         if (!peer.traffic.tcp || peer.retry == null || peer.closed || peer.stopping || stopped
-                || peer.codecFailure) return false;
+                || peer.codecFailure || !TcpAudio.allowFallback(this)) return false;
         peer.retry = new Intent(peer.retry).putExtra("tcpFallback", true);
         replace(peer, 0);
         notice = "TCP audio interrupted. Reconnecting source " + (peer.index + 1) + " over ADB…";
@@ -691,6 +692,8 @@ public final class DirectAudioService extends Service {
             replace(peer, peer.attempts + 1);
             return;
         }
+        if (!message.isEmpty() && peer.traffic.tcp && !peer.codecFailure && !TcpAudio.allowFallback(this))
+            message = "TCP audio interrupted. Retry or turn off Direct TCP audio in Extra to use ADB.";
         if (!peer.connected) invitation = "";
         slots[peer.index] = null;
         mixes[peer.index] = null;

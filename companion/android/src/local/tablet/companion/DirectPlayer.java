@@ -18,21 +18,17 @@ final class DirectPlayer {
     private final DirectAudioService owner;
     private final MediaSession session;
     private final PendingIntent open;
-    private DirectAudioService.Mix source;
+    private DirectAudioService.Mix source, other;
     private String title, artist;
     private boolean released;
 
     DirectAudioService.Mix source() { return source; }
 
     DirectPlayer(DirectAudioService service) {
-        this(service, "Direct audio");
-    }
-
-    DirectPlayer(DirectAudioService service, String tag) {
         owner = service;
         open = PendingIntent.getActivity(service, 2, new Intent(service, DirectAudioActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
-        session = new MediaSession(service, tag);
+        session = new MediaSession(service, "Direct audio");
         session.setSessionActivity(open);
         session.setCallback(new MediaSession.Callback() {
             @Override public void onPlay() {
@@ -50,7 +46,8 @@ final class DirectPlayer {
             @Override public void onStop() { if (!released) owner.stopServer(); }
             @Override public void onCustomAction(String action, Bundle extras) {
                 if (released) return;
-                if (STOP.equals(action)) onStop();
+                if (other != null && switchAction().equals(action)) owner.selectSource(other);
+                else if (STOP.equals(action)) onStop();
                 else if (PAUSE.equals(action) || RESUME.equals(action)) owner.pauseServer(PAUSE.equals(action));
             }
         });
@@ -64,11 +61,18 @@ final class DirectPlayer {
     }
 
     void publish(DirectAudioService.Mix mix, boolean paused) {
-        publish(mix, paused, false);
+        publish(mix, paused, null);
     }
 
-    void publish(DirectAudioService.Mix mix, boolean paused, boolean dual) {
+    // Name the destination explicitly so a delayed duplicate command cannot
+    // flip back or target a new device that has taken the same slot.
+    private String switchAction() { return "focus." + other.id; }
+    private String switchLabel() { return "Switch to source " + (other.slot + 1); }
+    private int switchIcon() { return serverIcon("switch", android.R.drawable.ic_menu_rotate); }
+
+    void publish(DirectAudioService.Mix mix, boolean paused, DirectAudioService.Mix alternate) {
         source = mix;
+        other = alternate;
         NowPlaying info = mix == null ? null : mix.info;
         String label = mix == null ? "Direct audio" : "Source " + (mix.slot + 1);
         title = info != null && !info.title.isEmpty() ? info.title
@@ -79,7 +83,7 @@ final class DirectPlayer {
             artist = info.artist.isEmpty() ? info.label : info.artist + " · " + info.label;
         // Some Android players hide notification subtext, so identify both
         // sessions in the metadata as well, even for identical tracks.
-        if (dual) artist = label + " · " + artist;
+        if (other != null) artist = label + " · " + artist;
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
@@ -98,6 +102,8 @@ final class DirectPlayer {
         PlaybackState.Builder playback = new PlaybackState.Builder().setActions(actions)
                 .setState(state, info == null ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : info.currentPosition(),
                         state != PlaybackState.STATE_PLAYING ? 0f : info == null ? 1f : info.speed);
+        // Android 13+ usually shows only two custom actions beside transport.
+        if (other != null) playback.addCustomAction(switchAction(), switchLabel(), switchIcon());
         if (mix != null) playback.addCustomAction(paused ? RESUME : PAUSE,
                 paused ? "Resume server" : "Pause server",
                 paused ? serverIcon("play", PLAY) : serverIcon("pause", HOLD));
@@ -106,16 +112,41 @@ final class DirectPlayer {
         session.setPlaybackState(playback.build());
     }
 
-    private Notification.Action button(int icon, String label, String action) {
+    private PendingIntent command(DirectAudioService.Mix mix, String action) {
         Intent intent = new Intent(owner, DirectAudioService.class).setAction(action);
-        int request = 2;
-        if (action.startsWith("source.")) {
-            request = source.id;
-            intent.putExtra("slot", source.slot).putExtra("source", source.id)
-                    .putExtra("key", (int)action.charAt(action.length() - 1));
+        if (mix != null) {
+            intent.putExtra("slot", mix.slot).putExtra("source", mix.id);
+            if (!"source.select".equals(action)) intent.putExtra("key", (int)action.charAt(action.length() - 1));
         }
-        PendingIntent command = PendingIntent.getService(owner, request, intent, PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Action.Builder(Icon.createWithResource(owner, icon), label, command).build();
+        return PendingIntent.getService(owner, mix == null ? 2 : mix.id, intent, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification.Action button(int icon, String label, String action) {
+        return new Notification.Action.Builder(Icon.createWithResource(owner, icon), label, command(null, action)).build();
+    }
+
+    private void addTransport(Notification.Builder n, DirectAudioService.Mix mix) {
+        if (mix.info != null && mix.info.art != null) n.setLargeIcon(mix.info.art);
+        n.addAction(new Notification.Action.Builder(Icon.createWithResource(owner, PREVIOUS),
+                    "Previous", command(mix, "source.b")).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(owner, mix.sourcePaused ? PLAY : HOLD),
+                    mix.sourcePaused ? "Play source" : "Pause source", command(mix, mix.sourcePaused ? "source.p" : "source.s")).build())
+                .addAction(new Notification.Action.Builder(Icon.createWithResource(owner, NEXT),
+                    "Next", command(mix, "source.n")).build());
+    }
+
+    Notification otherNotification(DirectAudioService.Mix mix) {
+        NowPlaying info = mix.info;
+        String label = "Source " + (mix.slot + 1);
+        String track = info == null || info.title.isEmpty() ? "Sharing device" : info.title;
+        String by = info == null ? "" : info.artist.isEmpty() ? info.label : info.artist;
+        Notification.Builder n = new Notification.Builder(owner, DirectAudioService.CHANNEL)
+                .setSmallIcon(mix.sourcePaused ? HOLD : PLAY).setOnlyAlertOnce(true).setOngoing(true)
+                .setShowWhen(false).setContentTitle(label + " · " + track)
+                .setContentText(by.isEmpty() ? (mix.sourcePaused ? "Paused" : "Playing") : by)
+                .setSubText("Tap to switch player").setContentIntent(command(mix, "source.select"));
+        addTransport(n, mix);
+        return n.build();
     }
 
     Notification notification(boolean paused, String text) {
@@ -129,16 +160,14 @@ final class DirectPlayer {
                     .addAction(button(END, "Stop audio", "stop"));
             style.setShowActionsInCompactView(0, 1);
         } else {
-            if (source.info != null && source.info.art != null) n.setLargeIcon(source.info.art);
-            n.setContentText(artist).setSubText("Source " + (source.slot + 1) + (paused ? " · Server paused" : " · Server on"))
-                    .addAction(button(PREVIOUS, "Previous on source", "source.b"))
-                    .addAction(source.sourcePaused ? button(PLAY, "Play source", "source.p")
-                            : button(HOLD, "Pause source", "source.s"))
-                    .addAction(button(NEXT, "Next on source", "source.n"))
-                    .addAction(paused ? button(serverIcon("play", PLAY), "Resume server", RESUME)
-                            : button(serverIcon("pause", HOLD), "Pause server", PAUSE))
-                    .addAction(button(serverIcon("stop", END), "Stop server", STOP));
-            style.setShowActionsInCompactView(0, 1, 2);
+            addTransport(n, source);
+            n.setContentText(artist).setSubText("Source " + (source.slot + 1) + (paused ? " · Server paused" : " · Server on"));
+            if (other != null) n.addAction(new Notification.Action.Builder(Icon.createWithResource(owner, switchIcon()),
+                    switchLabel(), command(other, "source.select")).build());
+            n.addAction(paused ? button(serverIcon("play", PLAY), "Resume server", RESUME)
+                    : button(serverIcon("pause", HOLD), "Pause server", PAUSE));
+            if (other == null) n.addAction(button(serverIcon("stop", END), "Stop server", STOP));
+            style.setShowActionsInCompactView(other == null ? 0 : 3, 1, 2);
         }
         return n.setStyle(style).build();
     }

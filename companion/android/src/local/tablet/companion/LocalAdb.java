@@ -210,6 +210,7 @@ final class LocalAdb {
                 } catch (Exception failed) {
                     relay.close();
                     if (socket.isClosed() || failed instanceof InterruptedException) throw failed;
+                    if (!TcpAudio.allowFallback(c)) throw new TcpAudio.Unavailable(failed);
                     traffic.fallback = failed instanceof SocketTimeoutException
                             ? "source could not reach listener" : failed.getClass().getSimpleName();
                 }
