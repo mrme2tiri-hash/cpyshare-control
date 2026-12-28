@@ -48,12 +48,12 @@ final class AppDialog extends AlertDialog.Builder {
         GradientDrawable ring = surface(root, Color.TRANSPARENT, 12);
         ring.setStroke(dp(root, 3), dark ? Color.WHITE : 0xff091d35);
         GradientDrawable edge = surface(root, Color.TRANSPARENT, 12);
-        edge.setStroke(dp(root, 5), dark ? 0xff091d35 : Color.WHITE);
+        edge.setStroke(dp(root, 5), dark ? (Palette.blue(root.getContext()) ? 0xff091d35 : Color.BLACK) : Color.WHITE);
         LayerDrawable outline = new LayerDrawable(new Drawable[]{edge, ring});
         StateListDrawable states = new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_enabled, android.R.attr.state_focused}, outline);
         if (root instanceof ListView) {
-            GradientDrawable selection = surface(root, dark ? 0xff365579 : 0xffc7e1ff, 10);
+            GradientDrawable selection = surface(root, dark ? (Palette.blue(root.getContext()) ? 0xff365579 : 0xff444444) : 0xffc7e1ff, 10);
             selection.setStroke(dp(root, 3), dark ? Color.WHITE : 0xff091d35);
             ((ListView)root).setSelector(selection);
         } else {
@@ -89,7 +89,7 @@ final class AppDialog extends AlertDialog.Builder {
                 text.setPadding(dp(row, 14), dp(row, 10), dp(row, 14), dp(row, 10));
                 text.setTextColor(ink);
                 StateListDrawable bg = new StateListDrawable();
-                GradientDrawable highlight = surface(row, dark ? 0xff365579 : 0xffc7e1ff, 12);
+                GradientDrawable highlight = surface(row, accent == Color.WHITE ? 0xff444444 : dark ? 0xff365579 : 0xffc7e1ff, 12);
                 highlight.setStroke(dp(row, 2), accent);
                 bg.addState(new int[]{android.R.attr.state_selected}, highlight);
                 bg.addState(new int[]{android.R.attr.state_pressed}, highlight);
@@ -147,7 +147,7 @@ final class AppDialog extends AlertDialog.Builder {
             text.setMinHeight(dp(view, 48));
             text.setStateListAnimator(null);
             text.setBackgroundTintList(null);
-            text.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3386beff),
+            text.setBackground(new RippleDrawable(ColorStateList.valueOf(accent == Color.WHITE ? 0x33ffffff : 0x3386beff),
                     surface(view, primary ? accent : secondary ? Color.TRANSPARENT : fill, view instanceof Button ? 24 : 12), null));
             text.setPadding(dp(view, 12), dp(view, 8), dp(view, 12), dp(view, 8));
             if (!primary && !secondary && view.getLayoutParams() instanceof LinearLayout.LayoutParams) {

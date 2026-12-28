@@ -65,7 +65,7 @@ public final class DirectAudioActivity extends Activity {
             button.setContentDescription(title + " · Source " + (slot + 1));
             button.setTooltipText(title);
             button.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x5586beff), shape(fill, 10), null));
+                    android.content.res.ColorStateList.valueOf(accent == 0xffffffff ? 0x55ffffff : 0x5586beff), shape(fill, 10), null));
             button.setOnClickListener(v -> sendKey(key));
             AppDialog.navigation(button, dark);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
@@ -311,10 +311,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     @Override public void onCreate(Bundle bundle) {
-        int theme = getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
-        dark = theme == 2 || (theme == 0 && (isTV(this) ||
-                (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES));
+        dark = Palette.dark(this);
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         colors = new Palette(this, dark);
         accent = colors.accent;
@@ -432,44 +429,35 @@ public final class DirectAudioActivity extends Activity {
                 settings.setVisibility(settings.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         extras.addView(settings, -1, -2);
         settings.setVisibility(View.GONE);
+        button(extras, Palette.label(this), false, v -> Palette.choose(this, () -> false));
         Switch first = colors.toggle(this);
         first.setText("Open Audio streaming at launch");
         first.setTextColor(ink);
         first.setChecked(audioFirst(this));
         first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
-        settings.addView(first, -1, -2);
+        switchRow(settings, first, null);
         text(settings, "When off, the app opens Mirroring.", 14, muted);
         group(settings, "Audio processing");
         Switch clicks = colors.toggle(this);
         clicks.setText("Reduce crackling");
         clicks.setTextColor(ink);
-        clicks.setMinHeight(dp(48));
         clicks.setChecked(prefs.getBoolean("clicks", false));
         clicks.setOnCheckedChangeListener((v, on) -> {
             prefs.edit().putBoolean("clicks", on).apply();
             DirectAudioService.reduceClicks = on;
         });
-        LinearLayout clicksRow = box(settings, true);
-        clicksRow.addView(clicks, new LinearLayout.LayoutParams(0, -2, 1));
-        Help.question(this, clicksRow, "clicks", accent);
-        LinearLayout syncRow = box(settings, true);
+        switchRow(settings, clicks, "clicks");
         Switch sync = colors.toggle(this);
         sync.setText("Automatic synchronization");
         sync.setTextColor(ink);
-        sync.setMinHeight(dp(48));
         sync.setChecked(prefs.getBoolean("autoSync", true));
         sync.setOnCheckedChangeListener((v, on) -> {
             prefs.edit().putBoolean("autoSync", on).apply();
             DirectAudioService.autoSync = on;
         });
-        syncRow.addView(sync, new LinearLayout.LayoutParams(0, -2, 1));
-        Help.question(this, syncRow, "sync", accent);
-        LinearLayout startup = box(settings, true);
-        option(startup, "Sync once after connecting", "startupSync", true);
-        Help.question(this, startup, "startupSync", accent);
-        LinearLayout periodic = box(settings, true);
-        option(periodic, "Periodic synchronization", "periodicSync", true);
-        Help.question(this, periodic, "periodicSync", accent);
+        switchRow(settings, sync, "sync");
+        option(settings, "Sync once after connecting", "startupSync", true, "startupSync");
+        option(settings, "Periodic synchronization", "periodicSync", true, "periodicSync");
         int[] intervals = AudioRecovery.Periodic.MINUTES;
         String[] times = new String[intervals.length];
         for (int i = 0; i < times.length; i++) times[i] = intervals[i] + " minutes";
@@ -485,15 +473,11 @@ public final class DirectAudioActivity extends Activity {
                     }).setNegativeButton("Cancel", null).show();
         });
         group(settings, "Audio transport");
-        LinearLayout audioTcp = box(settings, true);
-        option(audioTcp, "Direct TCP audio", "audioTcp", true);
-        Help.question(this, audioTcp, "audioTcp", accent);
+        option(settings, "Direct TCP audio", "audioTcp", true, "audioTcp");
         option(settings, "Switch to ADB if TCP audio fails", "adbFallback", false);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
         group(settings, "Media controls");
-        LinearLayout mediaTcp = box(settings, true);
-        option(mediaTcp, "Direct media controls", "mediaTcp", true);
-        Help.question(this, mediaTcp, "mediaTcp", accent);
+        option(settings, "Direct media controls", "mediaTcp", true, "mediaTcp");
         option(settings, "Use paired Wireless debugging for Android capture media info", "captureAdbInfo", true);
         option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
         option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
@@ -510,7 +494,7 @@ public final class DirectAudioActivity extends Activity {
         awake.setTextColor(ink);
         awake.setChecked(prefs.getBoolean("awake", false));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
-        settings.addView(awake, -1, -2);
+        switchRow(settings, awake, null);
         button(extras, "FAQ & Help", false, v -> Help.faq(this));
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
@@ -653,6 +637,11 @@ public final class DirectAudioActivity extends Activity {
         text(connect, "Scan or paste an invite from a device or PC bridge.", 14, muted);
         LinearLayout input = box(connect, true);
         invitation = new EditText(this);
+        if (accent == 0xffffffff) {
+            invitation.setTextColor(ink);
+            invitation.setHintTextColor(muted);
+            invitation.setBackgroundTintList(android.content.res.ColorStateList.valueOf(accent));
+        }
         invitation.setHint("Paste the sender’s invite");
         invitation.setTextSize(16);
         invitation.setSingleLine(true);
@@ -775,16 +764,29 @@ public final class DirectAudioActivity extends Activity {
                 }).setNegativeButton("Cancel", null).show();
     }
 
+    private void switchRow(LinearLayout parent, Switch control, String help) {
+        LinearLayout row = box(null, true);
+        row.setBackground(shape(fill, 12));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(6);
+        parent.addView(row, params);
+        // Keep the entire row tappable when there is no separate help action.
+        control.setPaddingRelative(dp(12), dp(8), help == null ? dp(48) : 0, dp(8));
+        control.setMinHeight(dp(56));
+        row.addView(control, new LinearLayout.LayoutParams(0, -2, 1));
+        if (help != null) Help.question(this, row, help, accent);
+    }
+
     private void option(LinearLayout parent, String label, String key, boolean fallback) {
+        option(parent, label, key, fallback, null);
+    }
+
+    private void option(LinearLayout parent, String label, String key, boolean fallback, String help) {
         Switch check = colors.toggle(this);
         check.setText(label);
-        check.setTextColor(ink);
         check.setChecked(prefs.getBoolean(key, fallback));
-        check.setMinHeight(dp(48));
         check.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(key, on).apply());
-        if (parent.getOrientation() == LinearLayout.HORIZONTAL)
-            parent.addView(check, new LinearLayout.LayoutParams(0, -2, 1));
-        else parent.addView(check, -1, -2);
+        switchRow(parent, check, help);
     }
 
     private void restart(boolean details) {

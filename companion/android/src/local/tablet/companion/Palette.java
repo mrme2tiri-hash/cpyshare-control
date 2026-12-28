@@ -1,6 +1,9 @@
 package local.tablet.companion;
 
+import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.StateListDrawable;
@@ -19,6 +22,40 @@ final class Palette {
         return Build.VERSION.SDK_INT >= 31 && !blue(c);
     }
 
+    static int choice(Context c) {
+        int value = c.getSharedPreferences("appearance", 0).getInt("theme", 0);
+        return value == 1 || value == 2 ? value : 0;
+    }
+
+    static boolean dark(Context c) {
+        int mode = choice(c);
+        return mode == 2 || (mode == 0 && (c.getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
+    }
+
+    private static String[] themes(Context c) {
+        return new String[]{"Follow system", "Light", blue(c) ? "Blue Dark" : "AMOLED Dark"};
+    }
+
+    static String label(Context c) {
+        return "Theme · " + themes(c)[choice(c)];
+    }
+
+    static AlertDialog choose(Activity activity, java.util.function.BooleanSupplier busy) {
+        boolean classic = blue(activity);
+        return new AppDialog(activity).setTitle("Appearance")
+                .setSingleChoiceItems(themes(activity), choice(activity), (d, index) -> {
+                    d.dismiss();
+                    if (index == choice(activity) || busy.getAsBoolean()) return;
+                    activity.getSharedPreferences("appearance", 0).edit().putInt("theme", index).apply();
+                    activity.recreate();
+                }).setNeutralButton(classic ? "Use default palette" : "Use cpyshare blue", (d, which) -> {
+                    if (busy.getAsBoolean()) return;
+                    activity.getSharedPreferences("appearance", 0).edit().putBoolean("dynamic", classic).apply();
+                    activity.recreate();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
     Palette(Context c, boolean dark) {
         boolean classic = blue(c);
         boolean system = dynamic(c);
@@ -31,11 +68,14 @@ final class Palette {
             card = system ? c.getColor(android.R.color.system_neutral1_10) : 0xffffffff;
             fill = system ? c.getColor(android.R.color.system_accent2_100) : 0xffe6eef7;
         }
-        if (system) {
-            accent = c.getColor(dark ? android.R.color.system_accent1_200 : android.R.color.system_accent1_600);
-            onAccent = dark ? c.getColor(android.R.color.system_accent1_800) : 0xffffffff;
-            ink = c.getColor(dark ? android.R.color.system_neutral1_50 : android.R.color.system_neutral1_900);
-            muted = c.getColor(dark ? android.R.color.system_neutral2_200 : android.R.color.system_neutral2_700);
+        if (dark && !classic) {
+            accent = ink = muted = 0xffffffff;
+            onAccent = 0xff000000;
+        } else if (system) {
+            accent = c.getColor(android.R.color.system_accent1_600);
+            onAccent = 0xffffffff;
+            ink = c.getColor(android.R.color.system_neutral1_900);
+            muted = c.getColor(android.R.color.system_neutral2_700);
         } else {
             accent = dark ? 0xff9ecbff : 0xff135ea8;
             onAccent = dark ? 0xff102034 : 0xffffffff;
@@ -59,14 +99,15 @@ final class Palette {
         int[] on = {android.R.attr.state_checked};
         int[] off = {};
         StateListDrawable track = new StateListDrawable();
-        track.addState(on, pill(w,h,accent));
+        // Keep the white AMOLED thumb distinct from both the track and the card.
+        boolean amoled = page == 0xff000000;
+        track.addState(on, pill(w,h,amoled ? 0xff666666 : accent));
         GradientDrawable outline = pill(w,h,fill);
         outline.setStroke(Math.round(2*density), muted);
         track.addState(off, outline);
         StateListDrawable thumb = new StateListDrawable();
-        thumb.addState(on, new InsetDrawable(pill(h-h/4,h-h/4,onAccent), Math.round(4*density)));
-        thumb.addState(off, new InsetDrawable(pill(h/2,h/2,muted), Math.round(8*density)));
-        // Both states use the same outer thumb size.
+        thumb.addState(on, new InsetDrawable(pill(h-h/4,h-h/4,amoled ? ink : onAccent), Math.round(4*density)));
+        thumb.addState(off, new InsetDrawable(pill(h-h/4,h-h/4,muted), Math.round(4*density)));
         view.setTrackTintList(null);
         view.setThumbTintList(null);
         view.setShowText(false);

@@ -26,13 +26,33 @@ public class UnifiedTest {
         Context c = RuntimeEnvironment.getApplication();
         assertEquals(android.os.Build.VERSION.SDK_INT >= 31, Palette.dynamic(c));
         assertEquals(0xff000000, new Palette(c, true).page);
-        assertEquals(0xff121212, new Palette(c, true).card);
+        assertEquals("Theme · Follow system", Palette.label(c));
+        Palette amoled = new Palette(c, true);
+        assertEquals(0xff121212, amoled.card);
+        assertEquals(0xffffffff, amoled.ink);
+        assertEquals(0xffffffff, amoled.muted);
+        assertEquals(0xffffffff, amoled.accent);
+        assertEquals(0xff000000, amoled.onAccent);
         assertNotEquals(0xff000000, new Palette(c, false).page);
         c.getSharedPreferences("appearance", 0).edit().putBoolean("dynamic", false).apply();
         assertFalse(Palette.dynamic(c));
         assertEquals(0xff0e1621, new Palette(c, true).page);
         assertEquals(0xff9ecbff, new Palette(c, true).accent);
         assertEquals(0xff135ea8, new Palette(c, false).accent);
+    }
+
+    @Test public void themeIsOutsideExtraAndAboveFaq() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            View extra = find(root, "Extra · App preferences");
+            View theme = find(root, Palette.label(screen.get()));
+            ViewGroup group = (ViewGroup) extra.getParent();
+            assertSame(group, theme.getParent());
+            assertSame(find(root, "FAQ & Help"), group.getChildAt(group.indexOfChild(theme) + 1));
+            assertTrue(theme.isShown());
+            extra.performClick();
+            assertTrue(theme.isShown());
+        }
     }
 
     @Test public void tcpAudioDefaultsOnAndMediaStaysIndependent() {
@@ -42,6 +62,13 @@ public class UnifiedTest {
             Switch check = (Switch)find(activity.getWindow().getDecorView(), "Direct media controls");
             Switch audio = (Switch)find(activity.getWindow().getDecorView(), "Direct TCP audio");
             Switch fallback = (Switch)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
+            assertEquals(audio.getSwitchMinWidth(), fallback.getSwitchMinWidth());
+            assertEquals(audio.getThumbDrawable().getCurrent().getIntrinsicWidth(),
+                    fallback.getThumbDrawable().getCurrent().getIntrinsicWidth());
+            ViewGroup audioRow = (ViewGroup) audio.getParent();
+            assertNotNull(audioRow.getBackground());
+            assertNotNull(((View) fallback.getParent()).getBackground());
+            assertEquals(audioRow.getChildAt(1).getLayoutParams().width, fallback.getPaddingEnd());
             assertFalse(fallback.isChecked());
             fallback.performClick();
             assertTrue(TcpAudio.allowFallback(activity));

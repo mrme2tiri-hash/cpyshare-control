@@ -5,7 +5,6 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.view.WindowInsetsController;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -41,19 +40,12 @@ import org.json.JSONObject;
 
 /** Remote for the single cpyshare control profile approved on the PC. */
 public final class MainActivity extends Activity {
-    private final String[] THEMES = {"System", "Light", "AMOLED Dark"};
-    private int themeChoice;
     private int ink, muted, accent, actionText, cardColor, soft, page, errorColor;
     private Button appearance;
     private android.widget.CheckBox echoOverride;
 
     private void applyTheme() {
-        THEMES[2] = Palette.blue(this) ? "Blue Dark" : "AMOLED Dark";
-        themeChoice = getSharedPreferences("appearance", MODE_PRIVATE).getInt("theme", 0);
-        if (themeChoice < 0 || themeChoice >= THEMES.length) themeChoice = 0;
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                == Configuration.UI_MODE_NIGHT_YES;
-        boolean dark = themeChoice == 2 || (themeChoice == 0 && (night || DirectAudioActivity.isTV(this)));
+        boolean dark = Palette.dark(this);
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
         Palette colors = new Palette(this, dark);
         ink = colors.ink;
@@ -82,25 +74,6 @@ public final class MainActivity extends Activity {
         }
         decor.setSystemUiVisibility(light ?
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
-    }
-
-    private void chooseTheme() {
-        AppDialog builder = new AppDialog(this);
-        String alternate = !Palette.blue(this) ? "Use cpyshare blue"
-                : android.os.Build.VERSION.SDK_INT >= 31 ? "Use system colors" : "Use AMOLED dark";
-        builder.setNeutralButton(alternate, (d, which) -> {
-                if (busy) return;
-                getSharedPreferences("appearance", MODE_PRIVATE).edit()
-                        .putBoolean("dynamic", Palette.blue(this)).apply();
-                recreate();
-            });
-        dialog = builder.setTitle("Appearance")
-                .setSingleChoiceItems(THEMES, themeChoice, (d, index) -> {
-                    d.dismiss();
-                    if (index == themeChoice || busy) return;
-                    getSharedPreferences("appearance", MODE_PRIVATE).edit().putInt("theme", index).apply();
-                    recreate();
-                }).setNegativeButton("Cancel", null).show();
     }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -332,17 +305,23 @@ public final class MainActivity extends Activity {
                 body.setLayoutParams(lp);
             }
         });
+        LinearLayout head = line(body);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        label(head, "Mirroring", 22, ink, false)
+                .setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+        Button audio = button(head, "Audio streaming", v ->
+                startActivity(new Intent(this, DirectAudioActivity.class)));
+        audio.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1.15f));
+        audio.setTextColor(ink);
+        audio.setBackground(shape(soft, 24));
+
         LinearLayout header = line(body);
         header.setGravity(Gravity.CENTER_VERTICAL);
         transport = label(header, "PAIRING", 14, accent, true);
         transport.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, header, "pair", accent);
-        appearance = button(header, "Theme · " + THEMES[themeChoice], v -> chooseTheme());
-        appearance.setTextColor(accent);
-        appearance.setBackground(shape(soft, 24));
-        appearance.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        title = label(body, "Mirroring", 28, ink, true);
-        button(body, "Audio streaming", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
+        title = label(body, "", 20, ink, true);
+        title.setVisibility(View.GONE);
         summary = label(body, "", 16, muted, false);
         networkWarning = label(body, "", 14, errorColor, true);
         networkWarning.setVisibility(View.GONE);
@@ -453,6 +432,9 @@ public final class MainActivity extends Activity {
         new Toggle(camera, "Flip top/bottom", "flip");
 
 
+        appearance = button(body, Palette.label(this), v -> dialog = Palette.choose(this, () -> busy));
+        appearance.setTextColor(ink);
+        appearance.setBackground(shape(soft, 24));
         button(body, "FAQ & Help", v -> Help.faq(this));
         setContentView(scroll);
         if (DirectAudioActivity.isTV(this)) {
@@ -597,7 +579,7 @@ public final class MainActivity extends Activity {
         state = null;
         port = 0;
         launchTransport = "";
-        title.setText("Mirroring");
+        title.setVisibility(View.GONE);
         code.setText("");
         message.setText("");
         summary.setText("Checking the PC link…");
@@ -670,7 +652,7 @@ public final class MainActivity extends Activity {
         online = polling = busy = false;
         SessionStore.clear(getApplicationContext());
         stopService(new Intent(this, SpeakerService.class));
-        title.setText("Mirroring");
+        title.setVisibility(View.GONE);
         summary.setText("The PC control session ended.");
         message.setText("");
         render();
@@ -731,6 +713,7 @@ public final class MainActivity extends Activity {
         }
         if (state != null) {
             title.setText(state.optString("name"));
+            title.setVisibility(title.length() == 0 ? View.GONE : View.VISIBLE);
             if (online) {
                 long expiry = state.optLong("leaseExpires") * 1000L;
                 summary.setText(state.optString("status") + (expiry == 0 ? "" : "\nPaired until "

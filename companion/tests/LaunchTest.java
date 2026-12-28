@@ -97,20 +97,20 @@ public class LaunchTest {
                 .putExtra("port", 40200).putExtra("fingerprint", "0".repeat(64));
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(
                 MainActivity.class, new Intent(pairing).putExtra("transport", "wifi")).setup()) {
-            checkScreen(controller.get(), "Wi-Fi", "System");
+            checkScreen(controller.get(), "Wi-Fi", "Follow system");
             controller.newIntent(new Intent(pairing).putExtra("transport", "legacy"));
-            checkScreen(controller.get(), "Legacy 5555", "System");
+            checkScreen(controller.get(), "Legacy 5555", "Follow system");
             controller.newIntent(new Intent(pairing).putExtra("transport", "unverified"));
-            checkScreen(controller.get(), "Unverified Wi-Fi", "System");
+            checkScreen(controller.get(), "Unverified Wi-Fi", "Follow system");
             controller.newIntent(new Intent(pairing).putExtra("transport", "usb"));
-            checkScreen(controller.get(), "USB", "System");
+            checkScreen(controller.get(), "USB", "Follow system");
         }
     }
 
     @Test public void audioControlsTrackPcInstallation() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
-            checkScreen(activity, null, "System");
+            checkScreen(activity, null, "Follow system");
             org.json.JSONObject state = new org.json.JSONObject().put("playback", true);
             for (String key : new String[]{"token", "online", "state"}) {
                 java.lang.reflect.Field field = MainActivity.class.getDeclaredField(key);
@@ -210,7 +210,7 @@ public class LaunchTest {
             assertNull(find(root, "Pair"));
             controller.newIntent(new Intent(c, MainActivity.class)
                     .putExtra("port", 40555).putExtra("fingerprint", "a".repeat(64)));
-            checkScreen(controller.get(), "USB", "System");
+            checkScreen(controller.get(), "USB", "Follow system");
         } finally { SessionStore.clear(c); }
     }
 
@@ -234,7 +234,7 @@ public class LaunchTest {
             assertTrue(SessionStore.current("second"));
             controller.newIntent(new Intent(c, MainActivity.class)
                     .putExtra("port", 40777).putExtra("fingerprint", "b".repeat(64)));
-            checkScreen(controller.get(), "USB", "System");
+            checkScreen(controller.get(), "USB", "Follow system");
             assertNull(find(root, "Retry controls"));
         } finally { SessionStore.clear(c); }
     }
@@ -243,7 +243,9 @@ public class LaunchTest {
     public void compactHelpKeepsTouchTargetAndButtonGaps() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             View root = controller.get().findViewById(android.R.id.content);
-            checkScreen(controller.get(), null, "System");
+            checkScreen(controller.get(), null, "Follow system");
+            assertSame(find(root, "Mirroring").getParent(), find(root, "Audio streaming").getParent());
+            assertEquals(-1, find(root, "Theme · Follow system").getLayoutParams().width);
             View badge = find(root, "?");
             float density = root.getResources().getDisplayMetrics().density;
             assertEquals(Math.round(48 * density), badge.getLayoutParams().width);
@@ -261,7 +263,7 @@ public class LaunchTest {
     public void tvFocusSkipsSummaryAndDoesNotZoom() throws Exception {
         Intent intent = new Intent(RuntimeEnvironment.getApplication(), MainActivity.class).putExtra("pcControls", true);
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
-            checkScreen(controller.get(), null, "System");
+            checkScreen(controller.get(), null, "Follow system");
             View root = controller.get().findViewById(android.R.id.content);
             View summary = find(root, "Screen mirroring can work without companion controls.");
             assertFalse(summary.isFocusable());
@@ -275,8 +277,8 @@ public class LaunchTest {
         }
     }
 
-    @Test public void appIcon() throws Exception { launch(false, 0, "System"); }
-    @Test public void usbPairing() throws Exception { launch(true, 0, "System"); }
+    @Test public void appIcon() throws Exception { launch(false, 0, "Follow system"); }
+    @Test public void usbPairing() throws Exception { launch(true, 0, "Follow system"); }
     @Test public void savedLightMode() throws Exception { launch(true, 1, "Light"); }
     @Test public void savedDarkMode() throws Exception { launch(false, 2, "AMOLED Dark"); }
 }

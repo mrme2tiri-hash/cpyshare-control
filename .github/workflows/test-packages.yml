@@ -1,7 +1,7 @@
 name: Test packages
 on:
   push:
-    branches: ['test/0.11.5']
+    branches: ['master']
 permissions:
   contents: read
 jobs:
@@ -23,7 +23,7 @@ jobs:
             -e 's/android:label="cpyshare control"/android:label="cpyshare test"/' companion/android/AndroidManifest.xml
           bash companion/build.sh
           mkdir artifacts
-          cp companion/build/cpyshare-companion.apk artifacts/cpyshare-0.11.5-test.apk
+          cp companion/build/cpyshare-companion.apk artifacts/cpyshare-0.13.0-test.apk
           cd artifacts
           sha256sum *.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
@@ -50,8 +50,8 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: linux-0.11.5-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: linux-0.11.5-${{ hashFiles('Cargo.lock') }}-
+          key: linux-0.13.0-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: linux-0.13.0-${{ hashFiles('Cargo.lock') }}-
       - run: cargo test --locked
       - run: python3 -B -m unittest discover -s tests
       - run: cargo build --release --locked
