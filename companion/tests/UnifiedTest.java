@@ -22,22 +22,29 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
+    @Test public void paletteFollowsPlatformAndRespectsBlueOptOut() {
+        Context c = RuntimeEnvironment.getApplication();
+        assertEquals(android.os.Build.VERSION.SDK_INT >= 31, Palette.dynamic(c));
+        c.getSharedPreferences("appearance", 0).edit().putBoolean("dynamic", false).apply();
+        assertFalse(Palette.dynamic(c));
+        assertEquals(0xff9ecbff, new Palette(c, true).accent);
+        assertEquals(0xff135ea8, new Palette(c, false).accent);
+    }
+
     @Test public void tcpAudioDefaultsOnAndMediaStaysIndependent() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity activity = screen.get();
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
-            CheckBox check = (CheckBox)find(activity.getWindow().getDecorView(), "TCP media server · Experimental");
-            CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio");
-            CheckBox fallback = (CheckBox)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
+            Switch check = (Switch)find(activity.getWindow().getDecorView(), "Direct media controls");
+            Switch audio = (Switch)find(activity.getWindow().getDecorView(), "Direct TCP audio");
+            Switch fallback = (Switch)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
             assertFalse(fallback.isChecked());
             fallback.performClick();
             assertTrue(TcpAudio.allowFallback(activity));
             assertNotNull(audio);
             assertTrue(audio.isChecked());
             assertNotNull(check);
-            assertFalse(check.isChecked());
-            check.performClick();
-            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", false));
+            assertTrue(check.isChecked());
             check.performClick();
             assertFalse(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", true));
             assertTrue(audio.isChecked());
@@ -47,9 +54,13 @@ public class UnifiedTest {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity activity = screen.get();
             find(activity.findViewById(android.R.id.content), "Extra · App preferences").performClick();
-            CheckBox audio = (CheckBox)find(activity.getWindow().getDecorView(), "Direct TCP audio");
+            Switch audio = (Switch)find(activity.getWindow().getDecorView(), "Direct TCP audio");
             assertFalse(audio.isChecked());
-            CheckBox fallback = (CheckBox)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
+            Switch media = (Switch)find(activity.getWindow().getDecorView(), "Direct media controls");
+            assertFalse(media.isChecked());
+            media.performClick();
+            assertTrue(activity.getSharedPreferences("direct", 0).getBoolean("mediaTcp", false));
+            Switch fallback = (Switch)find(activity.getWindow().getDecorView(), "Switch to ADB if TCP audio fails");
             assertTrue(fallback.isChecked());
             fallback.performClick();
             assertFalse(TcpAudio.allowFallback(activity));
@@ -445,7 +456,7 @@ public class UnifiedTest {
             DirectAudioActivity view = screen.get();
             View root = view.findViewById(android.R.id.content);
             find(root, "Extra · App preferences").performClick();
-            assertFalse(((CheckBox)find(root, "Automatic synchronization · Experimental")).isChecked());
+            assertFalse(((Switch)find(root, "Automatic synchronization")).isChecked());
             String old = "192.168.10.1", ip = "192.168.10.2";
             prefs.edit().putString("lastTv", old).putInt("remoteTlsPort", 33333).apply();
             Intent[] request = {null};
@@ -720,16 +731,16 @@ public class UnifiedTest {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioActivity view = screen.get();
             View root = view.findViewById(android.R.id.content);
-            assertNull(find(root, "Automatic synchronization · Experimental"));
+            assertNull(find(root, "Automatic synchronization"));
             find(root, "Extra · App preferences").performClick();
-            CheckBox sync = (CheckBox)find(root, "Automatic synchronization · Experimental");
+            Switch sync = (Switch)find(root, "Automatic synchronization");
             assertTrue(sync.isChecked());
             sync.performClick();
             assertFalse(view.getSharedPreferences("direct", 0).getBoolean("autoSync", true));
             assertNull(find(root, "Sync now"));
-            assertFalse(((CheckBox)find(root, "Switch to PCM if Opus fails")).isChecked());
-            assertTrue(((CheckBox)find(root, "Reconnect stalled ADB audio")).isChecked());
-            CheckBox startup = (CheckBox)find(root, "Sync once after connecting");
+            assertFalse(((Switch)find(root, "Switch to PCM if Opus fails")).isChecked());
+            assertTrue(((Switch)find(root, "Reconnect stalled ADB audio")).isChecked());
+            Switch startup = (Switch)find(root, "Sync once after connecting");
             assertTrue(startup.isChecked());
             startup.performClick();
             assertFalse(view.getSharedPreferences("direct", 0).getBoolean("startupSync", true));

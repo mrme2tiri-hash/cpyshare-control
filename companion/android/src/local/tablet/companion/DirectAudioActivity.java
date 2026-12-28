@@ -22,6 +22,7 @@ public final class DirectAudioActivity extends Activity {
     private static final int CAPTURE = 21, RECORD = 22, CAMERA = 24, SCAN = 25;
     private int accent, ink, muted, cardColor, fill, onAccent;
     private boolean dark;
+    private Palette colors;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView status, info, scanFeedback;
     private EditText invitation;
@@ -80,6 +81,8 @@ public final class DirectAudioActivity extends Activity {
             body = box(mixer, false);
             name = text(body, "", 15, ink);
             volume = new SeekBar(DirectAudioActivity.this);
+            volume.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
+            volume.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             volume.setMax(100);
             body.addView(volume, -1, dp(48));
             LinearLayout actions = box(body, true);
@@ -111,6 +114,7 @@ public final class DirectAudioActivity extends Activity {
             Help.question(DirectAudioActivity.this, now, "media", accent);
             progress = new ProgressBar(DirectAudioActivity.this, null, android.R.attr.progressBarStyleHorizontal);
             progress.setMax(1000);
+            progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             progress.setVisibility(View.GONE);
             media.addView(progress, -1, dp(8));
@@ -234,7 +238,7 @@ public final class DirectAudioActivity extends Activity {
 
     private LinearLayout card(LinearLayout parent) {
         LinearLayout view = box(null, false);
-        view.setBackground(shape(cardColor, 18));
+        view.setBackground(shape(cardColor, 24));
         view.setPadding(dp(16), dp(12), dp(16), dp(16));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(12);
@@ -253,9 +257,15 @@ public final class DirectAudioActivity extends Activity {
         return view;
     }
 
+    private void group(LinearLayout parent, String title) {
+        TextView label = text(parent, title, 15, accent);
+        label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        label.setPadding(0, dp(20), 0, dp(4));
+    }
+
     private void heading(LinearLayout parent, String name, String key) {
         LinearLayout row = box(parent, true);
-        text(row, name, 18, ink).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        text(row, name, 16, accent).setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         Help.question(this, row, key, accent);
     }
 
@@ -273,9 +283,10 @@ public final class DirectAudioActivity extends Activity {
 
     private void style(Button b, boolean primary) {
         boolean focus = !tv && b.hasFocus() && !b.isInTouchMode();
-        GradientDrawable d = shape(primary ? accent : fill, 12);
+        GradientDrawable d = shape(primary ? accent : fill, 24);
         if (focus) d.setStroke(dp(3), dark ? Color.WHITE : 0xff053366);
-        b.setBackground(d);
+        b.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(((primary ? onAccent : accent) & 0xffffff) | 0x30000000), d, null));
         b.setTextColor(primary ? onAccent : ink);
         b.setAlpha(b.isEnabled() ? 1f : .45f);
     }
@@ -305,12 +316,13 @@ public final class DirectAudioActivity extends Activity {
                 (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES));
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
-        accent = dark ? 0xff9ecbff : 0xff135ea8;
-        ink = dark ? 0xfff0f5ff : 0xff142237;
-        muted = dark ? 0xffb7c8df : 0xff52647a;
-        cardColor = dark ? 0xff192638 : 0xffffffff;
-        fill = dark ? 0xff2a3c53 : 0xffe6eef7;
-        onAccent = dark ? 0xff102034 : 0xffffffff;
+        colors = new Palette(this, dark);
+        accent = colors.accent;
+        ink = colors.ink;
+        muted = colors.muted;
+        cardColor = colors.card;
+        fill = colors.fill;
+        onAccent = colors.onAccent;
         super.onCreate(bundle);
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         if (bundle != null) {
@@ -321,7 +333,7 @@ public final class DirectAudioActivity extends Activity {
         tv = isTV(this);
         prefs = getSharedPreferences("direct", MODE_PRIVATE);
         LinearLayout root = box(null, true);
-        root.setBackgroundColor(dark ? 0xff0e1621 : 0xfff3f6fa);
+        root.setBackgroundColor(colors.page);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -420,15 +432,15 @@ public final class DirectAudioActivity extends Activity {
                 settings.setVisibility(settings.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
         extras.addView(settings, -1, -2);
         settings.setVisibility(View.GONE);
-        CheckBox first = new CheckBox(this);
+        Switch first = colors.toggle(this);
         first.setText("Open Audio streaming at launch");
         first.setTextColor(ink);
         first.setChecked(audioFirst(this));
         first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
-        settings.addView(first, -1, dp(52));
+        settings.addView(first, -1, -2);
         text(settings, "When off, the app opens Mirroring.", 14, muted);
-        text(settings, "Audio processing", 18, ink);
-        CheckBox clicks = new CheckBox(this);
+        group(settings, "Audio processing");
+        Switch clicks = colors.toggle(this);
         clicks.setText("Reduce crackling");
         clicks.setTextColor(ink);
         clicks.setMinHeight(dp(48));
@@ -441,8 +453,8 @@ public final class DirectAudioActivity extends Activity {
         clicksRow.addView(clicks, new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, clicksRow, "clicks", accent);
         LinearLayout syncRow = box(settings, true);
-        CheckBox sync = new CheckBox(this);
-        sync.setText("Automatic synchronization · Experimental");
+        Switch sync = colors.toggle(this);
+        sync.setText("Automatic synchronization");
         sync.setTextColor(ink);
         sync.setMinHeight(dp(48));
         sync.setChecked(prefs.getBoolean("autoSync", true));
@@ -472,30 +484,33 @@ public final class DirectAudioActivity extends Activity {
                         dialog.dismiss();
                     }).setNegativeButton("Cancel", null).show();
         });
-        heading(settings, "Interruptions & recovery", "interrupt");
-        option(settings, "Pause source when interrupted", "interrupt", true);
-        option(settings, "Pause source on Stop", "pauseStop", true);
-        option(settings, "Resume after temporary interruptions", "resume", false);
-        option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
-        option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
+        group(settings, "Audio transport");
         LinearLayout audioTcp = box(settings, true);
         option(audioTcp, "Direct TCP audio", "audioTcp", true);
         Help.question(this, audioTcp, "audioTcp", accent);
-        LinearLayout mediaTcp = box(settings, true);
-        option(mediaTcp, "TCP media server · Experimental", "mediaTcp", false);
-        Help.question(this, mediaTcp, "mediaTcp", accent);
-        option(settings, "Use paired Wireless debugging for Android capture media info", "captureAdbInfo", true);
         option(settings, "Switch to ADB if TCP audio fails", "adbFallback", false);
         option(settings, "Switch to PCM if Opus fails", "pcmFallback", false);
+        group(settings, "Media controls");
+        LinearLayout mediaTcp = box(settings, true);
+        option(mediaTcp, "Direct media controls", "mediaTcp", true);
+        Help.question(this, mediaTcp, "mediaTcp", accent);
+        option(settings, "Use paired Wireless debugging for Android capture media info", "captureAdbInfo", true);
+        option(settings, "Allow listeners to pause shared media", "mediaKeys", true);
+        option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
+        heading(settings, "Interruptions", "interrupt");
+        option(settings, "Pause source when interrupted", "interrupt", true);
+        option(settings, "Pause source on Stop", "pauseStop", true);
+        option(settings, "Resume after temporary interruptions", "resume", false);
+        group(settings, "Connection recovery");
         option(settings, "Reconnect stalled ADB audio", "stallRecovery", true);
         option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
         heading(settings, "Background playback", "awake");
-        CheckBox awake = new CheckBox(this);
+        Switch awake = colors.toggle(this);
         awake.setText("Keep CPU awake during a stream");
         awake.setTextColor(ink);
         awake.setChecked(prefs.getBoolean("awake", false));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
-        settings.addView(awake, -1, dp(52));
+        settings.addView(awake, -1, -2);
         button(extras, "FAQ & Help", false, v -> Help.faq(this));
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
@@ -761,7 +776,7 @@ public final class DirectAudioActivity extends Activity {
     }
 
     private void option(LinearLayout parent, String label, String key, boolean fallback) {
-        CheckBox check = new CheckBox(this);
+        Switch check = colors.toggle(this);
         check.setText(label);
         check.setTextColor(ink);
         check.setChecked(prefs.getBoolean(key, fallback));

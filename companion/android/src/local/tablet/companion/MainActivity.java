@@ -54,13 +54,14 @@ public final class MainActivity extends Activity {
                 == Configuration.UI_MODE_NIGHT_YES;
         boolean dark = themeChoice == 2 || (themeChoice == 0 && (night || DirectAudioActivity.isTV(this)));
         setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
-        ink = dark ? 0xffeef3fc : 0xff172335;
-        muted = dark ? 0xffb3c2d7 : 0xff52647a;
-        accent = dark ? 0xff86beff : 0xff1266c5;
-        actionText = dark ? 0xff0a213c : 0xffffffff;
-        cardColor = dark ? 0xff182332 : 0xffffffff;
-        soft = dark ? 0xff27364b : 0xffedf2fa;
-        page = dark ? 0xff0e1621 : 0xfff4f6fb;
+        Palette colors = new Palette(this, dark);
+        ink = colors.ink;
+        muted = colors.muted;
+        accent = colors.accent;
+        actionText = colors.onAccent;
+        cardColor = colors.card;
+        soft = colors.fill;
+        page = colors.page;
         errorColor = dark ? 0xffffb69d : 0xff9f371d;
     }
 
@@ -83,7 +84,15 @@ public final class MainActivity extends Activity {
     }
 
     private void chooseTheme() {
-        dialog = new AppDialog(this).setTitle("Appearance")
+        AppDialog builder = new AppDialog(this);
+        if (android.os.Build.VERSION.SDK_INT >= 31)
+            builder.setNeutralButton(Palette.dynamic(this) ? "Use cpyshare blue" : "Use system colors", (d, which) -> {
+                if (busy) return;
+                getSharedPreferences("appearance", MODE_PRIVATE).edit()
+                        .putBoolean("dynamic", !Palette.dynamic(this)).apply();
+                recreate();
+            });
+        dialog = builder.setTitle("Appearance")
                 .setSingleChoiceItems(THEMES, themeChoice, (d, index) -> {
                     d.dismiss();
                     if (index == themeChoice || busy) return;
@@ -128,10 +137,13 @@ public final class MainActivity extends Activity {
             volume = new SeekBar(MainActivity.this);
             volume.setContentDescription(title + " volume");
             volume.setEnabled(false);
+            volume.setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
+            volume.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             volume.setMax(100);
             parent.addView(volume, new LinearLayout.LayoutParams(-1, dp(40)));
             level = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
             level.setMax(100);
+            level.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             level.setContentDescription(title + " level");
             parent.addView(level, new LinearLayout.LayoutParams(-1, dp(12)));
             volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -214,7 +226,7 @@ public final class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         if (card) {
-            row.setBackground(shape(cardColor, 18));
+            row.setBackground(shape(cardColor, 24));
             row.setPadding(dp(18), dp(12), dp(18), dp(12));
         }
         if (parent != null) {
@@ -242,7 +254,7 @@ public final class MainActivity extends Activity {
         b.setTextSize(14);
         b.setAllCaps(false);
         b.setTextColor(actionText);
-        b.setBackground(shape(accent, 12));
+        b.setBackground(shape(accent, 24));
         b.setMinWidth(dp(60));
         b.setMinimumWidth(dp(60));
         b.setOnClickListener(action);
@@ -325,7 +337,7 @@ public final class MainActivity extends Activity {
         Help.question(this, header, "pair", accent);
         appearance = button(header, "Theme · " + THEMES[themeChoice], v -> chooseTheme());
         appearance.setTextColor(accent);
-        appearance.setBackground(shape(soft, 12));
+        appearance.setBackground(shape(soft, 24));
         appearance.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         title = label(body, "Mirroring", 28, ink, true);
         button(body, "Audio streaming", v -> startActivity(new Intent(this, DirectAudioActivity.class)));
@@ -472,7 +484,7 @@ public final class MainActivity extends Activity {
             ((Button)v).setText(open ? name : "Hide camera settings");
         });
         toggle.setTextColor(accent);
-        toggle.setBackground(shape(soft, 12));
+        toggle.setBackground(shape(soft, 24));
         parent.removeView(content);
         parent.addView(content);
     }

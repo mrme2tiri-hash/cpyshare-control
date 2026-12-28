@@ -11,6 +11,7 @@ import android.widget.*;
 final class AppDialog extends AlertDialog.Builder {
     private final Activity owner;
     private final boolean dark;
+    private final Palette colors;
     private final int ink, accent, fill;
 
     AppDialog(Activity activity) {
@@ -19,9 +20,10 @@ final class AppDialog extends AlertDialog.Builder {
         android.util.TypedValue value = new android.util.TypedValue();
         activity.getTheme().resolveAttribute(android.R.attr.isLightTheme, value, true);
         dark = value.data == 0;
-        ink = dark ? 0xfff0f5ff : 0xff142237;
-        accent = dark ? 0xff9ecbff : 0xff135ea8;
-        fill = dark ? 0xff2a3c53 : 0xffe6eef7;
+        colors = new Palette(activity, dark);
+        ink = colors.ink;
+        accent = colors.accent;
+        fill = colors.fill;
     }
 
     private static int dp(View v, int n) {
@@ -106,7 +108,7 @@ final class AppDialog extends AlertDialog.Builder {
             Window window = dialog.getWindow();
             View decor = window.getDecorView();
             window.setBackgroundDrawable(new InsetDrawable(
-                    surface(decor, dark ? 0xff192638 : Color.WHITE, 22), dp(decor, 12)));
+                    surface(decor, colors.card, 28), dp(decor, 12)));
             window.setDimAmount(.58f);
             style(decor);
             if (dialog.getListView() != null) rows(dialog.getListView());
@@ -137,16 +139,16 @@ final class AppDialog extends AlertDialog.Builder {
         } else if (view instanceof Button || view instanceof EditText) {
             boolean primary = view.getId() == android.R.id.button1;
             boolean secondary = view.getId() == android.R.id.button2 || view.getId() == android.R.id.button3;
-            int color = primary ? (dark ? 0xff102034 : Color.WHITE) : secondary ? accent : ink;
+            int color = primary ? colors.onAccent : secondary ? accent : ink;
             if (view instanceof Button) text.setAllCaps(false);
             text.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
                     new int[]{(color & 0xffffff) | 0x77000000, color}));
-            text.setHintTextColor(dark ? 0xffb7c8df : 0xff52647a);
+            text.setHintTextColor(colors.muted);
             text.setMinHeight(dp(view, 48));
             text.setStateListAnimator(null);
             text.setBackgroundTintList(null);
             text.setBackground(new RippleDrawable(ColorStateList.valueOf(0x3386beff),
-                    surface(view, primary ? accent : secondary ? Color.TRANSPARENT : fill, 12), null));
+                    surface(view, primary ? accent : secondary ? Color.TRANSPARENT : fill, view instanceof Button ? 24 : 12), null));
             text.setPadding(dp(view, 12), dp(view, 8), dp(view, 12), dp(view, 8));
             if (!primary && !secondary && view.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)view.getLayoutParams();

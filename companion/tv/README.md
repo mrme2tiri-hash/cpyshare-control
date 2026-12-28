@@ -1,4 +1,6 @@
-# cpyshare control 0.12.0 · Android audio streaming
+# cpyshare control 0.13.0 · Android audio streaming
+
+On Android 12 and newer, cpyshare uses the system color palette by default. In **Mirroring → Theme**, choose **Use cpyshare blue** to switch palettes. System, Light and Dark remain separate appearance choices. Older devices use blue automatically.
 
 Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
 
@@ -8,7 +10,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.12.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.13.0 source. Open **Device settings → Profile**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -24,7 +26,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.12.0.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.13.0.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```
@@ -74,7 +76,7 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.12.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Install 0.13.0 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
 3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
 4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
@@ -139,7 +141,7 @@ Open **Battery and app settings** and check whether Android or Fire OS offers un
 
 ## Reducing listening delay
 
-**Automatic synchronization · Experimental** defaults to on. A previously saved choice is preserved. If playback wavers or starts stuttering, try turning it off in **Extra · App preferences → Audio processing**. You can still use **Sync now**. Each source monitors its own queue. After at least two seconds of sustained excess, Android can play that source 0.5–2% faster while preserving pitch. Large read gaps, underruns or low reserves suspend correction. Recent gaps raise the reserve temporarily. Gradual correction keeps the queue intact. The one-second overflow limit still applies.
+**Automatic synchronization** defaults to on. A previously saved choice is preserved. If playback wavers or starts stuttering, try turning it off in **Extra · App preferences → Audio processing**. You can still use **Sync now**. Each source monitors its own queue. After at least two seconds of sustained excess, Android can play that source 0.5–2% faster while preserving pitch. Large read gaps, underruns or low reserves suspend correction. Recent gaps raise the reserve temporarily. Gradual correction keeps the queue intact. The one-second overflow limit still applies.
 
 **Show diagnostics** reports the excess over the playback target and the requested speed. A speed of 1.020× recovers about 20 ms per second under steady input. If Android rejects speed control, **Software sync** blends short, matching sections of stereo audio to gradually shorten playback. The app tries Android speed control again when a new output opens. The queue measures waiting audio on the listener. It cannot measure lip sync with the sharing device’s screen.
 
@@ -199,7 +201,7 @@ Adjust media volume on each device separately. Some devices also scale captured 
 
 ## ADB audio on the listening device
 
-**Direct TCP audio** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. The separate **Switch to ADB if TCP audio fails** option is off by default. Enable it to allow a fallback during setup or after an interruption. Only the affected source changes transport and its codec stays the same. With fallback disabled, automatic retries use TCP. To opt out, turn off **Extra → Direct TCP audio** and reconnect. Existing choices are preserved. **TCP media server** remains a separate experiment for media details and controls.
+**Direct TCP audio** is on by default for new direct ADB sessions. The sharing device sends audio over a separate encrypted connection to the listener. Prefer Wireless debugging to protect setup as well. The separate **Switch to ADB if TCP audio fails** option is off by default. Enable it to allow a fallback during setup or after an interruption. Only the affected source changes transport and its codec stays the same. With fallback disabled, automatic retries use TCP. To opt out, turn off **Extra → Direct TCP audio** and reconnect. Existing choices are preserved. **Direct media controls** is on by default for artwork, progress and playback commands. Turn it off and reconnect to use the previous ADB helper.
 
 On direct ADB sources, including those using TCP audio, the adaptive buffer target decreases by 8 ms after each ten seconds of stable playback. Long gaps, starvation and refilling postpone the next decrease. Cinema keeps its fixed target.
 

@@ -1,4 +1,4 @@
-# Audio streaming and remembered pairing · Companion 0.12.0
+# Audio streaming and remembered pairing · Companion 0.13.0
 
 See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 

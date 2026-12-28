@@ -280,7 +280,7 @@ final class AdbMedia extends Thread {
 
     private void observe() {
         String prefix = "";
-        if (context.getSharedPreferences("direct", Context.MODE_PRIVATE).getBoolean("mediaTcp", false)) {
+        if (context.getSharedPreferences("direct", Context.MODE_PRIVATE).getBoolean("mediaTcp", true)) {
             String failure = tcp();
             if (closed) return;
             Thread.interrupted(); // Clear the TCP watchdog before opening the original helper.
