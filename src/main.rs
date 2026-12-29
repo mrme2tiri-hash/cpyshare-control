@@ -17,6 +17,7 @@ mod fullscreen;
 mod mic_meter;
 mod microphones;
 mod mixer;
+mod mpris;
 mod on_off;
 mod pairing_fields;
 mod profiles;
@@ -824,7 +825,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     }
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_homogeneous(true);
-    connect.add_css_class("suggested-action");
+    appearance::session_action(&connect, false);
     for button in [&discover, &connect] {
         buttons.append(button);
     }
@@ -1489,6 +1490,7 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
 
             fields.append(&instructions);
 
+            let (pairing, pairing_ip) = add_device_pairing::row(&wireless);
             let discover = gtk::Button::with_label("Discover devices");
             let found = gtk::ComboBoxText::new();
             found.set_hexpand(true);
@@ -1504,11 +1506,14 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                     name.clone(), usb.clone(), wireless.clone(),
                     legacy.clone(), error.clone()
                 );
+                let pairing = pairing.clone();
                 found.connect_changed(move |combo| {
                     let Some(index) = combo.active() else { return; };
                     let Some(device) = devices.borrow().get(index as usize).cloned()
                         else { return; };
 
+                    pairing_ip.set_text("");
+                    pairing.set_expanded(false);
                     if let Some(saved) = device.saved_name.as_ref() {
                         e.set_text(&format!(
                             "Already saved as “{saved}”. Select it in the main Device list."
@@ -1517,6 +1522,20 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                         u.set_text("");
                         w.set_text("");
                         l.set_text("");
+                        return;
+                    }
+
+                    if let Some(host) = &device.nearby_ip {
+                        u.set_text("");
+                        l.set_text(&device.legacy);
+                        w.set_text(&device.wireless);
+                        if !device.legacy.is_empty() {
+                            e.set_text("Legacy ADB is unencrypted. Use only on a trusted network.");
+                            return;
+                        }
+                        pairing_ip.set_text(host);
+                        pairing.set_expanded(true);
+                        e.set_text("Enter a device name. If needed, open Pair device with pairing code on Android.");
                         return;
                     }
 
@@ -1549,7 +1568,7 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                 let (f, e) = (found.clone(), error.clone());
                 discover.connect_clicked(move |button| {
                     button.set_sensitive(false);
-                    e.set_text("Discovering authorized, connected devices...");
+                    e.set_text("Looking for connected and nearby devices…");
                     let (button, devices, f, e) = (
                         button.clone(), devices.clone(), f.clone(), e.clone()
                     );
@@ -1562,6 +1581,15 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                         match outcome {
                             Ok(Ok(list)) => {
                                 for device in &list {
+                                    if let Some(host) = &device.nearby_ip {
+                                        let label = match &device.saved_name {
+                                            Some(saved) => format!("{host} · Nearby · Saved as {saved}"),
+                                            None if !device.legacy.is_empty() => format!("{host} · Legacy ADB · Unencrypted"),
+                                            None => format!("{host} · Nearby"),
+                                        };
+                                        f.append_text(&label);
+                                        continue;
+                                    }
                                     let title = if device.model.is_empty() {
                                         device.identity.clone()
                                     } else {
@@ -1589,10 +1617,9 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                                 *devices.borrow_mut() = list;
                                 f.set_visible(!empty);
                                 e.set_text(if empty {
-                                    "No authorized connected devices found. Connect USB \
-                                     and approve debugging, or pair and connect wirelessly."
+                                    "No devices found. Enable Wireless debugging or connect USB."
                                 } else {
-                                    "Choose a new device below. Existing profiles are marked Already saved."
+                                    "Choose a connected or nearby device."
                                 });
                             }
                             Ok(Err(err)) => {
@@ -1615,7 +1642,7 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
             fields.append(&usb);
             fields.append(&wireless);
             fields.append(&legacy);
-            fields.append(&add_device_pairing::row(&wireless));
+            fields.append(&pairing);
             fields.append(&error);
             dialog.content_area().append(&fields);
 

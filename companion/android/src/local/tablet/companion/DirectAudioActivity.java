@@ -42,7 +42,8 @@ public final class DirectAudioActivity extends Activity {
         final TextView name;
         final SeekBar volume;
         final Button mute, speakers;
-        final ImageButton details;
+        final ImageButton details, playback;
+        boolean showingPlay = true;
         final LinearLayout media;
         final TextView track;
         final ProgressBar progress;
@@ -56,19 +57,27 @@ public final class DirectAudioActivity extends Activity {
                         .setAction("media").putExtra("slot", slot).putExtra("source", mix.id).putExtra("key", key));
         }
 
-        ImageButton key(LinearLayout row, String title, int icon, int key) {
-            ImageButton button = new ImageButton(DirectAudioActivity.this);
-            button.setImageResource(icon);
-            button.setImageTintList(android.content.res.ColorStateList.valueOf(ink));
-            button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            button.setPadding(dp(4), dp(8), dp(4), dp(8));
+        void bindKey(ImageButton button, String title, String resource, int fallback, int key) {
             button.setContentDescription(title + " · Source " + (slot + 1));
             button.setTooltipText(title);
-            button.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(accent == 0xffffffff ? 0x55ffffff : 0x5586beff), shape(fill, 10), null));
+            // Capture the displayed command even if the session changes before the next refresh.
             button.setOnClickListener(v -> sendKey(key));
+            int vector = getResources().getIdentifier(resource, "drawable", getPackageName());
+            button.setImageResource(vector == 0 ? fallback : vector);
+        }
+
+        ImageButton key(LinearLayout row, String title, String resource, int fallback, int key) {
+            ImageButton button = new ImageButton(DirectAudioActivity.this);
+            bindKey(button, title, resource, fallback, key);
+            boolean central = key == 'p' || key == 's';
+            button.setImageTintList(android.content.res.ColorStateList.valueOf(central ? onAccent : ink));
+            button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            button.setPadding(dp(3), dp(8), dp(3), dp(8));
+            button.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x33000000 | ((central ? onAccent : ink) & 0xffffff)),
+                    central ? shape(accent, 24) : null, shape(Color.WHITE, 24)));
             AppDialog.navigation(button, dark);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), 1);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), central ? 1.3f : 1f);
             if (row.getChildCount() != 0) lp.setMarginStart(dp(3));
             row.addView(button, lp);
             return button;
@@ -96,14 +105,15 @@ public final class DirectAudioActivity extends Activity {
             media = box(body, false);
             media.setPadding(0, dp(6), 0, 0);
             LinearLayout keys = box(media, true);
-            key(keys, "Previous", android.R.drawable.ic_media_previous, 'b');
-            key(keys, "Rewind", android.R.drawable.ic_media_rew, 'r');
-            key(keys, "Play", android.R.drawable.ic_media_play, 'p');
-            key(keys, "Pause", android.R.drawable.ic_media_pause, 's');
-            key(keys, "Fast-forward", android.R.drawable.ic_media_ff, 'f');
-            key(keys, "Next", android.R.drawable.ic_media_next, 'n');
-            int refresh = getResources().getIdentifier("media_refresh", "drawable", getPackageName());
-            details = key(keys, "Refresh media info", refresh == 0 ? android.R.drawable.ic_menu_rotate : refresh, '?');
+            keys.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            keys.setBackground(shape(fill, 28));
+            keys.setPadding(dp(3), dp(3), dp(3), dp(3));
+            key(keys, "Previous", "transport_previous", android.R.drawable.ic_media_previous, 'b');
+            key(keys, "Rewind", "transport_rewind", android.R.drawable.ic_media_rew, 'r');
+            playback = key(keys, "Play", "transport_play", android.R.drawable.ic_media_play, 'p');
+            key(keys, "Fast-forward", "transport_forward", android.R.drawable.ic_media_ff, 'f');
+            key(keys, "Next", "transport_next", android.R.drawable.ic_media_next, 'n');
+            details = key(keys, "Refresh media info", "media_refresh", android.R.drawable.ic_menu_rotate, '?');
             LinearLayout now = box(media, true);
             artwork = new ImageView(DirectAudioActivity.this);
             artwork.setVisibility(View.GONE);
@@ -144,6 +154,11 @@ public final class DirectAudioActivity extends Activity {
             media.setVisibility(mix.controllable() ? View.VISIBLE : View.GONE);
             details.setVisibility(mix.direct || mix.details ? View.VISIBLE : View.GONE);
             if (mix.controllable()) {
+                if (showingPlay != mix.sourcePaused) {
+                    showingPlay = mix.sourcePaused;
+                    if (showingPlay) bindKey(playback, "Play", "transport_play", android.R.drawable.ic_media_play, 'p');
+                    else bindKey(playback, "Pause", "transport_pause", android.R.drawable.ic_media_pause, 's');
+                }
                 NowPlaying info = mix.info;
                 boolean timed = info != null && info.duration > 0 && info.position >= 0;
                 progress.setVisibility(timed ? View.VISIBLE : View.GONE);
@@ -283,11 +298,12 @@ public final class DirectAudioActivity extends Activity {
 
     private void style(Button b, boolean primary) {
         boolean focus = !tv && b.hasFocus() && !b.isInTouchMode();
-        GradientDrawable d = shape(primary ? accent : fill, 24);
+        Palette.Action action = Palette.action(b.getText(), false);
+        GradientDrawable d = shape(action != null ? action.surface(dark) : primary ? accent : fill, 24);
         if (focus) d.setStroke(dp(3), dark ? Color.WHITE : 0xff053366);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(((primary ? onAccent : accent) & 0xffffff) | 0x30000000), d, null));
-        b.setTextColor(primary ? onAccent : ink);
+        b.setTextColor(action != null ? action.ink(dark) : primary ? onAccent : ink);
         b.setAlpha(b.isEnabled() ? 1f : .45f);
     }
 
@@ -1040,8 +1056,11 @@ public final class DirectAudioActivity extends Activity {
         }
     }
 
-    private static void caption(Button button, String text) {
-        if (!text.contentEquals(button.getText())) button.setText(text);
+    private void caption(Button button, String text) {
+        if (!text.contentEquals(button.getText())) {
+            button.setText(text);
+            style(button, button.isSelected());
+        }
     }
 
     private final Runnable refresh = new Runnable() {

@@ -537,6 +537,7 @@ pub fn run(device_id: Option<String>) -> ! {
         let started = Instant::now();
         let mut tick = 0u32;
         let mut last_status = String::new();
+        let mut desktop_player = None;
         let mut returning_to_usb = false;
         loop {
             if exited(&mut video) {
@@ -646,6 +647,13 @@ pub fn run(device_id: Option<String>) -> ! {
                     }
                     _ => {}
                 }
+            }
+            if audio.is_some() {
+                desktop_player.get_or_insert_with(|| crate::mpris::Player::start(
+                    &device_name, crate::mpris::Target::Adb(serial.clone()),
+                ));
+            } else {
+                desktop_player = None;
             }
             let playback = if let Some(child) = &audio
                 && !current.is_empty()

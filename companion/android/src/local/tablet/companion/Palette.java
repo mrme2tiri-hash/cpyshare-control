@@ -14,6 +14,31 @@ import android.widget.Switch;
 final class Palette {
     final int page, card, fill, accent, onAccent, ink, muted;
 
+    // Translucent action surfaces keep the underlying card visible.
+    enum Action {
+        START, STOP;
+
+        int surface(boolean dark) {
+            if (this == START) return dark ? 0x3839ce87 : 0x27139a59;
+            return dark ? 0x38ff5c69 : 0x26df233c;
+        }
+
+        int ink(boolean dark) {
+            if (this == START) return dark ? 0xff99f5c2 : 0xff00582e;
+            return dark ? 0xffffb6bc : 0xff96152b;
+        }
+    }
+
+    static Action action(CharSequence label, boolean dialogPrimary) {
+        String text = label.toString();
+        if (text.equals("Stop") || text.startsWith("Stop ")) return Action.STOP;
+        if (text.equals("Listen")) return dialogPrimary ? Action.START : null;
+        if (text.startsWith("Listen to ") || text.equals("Connect")
+                || text.equals("Start") || text.startsWith("Start ") || text.equals("Play"))
+            return Action.START;
+        return null;
+    }
+
     static boolean blue(Context c) {
         return !c.getSharedPreferences("appearance", 0).getBoolean("dynamic", true);
     }

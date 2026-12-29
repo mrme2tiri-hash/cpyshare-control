@@ -139,7 +139,8 @@ final class AppDialog extends AlertDialog.Builder {
         } else if (view instanceof Button || view instanceof EditText) {
             boolean primary = view.getId() == android.R.id.button1;
             boolean secondary = view.getId() == android.R.id.button2 || view.getId() == android.R.id.button3;
-            int color = primary ? colors.onAccent : secondary ? accent : ink;
+            Palette.Action action = view instanceof Button ? Palette.action(text.getText(), primary) : null;
+            int color = action != null ? action.ink(dark) : primary ? colors.onAccent : secondary ? accent : ink;
             if (view instanceof Button) text.setAllCaps(false);
             text.setTextColor(new ColorStateList(new int[][]{{-android.R.attr.state_enabled}, {}},
                     new int[]{(color & 0xffffff) | 0x77000000, color}));
@@ -148,7 +149,7 @@ final class AppDialog extends AlertDialog.Builder {
             text.setStateListAnimator(null);
             text.setBackgroundTintList(null);
             text.setBackground(new RippleDrawable(ColorStateList.valueOf(accent == Color.WHITE ? 0x33ffffff : 0x3386beff),
-                    surface(view, primary ? accent : secondary ? Color.TRANSPARENT : fill, view instanceof Button ? 24 : 12), null));
+                    surface(view, action != null ? action.surface(dark) : primary ? accent : secondary ? Color.TRANSPARENT : fill, view instanceof Button ? 24 : 12), null));
             text.setPadding(dp(view, 12), dp(view, 8), dp(view, 12), dp(view, 8));
             if (!primary && !secondary && view.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)view.getLayoutParams();

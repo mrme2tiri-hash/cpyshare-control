@@ -256,6 +256,8 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "b8129fbe68e9d592f248122903b77336cf583096c156dfca9480996b6fdddc69",
+    "f14bc63bcbe062d8e7aa838204a15ed489f820e8a1aa407bee2dd016bbb94965",
     "6a5f64f3eaf44eae01b65be739fc4ee504f50312f9cd21358d202ac48e3473ef",
     "d3fb930cd93d5a737d89dd6d2551395d3a8f71dcca1517f00d81f1e951d6e5fd",
     "ad1d01d48e4983491d8d638f1ca24f7ff3264978a1d2ee6fb5395d9d4e11013d",
@@ -1300,6 +1302,7 @@ def direct_audio(value):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     # The private invite pins the exact single-use self-signed certificate.
+    context.set_alpn_protocols(["cpyshare-media/2", "cpyshare-media/1"])
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     with socket.create_connection(endpoint, timeout=5) as raw, context.wrap_socket(raw) as stream:
@@ -1313,8 +1316,24 @@ def direct_audio(value):
                                "--channels=2", "--latency-msec=40", "--client-name=cpyshare control",
                                "--stream-name=Direct Android audio"], stdin=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as player:
-            print("Playing", flush=True)
+            # Older senders and those with remote control disabled remain audio only.
+            remote = stream.selected_alpn_protocol() == "cpyshare-media/2"
+            print("Playing remote" if remote else "Playing", flush=True)
+            keys = sys.stdin.buffer if remote else None
             while True:
+                # Read and write TLS on one thread. Never mix key bytes into PCM.
+                if keys is not None:
+                    ready, _, _ = select.select([keys, stream], [], [], 0 if stream.pending() else 5)
+                    if keys in ready:
+                        key = os.read(keys.fileno(), 1)
+                        if not key:
+                            keys = None
+                        elif key in (b"b", b"p", b"s", b"n"):
+                            stream.sendall(key)
+                    if stream not in ready and not stream.pending():
+                        if not ready:
+                            raise TimeoutError("Audio sender timed out")
+                        continue
                 block = stream.recv(4096)
                 if not block:
                     return

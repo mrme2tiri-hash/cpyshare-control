@@ -120,11 +120,7 @@ pub async fn pair_code(result: &gtk::Label, address: String, code: String) -> io
 }
 
 pub fn connection_address(ip: &str) -> io::Result<Option<String>> {
-    let advertised = adb(&["mdns", "services"], "3s")
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-        .unwrap_or_default();
+    let advertised = crate::pairing_fields::services().unwrap_or_default();
     let ports = crate::pairing_fields::mdns_ports(&advertised, ip, "_adb-tls-connect");
     if let [port] = ports.as_slice() {
         return Ok(Some(
@@ -134,7 +130,7 @@ pub fn connection_address(ip: &str) -> io::Result<Option<String>> {
     Ok(None)
 }
 
-pub fn row(wireless: &gtk::Entry) -> gtk::Expander {
+pub fn row(wireless: &gtk::Entry) -> (gtk::Expander, gtk::Entry) {
     let expander = gtk::Expander::new(Some("Pair with code (optional)"));
     let form = gtk::Box::new(gtk::Orientation::Vertical, 6);
     form.set_margin_top(6);
@@ -255,7 +251,7 @@ pub fn row(wireless: &gtk::Entry) -> gtk::Expander {
     form.append(&code_row);
     form.append(&result);
     expander.set_child(Some(&form));
-    expander
+    (expander, ip)
 }
 
 #[cfg(test)]

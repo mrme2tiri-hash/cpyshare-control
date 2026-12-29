@@ -39,6 +39,11 @@ case "$*" in
     *tcp.port) echo 5555;;
     *version.sdk) echo 34;;
     *get-state) echo device;;
+    *dumpsys*media_session*) echo 'package=music
+active=true
+state=PlaybackState {state=PLAYING(3)}
+metadata: description=Test song, Test artist, Test album';;
+    *'input keyevent 87') echo "$*" >> "$HOME/media-keys";;
     '-s fixture shell cmd media_session volume --stream 3 --get')
         v=$(cat "$HOME/volume")
         echo "$v" >> "$HOME/queries"
@@ -86,6 +91,22 @@ esac
     try:
         wait_for(lambda: streams("--no-audio") and streams("--audio-source=output"))
         video = streams("--no-audio")
+        if os.environ.get("CPYSHARE_TEST_MPRIS"):
+            # Run inside an isolated dbus-run-session.
+            import re
+            def dbus(dest, path, method, *args):
+                return subprocess.check_output(["gdbus", "call", "--session", "--dest", dest,
+                    "--object-path", path, "--method", method, *args], text=True)
+            def players():
+                names = dbus("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus.ListNames")
+                return re.findall(r"org.mpris.MediaPlayer2.cpyshare.instance[0-9_]+", names)
+            wait_for(players)
+            dest = players()[0]
+            player = "org.mpris.MediaPlayer2.Player"
+            path = "/org/mpris/MediaPlayer2"
+            wait_for(lambda: "Test song" in dbus(dest, path, "org.freedesktop.DBus.Properties.Get", player, "Metadata"))
+            dbus(dest, path, player + ".Next")
+            assert log("media-keys") == ["-s fixture shell input keyevent 87"]
         for duplicate in (0, 1):
             settings.write_text(f"ENABLE_AUDIO=1\nAUDIO_DUP={duplicate}\nAUDIO_MUTE_FALLBACK=1\n")
             normal = "--audio-dup" if duplicate else "--audio-source=output"

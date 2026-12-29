@@ -33,8 +33,15 @@ fn apply(index: usize) {
     } else {
         adw::ColorScheme::ForceDark
     });
+    let (start, stop) = if index == 2 {
+        ("#00582e", "#96152b")
+    } else {
+        ("#99f5c2", "#ffb6bc")
+    };
     let colors = format!(
         "@define-color cp_page {page};
+        @define-color cp_start {start};
+        @define-color cp_stop {stop};
         @define-color cp_card {card};
         @define-color cp_fill {fill};
         @define-color cp_ink {ink};

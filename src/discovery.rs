@@ -1,10 +1,11 @@
-use crate::profiles;
+use crate::{pairing_fields, profiles};
 use std::collections::BTreeMap;
 use std::io;
 use std::process::Command;
 
 #[derive(Clone, Debug, Default)]
 pub struct DiscoveredDevice {
+    pub nearby_ip: Option<String>,
     pub identity: String,
     pub model: String,
     pub usb: String,
@@ -52,10 +53,46 @@ fn property(transport: &str, key: &str) -> String {
     adb(&["-s", transport, "shell", "getprop", key]).unwrap_or_default()
 }
 
+fn include_nearby(devices: &mut Vec<DiscoveredDevice>, services: &str) {
+    for ip in pairing_fields::nearby(services) {
+        let host = ip.to_string();
+        let wireless = pairing_fields::unique_port(services, &host, "_adb-tls-connect")
+            .map(|port| std::net::SocketAddr::new(ip, port).to_string())
+            .unwrap_or_default();
+        let legacy = if pairing_fields::unique_port(services, &host, "_adb").is_some()
+            && pairing_fields::mdns_ports(services, &host, "_adb-tls-connect").is_empty()
+            && pairing_fields::mdns_ports(services, &host, "_adb-tls-pairing").is_empty()
+        {
+            std::net::SocketAddr::new(ip, 5555).to_string()
+        } else {
+            String::new()
+        };
+        if devices.iter().any(|d| (!wireless.is_empty() && d.wireless == wireless)
+            || (!legacy.is_empty() && d.legacy == legacy)) {
+            continue;
+        }
+        // An advertisement provides an address, never proof of device identity.
+        devices.push(DiscoveredDevice {
+            nearby_ip: Some(host),
+            wireless,
+            legacy,
+            ..Default::default()
+        });
+    }
+}
+
+fn authorized_list(list: io::Result<String>, services: &str) -> io::Result<String> {
+    match list {
+        Err(_) if !pairing_fields::nearby(services).is_empty() => Ok(String::new()),
+        other => other,
+    }
+}
+
 pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
     let store = profiles::with_store(|store| Ok(store.clone()))?;
-    let listed = adb(&["devices", "-l"])?;
-    let mdns = adb(&["mdns", "services"]).unwrap_or_default();
+    let listed = adb(&["devices", "-l"]);
+    let mdns = pairing_fields::services().unwrap_or_default();
+    let listed = authorized_list(listed, &mdns)?;
     let mut devices: BTreeMap<String, DiscoveredDevice> = BTreeMap::new();
 
     for line in listed.lines().skip(1) {
@@ -107,7 +144,9 @@ pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
         }
     }
 
-    for device in devices.values_mut() {
+    let mut devices: Vec<_> = devices.into_values().collect();
+    include_nearby(&mut devices, &mdns);
+    for device in &mut devices {
         device.saved_name = store
             .devices
             .iter()
@@ -135,12 +174,51 @@ pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
             .map(|saved| saved.name.clone());
     }
 
-    Ok(devices.into_values().collect())
+    Ok(devices)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_adb_list_only_blocks_discovery_without_advertisements() {
+        let failed = || Err(io::Error::other("ADB unavailable"));
+        assert!(authorized_list(failed(), "").is_err());
+        assert_eq!(authorized_list(failed(), "_adb-tls-connect._tcp 192.168.8.235:42002").unwrap(), "");
+    }
+
+    #[test]
+    fn nearby_before_authorization() {
+        let mut devices = Vec::new();
+        let services = "a _adb-tls-pairing._tcp 192.168.8.235:37001\n\
+                        a _adb-tls-connect._tcp 192.168.8.235:42002\n\
+                        b _adb-tls-pairing._tcp 192.168.8.236:37003";
+        include_nearby(&mut devices, services);
+        assert_eq!(devices.len(), 2);
+        assert_eq!(devices[0].nearby_ip.as_deref(), Some("192.168.8.235"));
+        assert_eq!(devices[0].wireless, "192.168.8.235:42002");
+        assert!(devices[1].wireless.is_empty());
+    }
+
+    #[test]
+    fn legacy_never_overrides_wireless_debugging() {
+        let mut devices = Vec::new();
+        include_nearby(&mut devices, "a _adb._tcp 192.0.2.1:5555\nb _adb._tcp 192.0.2.2:5555\nb _adb-tls-pairing._tcp 192.0.2.2:39000");
+        assert_eq!(devices[0].legacy, "192.0.2.1:5555");
+        assert!(devices[1].legacy.is_empty());
+    }
+
+    #[test]
+    fn authorized_endpoint_is_not_duplicated() {
+        let mut devices = vec![DiscoveredDevice {
+            wireless: "192.168.8.235:42002".into(),
+            ..Default::default()
+        }];
+        include_nearby(&mut devices, "a _adb-tls-connect._tcp 192.168.8.235:42002");
+        assert_eq!(devices.len(), 1);
+        assert!(devices[0].nearby_ip.is_none());
+    }
 
     #[test]
     fn discovery_ignores_prefixes_and_pairing_ports() {

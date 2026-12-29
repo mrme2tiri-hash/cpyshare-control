@@ -6,7 +6,7 @@ use std::process::{Child, Command, Stdio};
 use std::rc::Rc;
 use std::time::Duration;
 
-struct Player(Child);
+struct Player(Child, Option<crate::mpris::Player>);
 impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -22,8 +22,9 @@ fn start(invite: &str) -> std::io::Result<Player> {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?,
+        None,
     );
-    writeln!(child.0.stdin.take().unwrap(), "{}", invite.trim())?;
+    writeln!(child.0.stdin.as_mut().unwrap(), "{}", invite.trim())?;
     Ok(child)
 }
 
@@ -104,10 +105,15 @@ pub fn receiver() -> gtk::Expander {
                 BufReader::new(stdout).lines().next().and_then(Result::ok)
             })
             .await;
-            if matches!(ready, Ok(Some(ref line)) if line == "Playing")
+            if let Ok(Some(line)) = ready
                 && let (Some(p), Some(label)) = (weak.upgrade(), info.upgrade())
-                && p.borrow().as_ref().is_some_and(|c| c.0.id() == pid)
+                && let Some(child) = p.borrow_mut().as_mut().filter(|c| c.0.id() == pid)
             {
+                if line == "Playing remote" && let Some(pipe) = child.0.stdin.take() {
+                    child.1 = Some(crate::mpris::Player::start(
+                        "Android audio", crate::mpris::Target::Invite(pipe),
+                    ));
+                }
                 label.set_text("Listening · 48 kHz stereo. Closing this window ends playback.");
             }
         });

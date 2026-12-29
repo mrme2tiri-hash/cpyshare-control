@@ -234,6 +234,12 @@ impl Panel {
         } else {
             "Pair device"
         });
+        if s.connected || s.resume {
+            crate::appearance::session_action(&self.link, s.connected);
+        } else {
+            self.link.remove_css_class("cpyshare-start");
+            self.link.remove_css_class("cpyshare-stop");
+        }
         self.link
             .set_sensitive(s.connected || (s.attached && s.verified));
         self.connection.set_text(&s.connection_text());

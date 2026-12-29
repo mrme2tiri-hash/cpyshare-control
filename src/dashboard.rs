@@ -167,8 +167,12 @@ fn session(
     restart: &gtk::Button,
     message: &gtk::Label,
 ) -> gtk::Button {
-    let action = gtk::Button::with_label("Start");
-    action.set_valign(gtk::Align::Center);
+    let action = gtk::Button::new();
+    let content = adw::ButtonContent::builder()
+        .icon_name("media-playback-start-symbolic")
+        .label("Start")
+        .build();
+    action.set_child(Some(&content));
     action.set_sensitive(false);
     action.add_css_class("pill");
     crate::appearance::session_action(&action, false);
@@ -262,8 +266,13 @@ fn session(
                                 summary.remove_css_class("accent");
                             }
                             let verb = if state.running { "Stop" } else { "Start" };
-                            if button.label().as_deref() != Some(verb) {
-                                button.set_label(verb);
+                            if content.label() != verb {
+                                content.set_label(verb);
+                                content.set_icon_name(if state.running {
+                                    "media-playback-stop-symbolic"
+                                } else {
+                                    "media-playback-start-symbolic"
+                                });
                                 crate::appearance::session_action(&button, state.running);
                             }
                             if summary.text() != state.summary {
@@ -854,7 +863,7 @@ pub fn show(app: &adw::Application) {
     let action = session(device.id.clone(), &summary, &hint_text, &restart, &status);
     hero.append(&image);
     hero.append(&identity);
-    hero.append(&action);
+    picker_row.append(&action);
     let title = label("Mirroring");
     title.add_css_class("title-2");
     let top = gtk::Box::new(gtk::Orientation::Horizontal, 8);

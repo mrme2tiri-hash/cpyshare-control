@@ -41,6 +41,26 @@ public class UnifiedTest {
         assertEquals(0xff135ea8, new Palette(c, false).accent);
     }
 
+    @Test public void listenTabUsesThemeAndDialogUsesStartColor() {
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            DirectAudioActivity activity = screen.get();
+            View root = activity.findViewById(android.R.id.content);
+            Button tab = (Button)find(root, "Listen");
+            Button share = (Button)find(root, "Share");
+            share.performClick();
+            int selected = share.getCurrentTextColor();
+            tab.performClick();
+            assertEquals(selected, tab.getCurrentTextColor());
+            new AdbSetup(activity, "192.0.2.10", 0, null);
+            ShadowLooper.idleMainLooper();
+            android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            Button listen = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+            assertEquals("Listen", listen.getText().toString());
+            assertEquals(Palette.Action.START.ink(Palette.dark(activity)), listen.getCurrentTextColor());
+            dialog.dismiss();
+        }
+    }
+
     @Test public void themeIsOutsideExtraAndAboveFaq() {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
@@ -264,7 +284,7 @@ public class UnifiedTest {
         assertEquals(0, AudioControl.mediaKey('P'));
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             DirectAudioService.Mix a = new DirectAudioService.Mix(), b = new DirectAudioService.Mix();
-            b.remote = b.details = true;
+            b.remote = b.details = b.sourcePaused = true;
             DirectAudioService.mixes[0] = a;
             DirectAudioService.mixes[1] = b;
             DirectAudioService.active = DirectAudioService.receiving = true;
@@ -277,15 +297,20 @@ public class UnifiedTest {
             assertEquals(1, buttons.size());
             LinearLayout row = (LinearLayout)buttons.get(0).getParent();
             assertEquals(LinearLayout.HORIZONTAL, row.getOrientation());
-            assertEquals(7, row.getChildCount());
-            String[] order = {"Previous", "Rewind", "Play", "Pause", "Fast-forward", "Next", "Refresh media info"};
+            assertEquals(6, row.getChildCount());
+            String[] order = {"Previous", "Rewind", "Play", "Fast-forward", "Next", "Refresh media info"};
             for (int i = 0; i < order.length; i++) {
                 assertTrue(row.getChildAt(i) instanceof ImageButton);
                 assertEquals(order[i] + " · Source 2", row.getChildAt(i).getContentDescription());
                 assertTrue(row.getChildAt(i).isShown());
                 row.getChildAt(i).performClick();
             }
-            for (int key : new int[]{'b','r','p','s','f','n','?'}) {
+            b.sourcePaused = false;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertEquals("Pause · Source 2", buttons.get(0).getContentDescription());
+            b.sourcePaused = true; // State changed, but Pause is still visible.
+            buttons.get(0).performClick();
+            for (int key : new int[]{'b','r','p','f','n','?','s'}) {
                 Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
                 assertEquals("media", request.getAction());
                 assertEquals(1, request.getIntExtra("slot", -1));

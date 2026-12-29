@@ -26,12 +26,13 @@ pub fn split(value: &str) -> Option<(String, String)> {
 }
 
 fn advertisements<'a>(text: &'a str, service: &'a str) -> impl Iterator<Item = SocketAddr> + 'a {
+    let legacy = service == "_adb";
     let marker = format!("{service}._tcp");
     text.lines().filter_map(move |line| {
         let (_, tail) = line.rsplit_once(&marker)?;
-        let addr = tail.trim_start_matches('.').split_whitespace().next()?.parse::<SocketAddr>().ok()?;
+        let addr = tail.trim_start_matches(".local").trim_start_matches('.').split_whitespace().next()?.parse::<SocketAddr>().ok()?;
         let ip = addr.ip();
-        (addr.port() != 0 && addr.port() != 5555 && !ip.is_loopback()
+        (addr.port() != 0 && (addr.port() == 5555) == legacy && !ip.is_loopback()
             && !ip.is_unspecified() && !ip.is_multicast()).then_some(addr)
     })
 }
@@ -52,12 +53,68 @@ pub fn mdns_ports(text: &str, ip: &str, service: &str) -> Vec<u16> {
 pub fn nearby(text: &str) -> std::collections::BTreeSet<IpAddr> {
     advertisements(text, "_adb-tls-pairing")
         .chain(advertisements(text, "_adb-tls-connect"))
+        .chain(advertisements(text, "_adb"))
         .map(|addr| addr.ip())
         .collect()
 }
 
+// avahi-browse -pr emits resolved services as
+// =;interface;protocol;instance;type;domain;hostname;address;port;txt...
+fn avahi_services(output: &str) -> String {
+    let mut services = String::new();
+    for line in output.lines() {
+        let fields: Vec<_> = line.splitn(10, ';').collect();
+        if fields.len() < 9 || fields[0] != "=" || fields[5] != "local"
+            || !matches!(fields[4], "_adb-tls-pairing._tcp" | "_adb-tls-connect._tcp" | "_adb._tcp")
+        {
+            continue;
+        }
+        let Ok(ip) = fields[7].parse::<IpAddr>() else { continue };
+        let Ok(port) = fields[8].parse::<u16>() else { continue };
+        // Never associate an Avahi announcement with an authorized ADB serial.
+        services.push_str(&format!("{} {}\n", fields[4], SocketAddr::new(ip, port)));
+    }
+    services
+}
+
+fn avahi() -> String {
+    let Some(browser) = ["/usr/bin/avahi-browse", "/bin/avahi-browse"]
+        .into_iter()
+        .find(|path| std::path::Path::new(path).is_file())
+    else {
+        return String::new();
+    };
+    std::thread::scope(|scope| {
+        let jobs = ["_adb-tls-connect._tcp", "_adb-tls-pairing._tcp", "_adb._tcp"].map(|kind| {
+            scope.spawn(move || {
+                let output = std::process::Command::new("/usr/bin/timeout")
+                    .args(["--kill-after=1s", "3s", browser, "-prt", kind])
+                    .output().ok()?;
+                Some(avahi_services(&String::from_utf8_lossy(&output.stdout)))
+            })
+        });
+        jobs.into_iter().filter_map(|job| job.join().ok().flatten()).collect()
+    })
+}
+
 pub fn services() -> Result<String, String> {
-    port_adb(&["mdns", "services"])
+    std::thread::scope(|scope| {
+        let browse = scope.spawn(avahi);
+        let mut adb = port_adb(&["mdns", "services"]);
+        // A newly started ADB daemon can return before the first announcements.
+        if adb.as_ref().is_ok_and(|text| nearby(text).is_empty()) {
+            std::thread::sleep(std::time::Duration::from_millis(850));
+            if let Ok(retry) = port_adb(&["mdns", "services"]) {
+                adb = Ok(retry);
+            }
+        }
+        let extra = browse.join().unwrap_or_default();
+        if extra.is_empty() {
+            adb
+        } else {
+            Ok(format!("{}\n{extra}", adb.unwrap_or_default()))
+        }
+    })
 }
 
 pub fn unique_port(text: &str, host: &str, service: &str) -> Option<u16> {
@@ -70,6 +127,19 @@ pub fn unique_port(text: &str, host: &str, service: &str) -> Option<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn avahi_supplements_adb_without_mixing_ports() {
+        let mut text = avahi_services("=;wifi;IPv4;phone;_adb-tls-connect._tcp;local;phone.local;192.168.8.235;41234;\n\
+            =;wifi;IPv4;phone;_adb-tls-pairing._tcp;local;phone.local;192.168.8.235;39876;\n\
+            =;wifi;IPv4;tv;_adb._tcp;local;tv.local;192.168.8.236;5555;\n\
+            =;wifi;IPv4;other;_http._tcp;local;other.local;192.168.8.237;80;");
+        text.push_str("adb-phone _adb-tls-connect._tcp.local. 192.168.8.235:41234");
+        assert_eq!(nearby(&text).len(), 2);
+        assert_eq!(unique_port(&text, "192.168.8.235", "_adb-tls-connect"), Some(41234));
+        assert_eq!(unique_port(&text, "192.168.8.235", "_adb-tls-pairing"), Some(39876));
+        assert_eq!(unique_port(&text, "192.168.8.236", "_adb"), Some(5555));
+    }
+
     #[test]
     fn nearby_includes_only_usable_wireless_endpoints() {
         let text = "a _adb-tls-pairing._tcp. 192.0.2.3:33000\n\
@@ -220,7 +290,7 @@ pub fn discover(pair_ip: &str, connect_ip: &str, device_id: &str) -> Result<Port
     let device = crate::profiles::profile_by_id(device_id).map_err(|error| error.to_string())?;
     let listed_result = port_adb(&["devices"]);
     let listed = listed_result.as_deref().unwrap_or("");
-    let mdns_result = port_adb(&["mdns", "services"]);
+    let mdns_result = services();
     let mdns = mdns_result.as_deref().unwrap_or("");
     let pairing = mdns_ports(mdns, pair_ip, "_adb-tls-pairing");
     let advertised = mdns_ports(mdns, connect_ip, "_adb-tls-connect");

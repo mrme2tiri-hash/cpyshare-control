@@ -1,5 +1,6 @@
 """Private invite validation and the pinned TLS boundary, without ADB or an audio device."""
 import io
+import os
 import socket
 import threading
 import unittest
@@ -18,8 +19,10 @@ class InviteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bridge.parse_invite(f"cpy1/10.0.1.1/{port}/" + "a"*64 + "/" + "b"*32)
 
-    def transfer(self, wrong_pin=False):
+    def transfer(self, wrong_pin=False, remote=False):
         context, pin, _ = bridge.credentials()
+        if remote:
+            context.set_alpn_protocols(["cpyshare-media/2"])
         payload = bytes(range(256)) * 8
         secret = "5" * 32
         with socket.socket() as listener:
@@ -37,6 +40,8 @@ class InviteTests(unittest.TestCase):
                     if received[0]:
                         peer.sendall(b"PC")
                         peer.sendall(b"M1" + payload)
+                        if remote:
+                            received.append(peer.recv(1))
             worker = threading.Thread(target=sender, daemon=True)
             worker.start()
             player = MagicMock()
@@ -54,10 +59,20 @@ class InviteTests(unittest.TestCase):
                         bridge.direct_audio(value)
                     play.assert_not_called()
                 else:
-                    bridge.direct_audio(value)
+                    if remote:
+                        read_fd, write_fd = os.pipe()
+                        with os.fdopen(read_fd, "rb") as pipe, patch.object(bridge.sys, "stdin") as stdin:
+                            stdin.buffer = pipe
+                            os.write(write_fd, b"n")
+                            os.close(write_fd)
+                            bridge.direct_audio(value)
+                    else:
+                        bridge.direct_audio(value)
                     self.assertEqual(player.stdin.getvalue(), payload)
                     self.assertNotIn(secret, str(play.call_args))
             worker.join(timeout=5)
+            if remote:
+                self.assertEqual(received.pop(), b"n")
             self.assertEqual(received, [b"" if wrong_pin else f"cpy1 {secret}\n".encode()])
 
     def test_pin_checked_before_secret(self):
@@ -65,3 +80,7 @@ class InviteTests(unittest.TestCase):
 
     def test_decrypts_pcm_only(self):
         self.transfer()
+
+
+    def test_negotiated_media_command(self):
+        self.transfer(remote=True)
