@@ -256,6 +256,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "5381f8de2e4033d14ee2a2e44a6d7410f34822d243a614d307598c6a2c6490db",
     "b8129fbe68e9d592f248122903b77336cf583096c156dfca9480996b6fdddc69",
     "f14bc63bcbe062d8e7aa838204a15ed489f820e8a1aa407bee2dd016bbb94965",
     "6a5f64f3eaf44eae01b65be739fc4ee504f50312f9cd21358d202ac48e3473ef",
