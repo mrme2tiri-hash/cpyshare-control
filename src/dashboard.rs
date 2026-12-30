@@ -531,13 +531,21 @@ fn faq() -> gtk::Box {
     body
 }
 
-fn tabs(body: &gtk::Box) -> gtk::Stack {
+fn tabs(body: &gtk::Box, primary: bool) -> gtk::Stack {
     let stack = gtk::Stack::new();
     stack.set_vhomogeneous(false);
     stack.set_hhomogeneous(false);
     let switch = gtk::StackSwitcher::new();
     switch.set_stack(Some(&stack));
-    switch.set_halign(gtk::Align::Center);
+    switch.set_hexpand(true);
+    switch.set_halign(gtk::Align::Fill);
+    if primary {
+        if let Some(layout) = switch.layout_manager().and_downcast::<gtk::BoxLayout>() {
+            layout.set_homogeneous(true);
+        }
+    } else {
+        switch.add_css_class("secondary-tabs");
+    }
     switch.add_css_class("cpyshare-tabs");
     body.append(&switch);
     body.append(&stack);
@@ -627,17 +635,17 @@ fn preferences(
     let id = &profile.id;
     let body = column(8);
     body.set_margin_top(10);
-    let scope = tabs(&body);
+    let scope = tabs(&body, true);
     let device_body = column(8);
     let general_body = column(8);
     scope.add_titled(&device_body, Some("device"), "Device settings");
     scope.add_titled(&general_body, Some("general"), "General");
     scope.add_titled(&page(&faq()), Some("help"), "Help");
     let picker = column(0);
-    picker.set_halign(gtk::Align::Center);
+    picker.set_hexpand(true);
     device_body.append(&picker);
-    let tabs = tabs(&device_body);
-    let general = self::tabs(&general_body);
+    let tabs = tabs(&device_body, false);
+    let general = self::tabs(&general_body, false);
 
     let app = column(12);
     let (theme_row, theme) = crate::appearance::picker(status);
@@ -790,6 +798,16 @@ fn preferences(
     capture.append(&crate::mic_meter::row());
     capture.append(&crate::webcam_controls::controls(status, display_name));
     tabs.add_titled(&page(&capture), Some("capture"), "Mic & camera");
+    // Distribute spare width without forcing the longest label onto every tab.
+    for stack in [&scope, &tabs, &general] {
+        if let Some(switch) = stack.prev_sibling() {
+            let mut child = switch.first_child();
+            while let Some(button) = child {
+                button.set_hexpand(true);
+                child = button.next_sibling();
+            }
+        }
+    }
     Preferences {
         body,
         scope,

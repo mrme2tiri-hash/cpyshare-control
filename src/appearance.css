@@ -125,3 +125,21 @@ popover list > row:selected { background: @cp_fill; color: @cp_ink; }
   padding: 6px 8px;
   border-radius: 22px;
 }
+
+.cpyshare .cpyshare-tabs.secondary-tabs {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: inset 0 -1px alpha(@cp_ink, 0.16);
+}
+.cpyshare .cpyshare-tabs.secondary-tabs > button,
+.cpyshare .cpyshare-tabs.secondary-tabs > button:checked {
+  background: transparent;
+  color: @cp_ink;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 4px 6px;
+}
+.cpyshare .cpyshare-tabs.secondary-tabs > button:checked {
+  color: @cp_accent;
+  box-shadow: inset 0 -3px @cp_accent;
+}

@@ -69,7 +69,7 @@ impl State {
             return match self.transport.as_str() {
                 "USB" => "Paired over USB".into(),
                 "Legacy 5555" => "Paired over legacy Wi-Fi · Port 5555".into(),
-                _ => "Paired over Wi-Fi · USB has priority".into(),
+                _ => "Paired over Wi-Fi".into(),
             };
         }
         if self.connected {
@@ -192,6 +192,7 @@ struct Panel {
     install: gtk::Button,
     link: gtk::Button,
     forget: gtk::Button,
+    time_row: gtk::Box,
     duration: gtk::SpinButton,
     forever: gtk::CheckButton,
     lease: gtk::Label,
@@ -226,6 +227,9 @@ impl Panel {
             .set_sensitive(s.attached && !s.verified && !s.connected);
         let remembered = s.expires > 0;
         let editable = !s.connected && s.eligible && !s.resume;
+        self.install.set_visible(!s.verified && !s.connected);
+        self.time_row.set_visible(editable);
+        self.forever.set_visible(editable);
         self.forever.set_sensitive(editable);
         self.duration
             .set_sensitive(editable && !self.forever.is_active());
@@ -235,6 +239,7 @@ impl Panel {
             .ok()
             .and_then(|v| v.format("%x %H:%M").ok())
             .unwrap_or_default();
+        self.lease.set_visible(!s.paired);
         self.lease.set_text(&if s.updated {
             "The previous pairing cannot be reused with this APK.".into()
         } else if s.expires == 253402300799 {
@@ -271,7 +276,17 @@ impl Panel {
         }
         self.link
             .set_sensitive(s.connected || (s.attached && s.verified));
-        self.connection.set_text(&s.connection_text());
+        let connection = if s.paired {
+            let duration = match s.expires {
+                0 => "This session only".to_owned(),
+                253402300799 => "Until revoked".to_owned(),
+                _ => format!("Until {expiry}"),
+            };
+            format!("{} · {duration}", s.connection_text())
+        } else {
+            s.connection_text()
+        };
+        self.connection.set_text(&connection);
         self.warning.set_text(s.warning());
         self.warning.set_visible(!s.warning().is_empty());
         if self.code.text() != s.pin {
@@ -531,6 +546,7 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     caption.set_hexpand(true);
     time_row.append(&caption);
     time_row.append(&duration);
+    time_row.set_visible(false);
     pairing.append(&time_row);
     let forever = gtk::CheckButton::with_label("Until revoked");
     forever.set_sensitive(false);
@@ -538,6 +554,7 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     forever.connect_toggled(move |check| {
         spin.set_sensitive(check.is_sensitive() && !check.is_active())
     });
+    forever.set_visible(false);
     pairing.append(&forever);
     let lease = label("");
     pairing.append(&lease);
@@ -589,6 +606,7 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
         install,
         link,
         forget,
+        time_row,
         duration,
         forever,
         lease,
