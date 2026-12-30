@@ -13,9 +13,10 @@ For Tailscale over 5G, choose **Share → Android capture → Network → VPN on
 
 ## PC dashboard
 
-1. Pair the phone in **Preferences → Device settings → Companion** on Linux. Enable **Allow this companion to control all PC profiles**.
+1. Pair the phone in **Preferences → Device settings → Companion** on Linux. Enable **Allow control and preview of all PC profiles**.
 2. Open **Mirroring controls** on the phone and pick a device. Controls stay visible and dimmed while offline. Start video mirroring to use live display controls.
-3. For manual entry, enable **Allow manual lock-screen keys on other profiles** on the PC. Select another mirrored device connected by USB or verified Wireless debugging, open its lock screen and tap **PIN or password**. Android may restrict input.
+3. To see the other device, tap **Show preview** on Android. Use USB or verified Wireless debugging for the mirror and install FFmpeg on Linux. Tap **Hide preview** to stop. The preview ends after two minutes or when you leave the screen.
+4. For manual entry, enable **Allow manual lock-screen keys on other profiles** on the PC. Select another mirrored device connected by USB or verified Wireless debugging, open its lock screen and tap **PIN or password**. Android may restrict input.
 
 ## Upgrade
 

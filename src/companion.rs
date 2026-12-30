@@ -318,6 +318,9 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
             if info["stay"].is_boolean() {
                 result["stay"] = info["stay"].clone();
             }
+            result["mirrorPreview"] = json!(
+                device.id != id && dashboard && info["secure"] == true
+            );
             result["keypad"] = json!(
                 device.id != id && granted(controller, "KEYPAD_ID") && info["secure"] == true
             );

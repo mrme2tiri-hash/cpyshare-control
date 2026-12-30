@@ -76,6 +76,10 @@ public final class MainActivity extends Activity {
     private int port, generation, failures;
     private boolean busy, polling, online;
     private String token, fingerprint;
+    private MirrorPreview preview;
+    private android.widget.ImageView picture;
+    private Button previewButton;
+    private String previewId;
     private JSONObject state;
     private AlertDialog dialog;
     private Channel deviceVolume, shareVolume;
@@ -372,6 +376,15 @@ public final class MainActivity extends Activity {
         controls = box(body, false);
         LinearLayout session = box(controls, true);
         label(session, "Session controls", 19, ink, true);
+        picture = new android.widget.ImageView(this);
+        picture.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        picture.setVisibility(View.GONE);
+        picture.setBackground(shape(android.graphics.Color.BLACK, 16));
+        picture.setClipToOutline(true);
+        session.addView(picture, -1, dp(204));
+        previewButton = button(session, "Show preview", v -> togglePreview());
+        previewButton.setBackground(shape(soft, 24));
+        previewButton.setTextColor(ink);
         new Toggle(session, "Session", "mirror");
         recover = button(session, "Restart scrcpy for this device", v -> command("recover"));
 
@@ -393,6 +406,7 @@ public final class MainActivity extends Activity {
         keypad = button(liveDisplay, "PIN or password", v -> {
             if (!online || state == null || !state.optBoolean("keypad") || !otherDevice()) return;
             closeKeys();
+            stopPreview();
             keys = new ManualKeys(this, state.optString("name"), state.optString("profile"), port, fingerprint, token);
         });
         LinearLayout sound = box(controls, true);
@@ -667,6 +681,42 @@ public final class MainActivity extends Activity {
 
     private boolean otherDevice() { return state != null && state.optBoolean("other"); }
 
+    private void stopPreview() {
+        if (preview == null) return;
+        MirrorPreview old = preview;
+        preview = null;
+        old.close();
+        picture.setImageDrawable(null);
+        picture.setVisibility(View.GONE);
+        previewButton.setText("Show preview");
+    }
+
+    private void togglePreview() {
+        if (preview != null) { stopPreview(); return; }
+        if (!resumed || !interactive || busy || !MirrorPreview.eligible(state)) return;
+        MirrorPreview current = preview = new MirrorPreview();
+        previewId = state.optString("profile");
+        picture.setContentDescription("Live preview of " + state.optString("name"));
+        previewButton.setText("Cancel preview");
+        current.start(port, fingerprint, token, previewId, new MirrorPreview.Listener() {
+            public void frame(android.graphics.Bitmap bitmap, java.util.concurrent.CountDownLatch shown) {
+                ui.post(() -> {
+                    if (preview == current && resumed) {
+                        picture.setImageBitmap(bitmap);
+                        picture.setVisibility(View.VISIBLE);
+                        previewButton.setText("Hide preview");
+                    }
+                    shown.countDown();
+                });
+            }
+            public void ended(String reason) {
+                ui.post(() -> {
+                    if (preview == current) { stopPreview(); message.setText(reason); }
+                });
+            }
+        });
+    }
+
     private void closeKeys() {
         if (keys != null) keys.close();
         keys = null;
@@ -690,6 +740,7 @@ public final class MainActivity extends Activity {
             String id = next.optString("id");
             if (!id.matches("[A-Za-z0-9_-]{1,64}")) return;
             closeKeys();
+            stopPreview();
             request(token + " " + (next.optBoolean("paired") ? "status" : "target." + id + ".status"), "switch");
         }).setNegativeButton("Cancel", null).show();
     }
@@ -799,6 +850,10 @@ public final class MainActivity extends Activity {
             code.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
         }
         connectionState(paired && online && state != null);
+        boolean available = interactive && MirrorPreview.eligible(state);
+        if (!available || !state.optString("profile").equals(previewId)) stopPreview();
+        previewButton.setVisibility(!interactive || available ? View.VISIBLE : View.GONE);
+        previewButton.setEnabled(available && !busy);
         pair.setEnabled(!busy && port != 0);
         paste.setEnabled(!busy && port != 0);
         code.setEnabled(!busy && port != 0);
@@ -1033,7 +1088,7 @@ public final class MainActivity extends Activity {
         }
         SettingsBackup.result(this, request, result, data);
     }
-    @Override protected void onPause() { closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onPause() { stopPreview(); closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
         generation++;
         if (dialog != null) dialog.dismiss();

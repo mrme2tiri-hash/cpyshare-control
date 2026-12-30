@@ -20,6 +20,20 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void mirrorPreviewNeedsAnotherLiveDevice() throws Exception {
+        org.json.JSONObject state = new org.json.JSONObject().put("profile","tablet");
+        for (String key : new String[]{"other","video","mirror","liveVideo","mirrorPreview"}) {
+            assertFalse(MirrorPreview.eligible(state));
+            state.put(key,true);
+        }
+        assertTrue(MirrorPreview.eligible(state));
+        state.put("other",false);
+        assertFalse(MirrorPreview.eligible(state));
+        assertFalse(MirrorPreview.remote("127.0.0.1"));
+        assertFalse(MirrorPreview.remote("localhost"));
+        assertTrue(MirrorPreview.remote(""));
+    }
+
     @Test public void backupRestoresPreferencesWithoutAuthority() throws Exception {
         Context c = RuntimeEnvironment.getApplication();
         android.content.SharedPreferences p = c.getSharedPreferences("direct",0);

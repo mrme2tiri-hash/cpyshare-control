@@ -49,6 +49,42 @@ class Dashboard(unittest.TestCase):
             self.server.route = "other"
             self.assertFalse(allowed())
 
+    def test_preview_uses_dashboard_grant_without_keypad(self):
+        settings = {"COMPANION_ID":"a"*64, "DASHBOARD_ID":"a"*64}
+        def allowed(device):
+            return bridge.dashboard_access(self.server, self.token, device, "chosen")
+        with patch.object(bridge, "profile", return_value=("phone", "chosen", settings)):
+            self.assertTrue(allowed("tablet"))
+            self.assertFalse(allowed("phone"))
+            self.assertFalse(bridge.keypad_access(self.server, self.token, "tablet", "chosen"))
+            settings.pop("DASHBOARD_ID")
+            self.assertFalse(allowed("tablet"))
+
+    def test_preview_checks_physical_identity_across_transports(self):
+        controller = ("settings", "a"*16)
+        self.server.target.device_id = bridge.digest("phone", controller)
+        adb = ("adb", "-t", "5")
+        with patch.object(bridge, "live_route", return_value=("path",adb,True)), \
+             patch.object(bridge, "identity",return_value=controller), \
+             patch.object(bridge, "adb_identity") as target, \
+             patch.object(bridge, "run",return_value="192.168.8.2:45678"):
+            for target.return_value in (controller, None, ("getprop","another")):
+                with self.assertRaises(RuntimeError):
+                    bridge.preview_route(self.server,"tablet","chosen")
+            target.return_value = ("settings", "b"*16)
+            with self.assertRaises(RuntimeError):
+                bridge.preview_route(self.server,"tablet","192.168.8.2:43210")
+            self.assertEqual(bridge.preview_route(self.server,"tablet","chosen"),("path",adb,"192.168.8.2"))
+            target.assert_called_with(adb)
+
+    def test_preview_cancel_before_capture(self):
+        with patch.object(bridge, "dashboard_access", return_value=True), \
+             patch.object(bridge.shutil, "which",return_value="ffmpeg"), \
+             patch.object(bridge, "preview_route", return_value=(Mock(),("adb",),"")), \
+             patch.object(bridge, "preview_process") as capture:
+            bridge.mirror_preview(self.server, Mock(), io.BytesIO(), self.token, "tablet")
+            capture.assert_not_called()
+
     def test_removed_profile_ends_manual_input(self):
         controller = {"id": "phone", "settings": {"USB": "chosen", **{
             k: "a"*64 for k in ("COMPANION_ID", "DASHBOARD_ID", "KEYPAD_ID")}}}

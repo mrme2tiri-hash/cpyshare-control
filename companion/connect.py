@@ -149,11 +149,15 @@ def preferred_wireless(settings, *, derive=True):
 
 
 def identity(serial):
+    return adb_identity(("adb", "-s", serial))
+
+
+def adb_identity(adb):
     # Only compare in memory. An address or APK alone is not device identity.
     for command, pattern in [(("settings", "get", "secure", "android_id"), r"[0-9a-fA-F]{16}"),
                              (("getprop", "ro.serialno"), r"[a-zA-Z0-9_.-]{5,}")]:
         with contextlib.suppress(RuntimeError, subprocess.SubprocessError):
-            value = run("adb", "-s", serial, "shell", *command, timeout=3)
+            value = run(*adb, "shell", *command, timeout=3)
             if re.fullmatch(pattern, value) and value.lower() not in ("unknown", "null", "0123456789abcdef") and value.strip("0"):
                 return command[0], value
     return None
@@ -290,6 +294,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "bf5502801385f8e43dfdb8147ba21e7edffff8ceefc41fa754cdc046af375e2b",
     "5d3ffa4344dd2e407964bc69d41b78da3dd9da4288e9b990c12204c56717be99",
     "aa419f267a12470a7bdc1150768833d134727c6a0bc613434d516ab58b0e0981",
     "a97c8b082f9ff8c55c6f9a3e1bd9d150ef13b4511e02726eb557b4a4e5503401",
@@ -823,13 +828,96 @@ def live(device, action):
 
 
 def keypad_access(server, key, device, route):
+    return dashboard_access(server, key, device, route, keypad=True)
+
+
+def dashboard_access(server, key, device, route, *, keypad=False):
     if (server.closed.is_set() or not route or server.route != route
             or not server.auth.accepts(key) or server.device == device):
         return False
     _, usb, settings = profile(server.device, target=device)
     identity = server.target.device_id
     return (usb == server.usb and bool(identity)
-            and all(settings.get(prop) == identity for prop in ("COMPANION_ID", "DASHBOARD_ID", "KEYPAD_ID")))
+            and settings.get("COMPANION_ID") == settings.get("DASHBOARD_ID") == identity
+            and (not keypad or settings.get("KEYPAD_ID") == identity))
+
+
+def preview_route(server, device, route):
+    path, adb, secure = live_route(device)
+    if not secure:
+        raise RuntimeError("Preview requires USB or Wireless debugging.")
+    # Compare like-for-like on live transports, never compare profile-salted digests.
+    controller = identity(route)
+    target = adb_identity(adb)
+    if (not controller or not target or controller[0] != target[0]
+            or controller[1].lower() == target[1].lower()
+            or digest(server.device, controller) != server.target.device_id):
+        raise RuntimeError("Cannot verify a distinct target.")
+    serial = run(*adb, "get-serialno")
+    host = str(ipaddress.IPv4Address(serial.rsplit(":", 1)[0])) if ":" in serial else ""
+    if serial == route or (host and host == route.rsplit(":", 1)[0]):
+        raise RuntimeError("Self preview disabled.")
+    return path, adb, host
+
+
+@contextlib.contextmanager
+def preview_process(args, stdin):
+    with subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, bufsize=0) as child:
+        try:
+            yield child.stdout
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def preview_frames(stream, permitted):
+    pending = bytearray()
+    while permitted():
+        if not select.select([stream], [], [], 0.5)[0]:
+            continue
+        chunk = stream.read(65536)
+        if not chunk:
+            return
+        pending.extend(chunk)
+        while (end := pending.find(b"\xff\xd9")) >= 0:
+            end += 2
+            if end > 524288 or not pending.startswith(b"\xff\xd8"):
+                return
+            yield bytes(pending[:end])
+            del pending[:end]
+        if len(pending) > 524288:
+            return
+
+
+def mirror_preview(server, client, reader, key, device):
+    route = server.route
+    def allowed():
+        return dashboard_access(server, key, device, route)
+    if not allowed() or not shutil.which("ffmpeg"):
+        raise RuntimeError("Preview unavailable.")
+    path, adb, host = preview_route(server, device, route)
+    def active():
+        # While waiting for a frame the client owes no data. EOF cancels idle capture.
+        return path.exists() and allowed() and not select.select([client], [], [], 0)[0]
+    client.settimeout(4)
+    reply(client, {"ready": True, "host": host})
+    # Wait for the phone's local interface check before starting capture.
+    if reader.read(1) != b"\x01" or not active():
+        return
+    capture = [*adb, "exec-out", "screenrecord", "--output-format=h264",
+               "--bit-rate", "1500000", "--time-limit", "120", "-"]
+    convert = ["ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1",
+               "-probesize", "32768", "-analyzeduration", "100000", "-f", "h264", "-i", "pipe:0",
+               "-vf", "fps=5,scale=384:384:force_original_aspect_ratio=decrease:force_divisible_by=2",
+               "-threads", "1", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
+    with preview_process(capture, subprocess.DEVNULL) as video, preview_process(convert, video) as frames:
+        for frame in preview_frames(frames, active):
+            if not active():
+                break
+            client.sendall(struct.pack(">I", len(frame)) + frame)
+            if reader.read(1) != b"\x01":
+                break
 
 
 def keypad_session(device, reader, respond, permitted):
@@ -906,6 +994,15 @@ class Handler(socketserver.StreamRequestHandler):
         if target:
             device, action = target.groups()
             command = action.removeprefix("confirm.")
+            if action == "mirrorPreview":
+                if not srv.preview_lock.acquire(blocking=False):
+                    reply(client, {"error": "Preview already open."})
+                    return
+                try:
+                    mirror_preview(srv, client, self.rfile, key, device)
+                finally:
+                    srv.preview_lock.release()
+                return
             if action == "keypad":
                 route = srv.route
                 client.settimeout(45)
@@ -1010,6 +1107,7 @@ class Bridge(socketserver.ThreadingTCPServer):
         self.tls, self.fingerprint, self.material = credentials(resume)
         self.auth = Pairing(minutes, resume)
         self.closed = threading.Event()
+        self.preview_lock = threading.Lock()
         self.mixing = threading.Lock()
         self.listening = threading.Lock()
         self.listener = None

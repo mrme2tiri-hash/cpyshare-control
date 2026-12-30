@@ -700,7 +700,7 @@ fn preferences(
     companion.add_css_class("cp-panel");
     companion_page.append(&companion);
     for (permission, title) in [
-        ("DASHBOARD_ID", "Allow this companion to control all PC profiles"),
+        ("DASHBOARD_ID", "Allow control and preview of all PC profiles"),
         ("KEYPAD_ID", "Allow manual lock-screen keys on other profiles"),
     ] {
         let check = gtk::CheckButton::with_label(title);
