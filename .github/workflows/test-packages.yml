@@ -23,7 +23,7 @@ jobs:
             -e 's/android:label="cpyshare control"/android:label="cpyshare test"/' companion/android/AndroidManifest.xml
           bash companion/build.sh
           mkdir artifacts
-          cp companion/build/cpyshare-companion.apk artifacts/cpyshare-0.13.2-test.apk
+          cp companion/build/cpyshare-companion.apk artifacts/cpyshare-0.13.3-test.apk
           cd artifacts
           sha256sum *.apk > SHA256SUMS
       - uses: actions/upload-artifact@v4
