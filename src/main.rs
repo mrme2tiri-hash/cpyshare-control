@@ -1096,6 +1096,7 @@ fn finish_device_selection(
     target: String,
     legacy_running: bool,
     action: &'static str,
+    tab: Option<glib::GString>,
 ) {
     if action == "cancel" {
         guard.set(true);
@@ -1146,7 +1147,7 @@ fn finish_device_selection(
                 if let Some(window) = window
                     && let Some(app) = window.application().and_downcast::<adw::Application>()
                 {
-                    dashboard::show(&app);
+                    dashboard::show_at(&app, tab.as_deref());
                     window.close();
                 }
             }
@@ -1172,6 +1173,7 @@ fn request_device_selection(
     status: gtk::Label,
     guard: std::rc::Rc<std::cell::Cell<bool>>,
     target: String,
+    tab: Option<glib::GString>,
 ) {
     let previous = match profiles::active_profile() {
         Ok(device) => device.id,
@@ -1185,6 +1187,12 @@ fn request_device_selection(
     }
 
     picker.set_sensitive(false);
+    if tab.is_some() {
+        finish_device_selection(
+            picker, result, status, guard, previous, target, false, "view", tab,
+        );
+        return;
+    }
     result.set_text("Checking running sessions...");
     glib::spawn_future_local(async move {
         let outcome = gio::spawn_blocking(|| {
@@ -1221,6 +1229,7 @@ fn request_device_selection(
                 target,
                 legacy_running,
                 "view",
+                None,
             );
             return;
         }
@@ -1272,6 +1281,7 @@ fn request_device_selection(
                 target.clone(),
                 legacy_running,
                 action,
+                None,
             );
         });
         dialog.present();
@@ -1359,6 +1369,7 @@ fn confirm_device_removal(button: &gtk::Button, result: &gtk::Label) {
 }
 
 struct DeviceControls {
+    preferences: std::rc::Rc<glib::WeakRef<gtk::Stack>>,
     picker: gtk::ComboBoxText,
     add: gtk::Button,
     remove: gtk::Button,
@@ -1384,7 +1395,9 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
         }
     }
 
+    let preferences = std::rc::Rc::new(glib::WeakRef::<gtk::Stack>::new());
     {
+        let tabs = preferences.clone();
         let (r, st) = (result.clone(), status.clone());
         let guard = std::rc::Rc::new(std::cell::Cell::new(false));
         picker.connect_changed(move |picker| {
@@ -1400,6 +1413,7 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                 st.clone(),
                 guard.clone(),
                 id.to_string(),
+                tabs.upgrade().and_then(|stack| stack.visible_child_name()),
             );
         });
     }
@@ -1776,6 +1790,7 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
     }
 
     DeviceControls {
+        preferences,
         picker,
         add,
         remove,

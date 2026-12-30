@@ -270,7 +270,11 @@ fn granted(device: &profiles::DeviceProfile, permission: &str) -> bool {
 pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
     sessions::unit(id)?;
     let store = profiles::DeviceStore::load()?;
-    let controller = store.active()?;
+    let controller = store
+        .devices
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| io::Error::other("Paired device removed."))?;
     if !matches_profile(controller, id, binding) {
         return Err(io::Error::other(
             "Selected device changed. Pair again on the PC.",
@@ -318,9 +322,7 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
             if info["stay"].is_boolean() {
                 result["stay"] = info["stay"].clone();
             }
-            result["mirrorPreview"] = json!(
-                device.id != id && dashboard && info["secure"] == true
-            );
+            result["mirrorPreview"] = json!(device.id != id && dashboard);
             result["keypad"] = json!(
                 device.id != id && granted(controller, "KEYPAD_ID") && info["secure"] == true
             );

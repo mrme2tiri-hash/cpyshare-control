@@ -77,7 +77,7 @@ public final class MainActivity extends Activity {
     private boolean busy, polling, online;
     private String token, fingerprint;
     private MirrorPreview preview;
-    private android.widget.ImageView picture;
+    private android.view.TextureView picture;
     private Button previewButton;
     private String previewId;
     private JSONObject state;
@@ -376,11 +376,9 @@ public final class MainActivity extends Activity {
         controls = box(body, false);
         LinearLayout session = box(controls, true);
         label(session, "Session controls", 19, ink, true);
-        picture = new android.widget.ImageView(this);
-        picture.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        picture = new android.view.TextureView(this);
+        picture.setOpaque(false);
         picture.setVisibility(View.GONE);
-        picture.setBackground(shape(android.graphics.Color.BLACK, 16));
-        picture.setClipToOutline(true);
         session.addView(picture, -1, dp(204));
         previewButton = button(session, "Show preview", v -> togglePreview());
         previewButton.setBackground(shape(soft, 24));
@@ -686,7 +684,7 @@ public final class MainActivity extends Activity {
         MirrorPreview old = preview;
         preview = null;
         old.close();
-        picture.setImageDrawable(null);
+        picture.setSurfaceTextureListener(null);
         picture.setVisibility(View.GONE);
         previewButton.setText("Show preview");
     }
@@ -698,15 +696,18 @@ public final class MainActivity extends Activity {
         previewId = state.optString("profile");
         picture.setContentDescription("Live preview of " + state.optString("name"));
         previewButton.setText("Cancel preview");
-        current.start(port, fingerprint, token, previewId, new MirrorPreview.Listener() {
-            public void frame(android.graphics.Bitmap bitmap, java.util.concurrent.CountDownLatch shown) {
+        picture.setVisibility(View.VISIBLE);
+        current.start(port, fingerprint, token, previewId, picture, new MirrorPreview.Listener() {
+            public void size(int width, int height) {
                 ui.post(() -> {
-                    if (preview == current && resumed) {
-                        picture.setImageBitmap(bitmap);
-                        picture.setVisibility(View.VISIBLE);
-                        previewButton.setText("Hide preview");
-                    }
-                    shown.countDown();
+                    if (preview != current || !resumed) return;
+                    float w = picture.getWidth(), h = picture.getHeight();
+                    if (w <= 0 || h <= 0) return;
+                    float scale = Math.min(w / width, h / height);
+                    android.graphics.Matrix transform = new android.graphics.Matrix();
+                    transform.setScale(width * scale / w, height * scale / h, w / 2, h / 2);
+                    picture.setTransform(transform);
+                    previewButton.setText("Hide preview");
                 });
             }
             public void ended(String reason) {
@@ -893,7 +894,7 @@ public final class MainActivity extends Activity {
             title.setVisibility(dashboard || title.length() == 0 ? View.GONE : View.VISIBLE);
             if (online) {
                 long expiry = state.optLong("leaseExpires") * 1000L;
-                summary.setText(state.optString("status") + (expiry == 0 ? "" : "\nPaired until "
+                summary.setText(state.optString("status") + (expiry == 0 ? "" : expiry == 253402300799000L ? "\nPaired until revoked" : "\nPaired until "
                         + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
                             java.text.DateFormat.SHORT).format(new java.util.Date(expiry))));
             }

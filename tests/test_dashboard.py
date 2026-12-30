@@ -64,7 +64,7 @@ class Dashboard(unittest.TestCase):
         controller = ("settings", "a"*16)
         self.server.target.device_id = bridge.digest("phone", controller)
         adb = ("adb", "-t", "5")
-        with patch.object(bridge, "live_route", return_value=("path",adb,True)), \
+        with patch.object(bridge, "live_route", return_value=("path",adb,False)), \
              patch.object(bridge, "identity",return_value=controller), \
              patch.object(bridge, "adb_identity") as target, \
              patch.object(bridge, "run",return_value="192.168.8.2:45678"):
@@ -77,11 +77,40 @@ class Dashboard(unittest.TestCase):
             self.assertEqual(bridge.preview_route(self.server,"tablet","chosen"),("path",adb,"192.168.8.2"))
             target.assert_called_with(adb)
 
+    def test_preview_stops_if_grant_revoked_while_idle(self):
+        path = Mock()
+        source = MagicMock()
+        client = Mock()
+        with patch.object(bridge, "dashboard_access", side_effect=[True, True, False]), \
+             patch.object(bridge, "preview_route", return_value=(path, (), "")), \
+             patch.object(bridge, "preview_stream", return_value=contextlib.nullcontext(source)), \
+             patch.object(bridge.time, "monotonic", side_effect=[0, 0, 125]), \
+             patch.object(bridge.select, "select", return_value=([], [], [])):
+            bridge.mirror_preview(self.server, client, io.BytesIO(b"\1"), self.token, "tablet")
+        source.recv.assert_not_called()
+        self.assertEqual(json.loads(client.sendall.call_args.args[0])["codec"], "avc")
+
+    def test_preview_preserves_all_avc_units(self):
+        def element(tag, data):
+            return bytes.fromhex(tag) + bytes([128 + len(data)]) + data
+
+        config = bytes.fromhex("0164001fffe1000267010100026802")
+        track = element("b0", b"\x50") + element("ba", b"\x40") + element("63a2", config)
+        def block(nal):
+            return element("a3", b"\x81\x00\x00\x00" + bridge.packet(nal))
+
+        frames = [b"\x65a"] + [b"\x41b"] * 3600
+        stream = io.BytesIO(track + b"".join(map(block, frames)))
+        packets = bridge.mirror_packets(stream)
+        for index, frame in enumerate(frames):
+            header, data = next(packets)
+            self.assertEqual(bool(header), index == 0)
+            self.assertEqual(data, bridge.packet(b"\0\0\0\1" + frame))
+
     def test_preview_cancel_before_capture(self):
         with patch.object(bridge, "dashboard_access", return_value=True), \
-             patch.object(bridge.shutil, "which",return_value="ffmpeg"), \
              patch.object(bridge, "preview_route", return_value=(Mock(),("adb",),"")), \
-             patch.object(bridge, "preview_process") as capture:
+             patch.object(bridge, "preview_stream") as capture:
             bridge.mirror_preview(self.server, Mock(), io.BytesIO(), self.token, "tablet")
             capture.assert_not_called()
 
@@ -91,6 +120,10 @@ class Dashboard(unittest.TestCase):
         data = {"active_device": "phone", "devices": [controller, {"id": "pad"}]}
         with patch.object(bridge.Path, "read_text", side_effect=lambda: json.dumps(data)):
             self.assertTrue(bridge.keypad_access(self.server, self.token, "pad", "chosen"))
+            data["active_device"] = "pad"
+            self.assertTrue(bridge.keypad_access(self.server, self.token, "pad", "chosen"))
+            with self.assertRaises(RuntimeError):
+                bridge.profile("phone")
             data["devices"].pop()
             with self.assertRaisesRegex(RuntimeError, "removed"):
                 bridge.keypad_access(self.server, self.token, "pad", "chosen")

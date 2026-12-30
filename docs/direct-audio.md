@@ -64,14 +64,14 @@ Click the pencil beside the selected device on Linux. Enter a unique display nam
 
 ## Remember a PC control pairing
 
-1. On Linux open **Device settings → Companion**. Use USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
-2. Set **Remember pairing (minutes)** before selecting **Pair device**. Zero keeps session-only behavior. Select 1–10,080 minutes for a fixed lease of up to seven days. Complete the normal eight-digit PIN exchange. Check the expiry displayed on both devices.
+1. On Linux open **Device settings → Companion**. Prefer USB or verified Android Wireless debugging. Install the matching companion first. If you have an existing session, disconnect it.
+2. Set **Remember pairing (minutes)** before selecting **Pair device**. Zero keeps session-only behavior. Choose 1–10,080 minutes or **Until revoked**. Scan the QR code or enter the eight-digit code.
 3. Choose **Pause link** to close the connection and retain the lease. Reopen Linux, select the same device, unlock Android and click **Reconnect**. Reconnecting never extends the original expiry. A PC restart also permits this manual reconnect. There is no automatic audio capture or automatic grant of ADB access.
 4. Choose **Forget pairing** on Linux to revoke early, even while offline. After expiry, device removal, a change of signing key, loss of Android app data or a missing Android Keystore credential, pair again. Use **Forget pairing** first if a previous lease is still listed. A given Android installation remembers one PC session at a time.
 
 When upgrading from the public 0.9.1 or 0.9.2 build, use **Pause link** before updating the Linux app and installing the matching companion over the old one. Keep app data, then select **Reconnect**. Only unexpired leases on the same device with the same verified APK signer are reusable. Custom builds need a signer recorded at pairing and `apksigner` available for verification. The original expiry still applies. Session-only pairings have no lease.
 
-The PC verifies the profile, Android identity, saved USB binding, actual APK and client token. Legacy port 5555 and unverified Wi-Fi are excluded from remembered links. Existing session-only links keep their usual fallback. A lease bounds companion access. Separate scrcpy sessions and Android's own debugging authorization have independent lifetimes. To revoke ADB, use Developer options on Android.
+The PC verifies the profile, Android identity, saved USB binding, actual APK and client token. For legacy port 5555 or unverified Wi-Fi, review the network warning before pairing or reconnecting. Use only a trusted private network. A lease bounds companion access. Separate scrcpy sessions and Android's own debugging authorization have independent lifetimes. To revoke ADB, use Developer options on Android.
 
 ## Hardware checks before release
 

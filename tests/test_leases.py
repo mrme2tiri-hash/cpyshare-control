@@ -49,12 +49,29 @@ class LeaseTests(unittest.TestCase):
         with patch.object(app.time, "time", return_value=auth.issued - 1):
             self.assertFalse(auth.accepts(token))
 
+    def test_until_revoked(self):
+        auth = app.Pairing(app.FOREVER)
+        token = auth.pair(auth.code)
+        app.save_lease(self.target, auth, 43112, app.credentials()[2])
+        with patch.object(app.time, "time", return_value=auth.issued + 365 * 86400):
+            saved = app.check_resume(self.target)
+            self.assertTrue(app.Pairing(resume=saved).accepts(token))
+            with patch.object(app, "inspect"):
+                app.control("forget", "demo")
+            self.assertIsNone(app.load_lease("demo"))
+
     def test_binding_and_revocation(self):
         self.lease()
-        for change in (dict(device="second"), dict(usb="other"), dict(device_id="different"),
-                       dict(transport="Legacy 5555"), dict(transport="Unverified Wi-Fi")):
+        for change in (dict(device="second"), dict(usb="other"), dict(device_id="different")):
             with self.assertRaises(RuntimeError):
                 app.check_resume(dataclasses.replace(self.target, **change))
+        for mode in ("Legacy 5555", "Unverified Wi-Fi"):
+            target = dataclasses.replace(self.target, transport=mode, endpoint="192.0.2.1:5555")
+            with patch.object(app, "select_target", return_value=target), patch.object(app, "installed", return_value=True), patch.object(app, "properties", return_value={}), patch.object(app, "inspect"), patch.object(app, "start_link") as start:
+                with self.assertRaisesRegex(RuntimeError, "Confirm"):
+                    app.control("resume", "demo", target.key)
+                app.control("confirm.resume", "demo", target.key)
+                start.assert_called_once_with(target, resume=True)
         app.APK.write_bytes(b"different")
         with self.assertRaises(RuntimeError):
             app.check_resume(self.target)

@@ -1,20 +1,22 @@
 package local.tablet.companion;
 
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
+import android.graphics.SurfaceTexture;
+import android.media.MediaCodec;
+import android.media.MediaFormat;
+import android.view.Surface;
+import android.view.TextureView;
+import java.nio.ByteBuffer;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.Socket;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
 /** One foreground preview. The PC must prove a distinct Android device first. */
 final class MirrorPreview {
     interface Listener {
-        void frame(Bitmap image, CountDownLatch displayed);
+        void size(int width, int height);
         void ended(String reason);
     }
 
@@ -36,9 +38,26 @@ final class MirrorPreview {
                 && !ip.isAnyLocalAddress() && NetworkInterface.getByInetAddress(ip) == null;
     }
 
-    void start(int port, String pin, String token, String id, Listener listener) {
+    void start(int port, String pin, String token, String id, TextureView view, Listener listener) {
+        TextureView.SurfaceTextureListener callbacks = new TextureView.SurfaceTextureListener() {
+            public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
+                stream(port, pin, token, id, new Surface(texture), listener);
+            }
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                close();
+                listener.ended("Preview closed.");
+                return true;
+            }
+            public void onSurfaceTextureUpdated(SurfaceTexture texture) {}
+            public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int w, int h) {}
+        };
+        view.setSurfaceTextureListener(callbacks);
+        if (view.isAvailable()) callbacks.onSurfaceTextureAvailable(view.getSurfaceTexture(), 0, 0);
+    }
+
+    private void stream(int port, String pin, String token, String id, Surface surface, Listener listener) {
         new Thread(() -> {
-            String reason = "Preview ended. Check the mirror and FFmpeg on the PC.";
+            String reason = "Preview ended. Check the mirror and update the PC client.";
             try (Socket socket = Link.socket(pin)) {
                 connection = socket;
                 if (closed) return;
@@ -47,35 +66,76 @@ final class MirrorPreview {
                     reason = "Cannot preview this device.";
                     return;
                 }
-                socket.setSoTimeout(12000);
-                DataInputStream input = new DataInputStream(socket.getInputStream());
-                byte[] bytes = new byte[512 * 1024];
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                while (!closed) {
-                    socket.getOutputStream().write(1);
-                    socket.getOutputStream().flush();
-                    int size = input.readInt();
-                    if (size <= 0 || size > bytes.length) break;
-                    input.readFully(bytes, 0, size);
-                    options.inJustDecodeBounds = true;
-                    BitmapFactory.decodeByteArray(bytes, 0, size, options);
-                    if (options.outWidth < 1 || options.outHeight < 1
-                            || options.outWidth > 384 || options.outHeight > 384) break;
-                    options.inJustDecodeBounds = false;
-                    Bitmap frame = BitmapFactory.decodeByteArray(bytes, 0, size, options);
-                    if (closed || frame == null) break;
-                    CountDownLatch shown = new CountDownLatch(1);
-                    listener.frame(frame, shown);
-                    if (!shown.await(2, TimeUnit.SECONDS)) break;
-                }
+                if (!"avc".equals(ready.optString("codec"))) return;
+                socket.setSoTimeout(0); // A static screen may produce no packets.
+                socket.getOutputStream().write(1);
+                socket.getOutputStream().flush();
+                decode(new DataInputStream(socket.getInputStream()), surface, listener);
             } catch (Link.Rejected error) {
                 reason = "Preview unavailable. Check device identity and PC permissions.";
             } catch (Exception unavailable) {
                 // A failed stream never reconnects to a different target.
             } finally {
+                surface.release();
                 if (!closed) listener.ended(reason);
             }
         }, "mirror-preview").start();
+    }
+
+    private static byte[] packet(DataInputStream input, int limit) throws IOException {
+        int size = input.readInt();
+        if (size <= 0 || size > limit) throw new IOException("Invalid AVC packet");
+        byte[] bytes = new byte[size];
+        input.readFully(bytes);
+        return bytes;
+    }
+
+    private void decode(DataInputStream input, Surface surface, Listener listener) throws Exception {
+        int width = input.readInt(), height = input.readInt();
+        if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return;
+        MediaFormat format = MediaFormat.createVideoFormat("video/avc", width, height);
+        format.setByteBuffer("csd-0", ByteBuffer.wrap(packet(input, 65536)));
+        format.setByteBuffer("csd-1", ByteBuffer.wrap(packet(input, 65536)));
+        MediaCodec codec = MediaCodec.createDecoderByType("video/avc");
+        try {
+            codec.configure(format, surface, null, 0);
+            codec.start();
+            listener.size(width, height);
+            // Drain independently so the last picture renders even on an idle screen.
+            Thread output = new Thread(() -> {
+                MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+                try {
+                    while (!Thread.currentThread().isInterrupted() && !closed) {
+                        int index = codec.dequeueOutputBuffer(info, 20000);
+                        if (index >= 0) codec.releaseOutputBuffer(index, true);
+                        else if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            MediaFormat f = codec.getOutputFormat();
+                            listener.size(f.getInteger(MediaFormat.KEY_WIDTH), f.getInteger(MediaFormat.KEY_HEIGHT));
+                        }
+                    }
+                } catch (RuntimeException error) {
+                    try { connection.close(); } catch (IOException ignored) {}
+                }
+            }, "preview-render");
+            output.start();
+            try {
+                while (!closed && output.isAlive()) {
+                    byte[] data = packet(input, 8388608);
+                    int index;
+                    do {
+                        if (closed || !output.isAlive()) return;
+                        index = codec.dequeueInputBuffer(20000);
+                    } while (index < 0);
+                    codec.getInputBuffer(index).put(data);
+                    codec.queueInputBuffer(index, 0, data.length, System.nanoTime() / 1000, 0);
+                }
+            } finally {
+                output.interrupt();
+                output.join();
+            }
+        } finally {
+            codec.release();
+        }
     }
 
     void close() {

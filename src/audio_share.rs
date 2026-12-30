@@ -16,6 +16,7 @@ const UNKNOWN_WARNING: &str = "ADB encryption could not be verified. Treat this 
 #[serde(default)]
 struct State {
     expires: i64,
+    other_link: bool,
     eligible: bool,
     resume: bool,
     attached: bool,
@@ -61,6 +62,9 @@ impl State {
     }
 
     fn connection_text(&self) -> String {
+        if self.other_link {
+            return "Companion linked to another profile.".into();
+        }
         if self.paired {
             return match self.transport.as_str() {
                 "USB" => "Paired over USB".into(),
@@ -189,6 +193,7 @@ struct Panel {
     link: gtk::Button,
     forget: gtk::Button,
     duration: gtk::SpinButton,
+    forever: gtk::CheckButton,
     lease: gtk::Label,
     connection: gtk::Label,
     warning: gtk::Label,
@@ -220,8 +225,10 @@ impl Panel {
         self.install
             .set_sensitive(s.attached && !s.verified && !s.connected);
         let remembered = s.expires > 0;
+        let editable = !s.connected && s.eligible && !s.resume;
+        self.forever.set_sensitive(editable);
         self.duration
-            .set_sensitive(!s.connected && s.eligible && !s.resume);
+            .set_sensitive(editable && !self.forever.is_active());
         self.forget.set_visible(remembered);
         self.forget.set_sensitive(!self.busy.get());
         let expiry = glib::DateTime::from_unix_local(s.expires)
@@ -230,16 +237,22 @@ impl Panel {
             .unwrap_or_default();
         self.lease.set_text(&if s.updated {
             "The previous pairing cannot be reused with this APK.".into()
+        } else if s.expires == 253402300799 {
+            "Paired until revoked. Forget pairing ends access.".into()
         } else if remembered {
             format!(
                 "Remembered until {expiry}. Pausing keeps the original expiry. Forget ends access."
             )
+        } else if s.connected && self.forever.is_active() {
+            "Until revoked".into()
+        } else if s.connected && self.duration.value_as_int() > 0 {
+            format!("Remember for {} minutes.", self.duration.value_as_int())
         } else if s.connected {
             "This pairing ends with the session.".into()
         } else if s.eligible {
             "0 = this session only. Choose up to 10,080 minutes (7 days) before pairing.".into()
         } else {
-            "Remembering a pairing requires USB or verified Wireless debugging.".into()
+            "A stable device identity is needed to remember pairing.".into()
         });
         self.link.set_label(if s.connected && remembered {
             "Pause link"
@@ -331,6 +344,7 @@ impl Panel {
         }
         let (button, confirmed) = match action {
             "connect" => ("Pair device", "confirm.connect"),
+            "resume" => ("Reconnect", "confirm.resume"),
             _ if state.update => ("Update companion", "confirm.install"),
             _ => ("Install companion", "confirm.install"),
         };
@@ -409,7 +423,12 @@ impl Panel {
         let revision = self.revision.get();
         let panel = self.clone();
         let id = self.id.clone();
-        let minutes = if action.ends_with("connect") && self.duration.is_sensitive() {
+        let minutes = if action.ends_with("connect")
+            && self.forever.is_sensitive()
+            && self.forever.is_active()
+        {
+            i32::MAX
+        } else if action.ends_with("connect") && self.duration.is_sensitive() {
             self.duration.update();
             self.duration.value_as_int()
         } else {
@@ -513,6 +532,13 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     time_row.append(&caption);
     time_row.append(&duration);
     pairing.append(&time_row);
+    let forever = gtk::CheckButton::with_label("Until revoked");
+    forever.set_sensitive(false);
+    let spin = duration.clone();
+    forever.connect_toggled(move |check| {
+        spin.set_sensitive(check.is_sensitive() && !check.is_active())
+    });
+    pairing.append(&forever);
     let lease = label("");
     pairing.append(&lease);
     let forget = gtk::Button::with_label("Forget pairing");
@@ -564,6 +590,7 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
         link,
         forget,
         duration,
+        forever,
         lease,
         connection,
         warning,

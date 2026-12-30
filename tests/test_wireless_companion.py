@@ -24,7 +24,7 @@ class WirelessSetupTests(unittest.TestCase):
         self.settings = {"WIRELESS_ADDR": self.wifi, "LAST_WIFI": self.legacy}
         self.devices = {self.wifi, self.legacy}
         self.adb = self.mock("online", return_value=self.devices)
-        self.mock("profile", side_effect=lambda expected=None: ("demo", self.usb, self.settings))
+        self.mock("profile", side_effect=lambda expected=None, *, bound=False: ("demo", self.usb, self.settings))
         self.mock("physical_usb", side_effect=lambda serial: serial == "demo-one")
         self.identity = self.mock("identity", return_value=self.ident)
         self.prop = self.mock("property_value", side_effect=lambda _, key:
@@ -109,7 +109,9 @@ class WirelessSetupTests(unittest.TestCase):
             for action in ("install", "connect"):
                 with self.assertRaisesRegex(RuntimeError, "Confirm"):
                     bridge.control(action, "demo", state["target"])
-                bridge.control("confirm." + action, "demo", state["target"])
+                self.assertTrue(state["eligible"])
+                bridge.control("confirm." + action, "demo", state["target"], bridge.FOREVER)
+            self.assertEqual(self.link.call_args.args[1], bridge.FOREVER)
             self.devices.clear()
             self.devices.add(self.wifi)
         self.assertEqual(self.install.call_count, 2)

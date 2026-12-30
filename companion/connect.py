@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import fcntl
 import hashlib
 import hmac
+import io
 import ipaddress
 import json
 import math
@@ -61,9 +62,9 @@ def run(*args, timeout=6):
     return result.stdout.strip()
 
 
-def profile(expected=None, *, target=None):
+def profile(expected=None, *, target=None, bound=False):
     data = json.loads((Path.home() / ".config/cpyshare-control/devices.json").read_text())
-    selected = data["active_device"]
+    selected = expected if bound else data["active_device"]
     if expected is not None and selected != expected:
         raise RuntimeError("The selected profile changed. Reopen Pairing.")
     if target is not None and not any(p["id"] == target for p in data["devices"]):
@@ -261,6 +262,8 @@ def select_target(expected=None):
 
 LEASE_DIR = Path.home() / ".config/cpyshare-control/leases"
 MAX_MINUTES = 7 * 24 * 60
+FOREVER = 2147483647  # i32::MAX on the desktop
+UNTIL_REVOKED = 253402300799
 
 
 def lease_file(device):
@@ -276,7 +279,7 @@ def load_lease(device):
             return None
         data = json.loads(path.read_text())
         if (data["device"] == device and data["issued"] <= time.time() < data["expires"]
-                and 0 < data["expires"] - data["issued"] <= MAX_MINUTES * 60
+                and (data["expires"] == UNTIL_REVOKED or 0 < data["expires"] - data["issued"] <= MAX_MINUTES * 60)
                 and 35000 <= data["port"] < 55000 and data["identity"]
                 and re.fullmatch("[0-9a-f]{64}", data["proof"])
                 and data["cert"] and data["key"]):
@@ -287,13 +290,14 @@ def load_lease(device):
 
 
 def eligible(target):
-    return bool(target.device_id and target.transport in ("USB", "Wi-Fi"))
+    return bool(target.device_id and target.transport in ("USB", "Wi-Fi", "Legacy 5555", "Unverified Wi-Fi"))
 
 
 # Release digests verified with apksigner. Installed devices must still match
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "0108275918268b3c86b0ebe3ce3906cfa970ea1ed7e8515ad135722c92d2e259",
     "bf5502801385f8e43dfdb8147ba21e7edffff8ceefc41fa754cdc046af375e2b",
     "5d3ffa4344dd2e407964bc69d41b78da3dd9da4288e9b990c12204c56717be99",
     "aa419f267a12470a7bdc1150768833d134727c6a0bc613434d516ab58b0e0981",
@@ -365,7 +369,7 @@ def check_resume(target):
     data = load_lease(target.device)
     if (not data or not eligible(target) or data["identity"] != target.device_id
             or data.get("usb") != target.usb or not compatible_apk(data)):
-        raise RuntimeError("Pair again over USB or verified Wireless debugging.")
+        raise RuntimeError("Pair this device again.")
     return data
 
 
@@ -409,7 +413,7 @@ def credentials(resume=None):
 
 class Pairing:
     def __init__(self, minutes=0, resume=None):
-        if not 0 <= minutes <= MAX_MINUTES:
+        if (minutes != FOREVER and not 0 <= minutes <= MAX_MINUTES):
             raise ValueError("Choose 0 to 10080 minutes.")
         self.code = f"{secrets.randbelow(100_000_000):08d}"
         self.deadline = time.monotonic() + 90
@@ -436,8 +440,8 @@ class Pairing:
             token = secrets.token_hex(24)
             if self.minutes:
                 self.issued = int(time.time())
-                self.expires = self.issued + self.minutes * 60
-                self.limit = time.monotonic() + self.minutes * 60
+                self.expires = UNTIL_REVOKED if self.minutes == FOREVER else self.issued + self.minutes * 60
+                self.limit = time.monotonic() + self.expires - self.issued
             self.token = hashlib.sha256(token.encode()).hexdigest()
             self.confirmed = True
             return token
@@ -835,7 +839,7 @@ def dashboard_access(server, key, device, route, *, keypad=False):
     if (server.closed.is_set() or not route or server.route != route
             or not server.auth.accepts(key) or server.device == device):
         return False
-    _, usb, settings = profile(server.device, target=device)
+    _, usb, settings = profile(server.device, target=device, bound=True)
     identity = server.target.device_id
     return (usb == server.usb and bool(identity)
             and settings.get("COMPANION_ID") == settings.get("DASHBOARD_ID") == identity
@@ -843,9 +847,7 @@ def dashboard_access(server, key, device, route, *, keypad=False):
 
 
 def preview_route(server, device, route):
-    path, adb, secure = live_route(device)
-    if not secure:
-        raise RuntimeError("Preview requires USB or Wireless debugging.")
+    path, adb, _ = live_route(device)
     # Compare like-for-like on live transports, never compare profile-salted digests.
     controller = identity(route)
     target = adb_identity(adb)
@@ -860,64 +862,183 @@ def preview_route(server, device, route):
     return path, adb, host
 
 
-@contextlib.contextmanager
-def preview_process(args, stdin):
-    with subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, bufsize=0) as child:
-        try:
-            yield child.stdout
-        finally:
-            if child.poll() is None:
-                child.kill()
+def exact(stream, size):
+    data = stream.read(size)
+    if len(data) != size:
+        raise EOFError
+    return data
 
 
-def preview_frames(stream, permitted):
-    pending = bytearray()
-    while permitted():
-        if not select.select([stream], [], [], 0.5)[0]:
+def vint(stream, identifier=False):
+    first = exact(stream, 1)[0]
+    if not first:
+        raise ValueError("Invalid EBML field")
+    count = 8 - first.bit_length()
+    if not identifier:
+        first ^= 128 >> count
+    return int.from_bytes(bytes([first]) + exact(stream, count), "big")
+
+
+def packet(data):
+    return struct.pack(">I", len(data)) + data
+
+
+def mirror_packets(stream):
+    """Read scrcpy's single video track. Preserve access units, convert AVCC to Annex B."""
+    width = height = 0
+    config = None
+    start = b"\0\0\0\1"
+    while True:
+        tag, size = vint(stream, True), vint(stream)
+        # Descend into Segment, Tracks, TrackEntry, Video, Cluster and BlockGroup.
+        if tag in (0x18538067, 0x1654AE6B, 0xAE, 0xE0, 0x1F43B675, 0xA0):
             continue
-        chunk = stream.read(65536)
-        if not chunk:
-            return
-        pending.extend(chunk)
-        while (end := pending.find(b"\xff\xd9")) >= 0:
-            end += 2
-            if end > 524288 or not pending.startswith(b"\xff\xd8"):
-                return
-            yield bytes(pending[:end])
-            del pending[:end]
-        if len(pending) > 524288:
-            return
+        if size > 8388608:
+            raise ValueError("Oversized Matroska element")
+        data = exact(stream, size)
+        if tag == 0xB0:
+            width = int.from_bytes(data, "big")
+        elif tag == 0xBA:
+            height = int.from_bytes(data, "big")
+        elif tag == 0x63A2:
+            avc = io.BytesIO(data)
+            header = exact(avc, 6)
+            if header[0] != 1 or header[4] & 3 != 3 or header[5] & 31 != 1:
+                raise ValueError("Expected AVC decoder configuration")
+            sps = exact(avc, int.from_bytes(exact(avc, 2), "big"))
+            if exact(avc, 1) != b"\1":
+                raise ValueError("Missing picture parameters")
+            pps = exact(avc, int.from_bytes(exact(avc, 2), "big"))
+            config = packet(start + sps) + packet(start + pps)
+        elif tag in (0xA3, 0xA1) and config and width and height:
+            block = io.BytesIO(data)
+            if vint(block) != 1 or exact(block, 3)[2] & 6:
+                continue
+            frame = bytearray()
+            key = False
+            while block.tell() < size:
+                nal = exact(block, int.from_bytes(exact(block, 4), "big"))
+                if not nal:
+                    raise ValueError("Empty NAL unit")
+                key |= nal[0] & 31 == 5
+                frame.extend(start)
+                frame.extend(nal)
+            yield (struct.pack(">II", width, height) + config if key else None), packet(frame)
+
+
+def relay_address(inode):
+    return f"\0cpyshare-mirror-{os.getuid()}-{inode}"
+
+
+def local_peer(sock):
+    _, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    return uid == os.getuid()
+
+
+def mirror_relay(stream):
+    # A slow client must never stall scrcpy. Keep only a bounded, decodable GOP
+    # in RAM so a viewer joining on a still screen can display the latest image.
+    limit = 16 << 20
+    changed = threading.Condition()
+    cache = bytearray()
+    pending = bytearray()
+    watching = False
+
+    def serve_viewers(listener):
+        nonlocal watching
+        while True:
+            client, _ = listener.accept()
+            with client:
+                if not local_peer(client):
+                    continue
+                client.settimeout(3)
+                with changed:
+                    connected.set()
+                    pending[:] = cache
+                    watching = bool(cache)
+                try:
+                    while True:
+                        with changed:
+                            if not pending:
+                                changed.wait(.25)
+                            data = bytes(pending)
+                            pending.clear()
+                        if select.select([client], [], [], 0)[0]:
+                            break
+                        if data:
+                            client.sendall(data)
+                except OSError:
+                    pass
+                finally:
+                    with changed:
+                        connected.clear()
+                        watching = False
+                        pending.clear()
+
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(relay_address(os.fstat(stream.fileno()).st_ino))
+        listener.listen(1)
+        # One client may be waiting for the first keyframe.
+        connected = threading.Event()
+        threading.Thread(target=serve_viewers, args=(listener,), daemon=True).start()
+        for header, frame in mirror_packets(stream):
+            with changed:
+                if header:
+                    cache[:] = header
+                    if connected.is_set() and not watching:
+                        pending.extend(header)
+                        watching = True
+                if cache:
+                    cache.extend(frame)
+                    if len(cache) > limit:
+                        cache.clear()
+                if watching:
+                    pending.extend(frame)
+                    if len(pending) > limit:
+                        pending.clear()
+                        watching = False
+                    changed.notify()
+
+
+def preview_stream(path):
+    if b"--record=/proc/self/fd/0" not in path.read_bytes().split(b"\0"):
+        raise RuntimeError("Restart mirroring on the updated PC.")
+    inode = (path.parent / "fd/0").stat().st_ino
+    sock = socket.socket(socket.AF_UNIX)
+    try:
+        sock.connect(relay_address(inode))
+        if not local_peer(sock):
+            raise RuntimeError("Wrong relay owner")
+        return sock
+    except Exception:
+        sock.close()
+        raise
 
 
 def mirror_preview(server, client, reader, key, device):
     route = server.route
-    def allowed():
-        return dashboard_access(server, key, device, route)
-    if not allowed() or not shutil.which("ffmpeg"):
+    if not dashboard_access(server, key, device, route):
         raise RuntimeError("Preview unavailable.")
-    path, adb, host = preview_route(server, device, route)
-    def active():
-        # While waiting for a frame the client owes no data. EOF cancels idle capture.
-        return path.exists() and allowed() and not select.select([client], [], [], 0)[0]
+    path, _, host = preview_route(server, device, route)
     client.settimeout(4)
-    reply(client, {"ready": True, "host": host})
-    # Wait for the phone's local interface check before starting capture.
-    if reader.read(1) != b"\x01" or not active():
+    reply(client, {"ready": True, "host": host, "codec": "avc"})
+    if reader.read(1) != b"\x01":
         return
-    capture = [*adb, "exec-out", "screenrecord", "--output-format=h264",
-               "--bit-rate", "1500000", "--time-limit", "120", "-"]
-    convert = ["ffmpeg", "-nostdin", "-loglevel", "error", "-threads", "1",
-               "-probesize", "32768", "-analyzeduration", "100000", "-f", "h264", "-i", "pipe:0",
-               "-vf", "fps=5,scale=384:384:force_original_aspect_ratio=decrease:force_divisible_by=2",
-               "-threads", "1", "-q:v", "6", "-f", "mjpeg", "pipe:1"]
-    with preview_process(capture, subprocess.DEVNULL) as video, preview_process(convert, video) as frames:
-        for frame in preview_frames(frames, active):
-            if not active():
-                break
-            client.sendall(struct.pack(">I", len(frame)) + frame)
-            if reader.read(1) != b"\x01":
-                break
+    with preview_stream(path) as source:
+        check = 0
+        while True:
+            if time.monotonic() >= check:
+                if not path.exists() or not dashboard_access(server, key, device, route):
+                    return
+                check = time.monotonic() + 0.25
+            ready = select.select([client, source], [], [], .25)[0]
+            if client in ready:
+                return
+            if source in ready:
+                data = source.recv(65536)
+                if not data:
+                    return
+                client.sendall(data)
 
 
 def keypad_session(device, reader, respond, permitted):
@@ -1019,7 +1140,7 @@ class Handler(socketserver.StreamRequestHandler):
             def permitted():
                 if srv.closed.is_set() or not srv.route or not srv.auth.accepts(key):
                     return False
-                _, usb, settings = profile(srv.device)
+                _, usb, settings = profile(srv.device, bound=True)
                 return usb == srv.usb and settings.get("COMPANION_ID") == srv.target.device_id
             if permitted() and srv.mixing.acquire(blocking=False):
                 try:
@@ -1121,7 +1242,7 @@ class Bridge(socketserver.ThreadingTCPServer):
             return False
         # A PIN cannot be redeemed on a different route, even if a cable was
         # plugged in or another device acquired the same IP in the meantime.
-        device, usb, settings = profile(self.device)
+        device, usb, settings = profile(self.device, bound=True)
         return (usb == self.usb and self.target.device_id == settings.get("COMPANION_ID", "")
                 and matching_route(device, usb, settings, self.target.endpoint)
                 and route_name(self.target.endpoint) == self.target.transport
@@ -1218,7 +1339,7 @@ def matching_route(device, usb, settings, endpoint):
 
 
 def verified_link(device=None):
-    selected, usb, settings = profile(device)
+    selected, usb, settings = profile(device, bound=device is not None)
     link = link_info()
     endpoint = link.get("endpoint")
     if (link.get("device"), link.get("usb"), link.get("pin")) != (selected, usb, ""):
@@ -1258,6 +1379,7 @@ def inspect(device):
             _, usb, settings = profile(device)
             endpoint = state.get("endpoint", usb)
             if state.get("device") != device or state.get("usb") != usb:
+                result.update(connected=False, other_link=True)
                 return result
             if not matching_route(device, usb, settings, endpoint):
                 result["transport"] = "Reconnecting"
@@ -1335,7 +1457,7 @@ class Transport:
 
     def refresh(self):
         srv = self.server
-        _, usb, settings = profile(srv.device)
+        _, usb, settings = profile(srv.device, bound=True)
         if usb != srv.usb:
             raise RuntimeError("The selected USB device changed. Pair again.")
         known = settings.get("COMPANION_ID", "")
@@ -1357,7 +1479,9 @@ class Transport:
         else:
             usb, saved = self.initial, []
         if srv.auth.expires:
-            saved = [s for s in saved if s in available and route_name(s) == "Wi-Fi"]
+            # Stay on the approved wireless endpoint or a verified handoff.
+            saved = [s for s in saved if s == self.initial or
+                     (s in available and route_name(s) == "Wi-Fi")]
         current = srv.route
         valid = False
         if current in [usb, *saved] and current in available:
@@ -1413,7 +1537,7 @@ def serve():
     minutes = int(os.environ.get("CPYSHARE_LEASE_MINUTES", "0"))
     resume = check_resume(target) if os.environ.get("CPYSHARE_RESUME") == "1" else None
     if minutes and not eligible(target):
-        raise RuntimeError("Remember pairing requires USB or verified Wireless debugging.")
+        raise RuntimeError("Remember pairing requires a stable device identity.")
     if not resume:
         lease_file(device).unlink(missing_ok=True)
     with Bridge(target, minutes, resume) as server:
@@ -1524,12 +1648,14 @@ def control(action, device, selected="", minutes=0, *, from_android=False):
             service("stop", LINK_UNIT)
         if action != "pause":
             lease_file(device).unlink(missing_ok=True)
-    elif action == "resume":
+    elif action in ("resume", "confirm.resume"):
         if properties(LINK_UNIT).get("ActiveState") in ("activating", "active", "deactivating"):
             raise RuntimeError("Disconnect the current link first.")
         target = select_target(device)
         if selected != target.key or target.first or not installed(target.endpoint):
             raise RuntimeError("The connection changed. Review pairing again.")
+        if target.needs_confirmation and action != "confirm.resume":
+            raise RuntimeError("Confirm the network before reconnecting.")
         check_resume(target)
         start_link(target, resume=True)
     elif action in ("install", "connect", "confirm.install", "confirm.connect"):
@@ -1549,8 +1675,8 @@ def control(action, device, selected="", minutes=0, *, from_android=False):
             if not shutil.which("openssl"):
                 raise RuntimeError("Install OpenSSL on the PC to pair with the companion.")
             minutes = int(minutes)
-            if not 0 <= minutes <= MAX_MINUTES or (minutes and not eligible(target)):
-                raise RuntimeError("Use USB or verified Wireless debugging for up to 10080 minutes.")
+            if (minutes != FOREVER and not 0 <= minutes <= MAX_MINUTES) or (minutes and not eligible(target)):
+                raise RuntimeError("Check the pairing duration and device identity.")
             remember(target)
             start_link(target, minutes)
         else:
@@ -1631,7 +1757,14 @@ if __name__ == "__main__":
     tools = Path.home() / ".local/lib/cpyshare-control/bin"
     os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)
     try:
-        if len(sys.argv) == 4 and sys.argv[1] == "live":
+        if sys.argv[1:] == ["mirror-relay"]:
+            try:
+                mirror_relay(sys.stdin.buffer)
+            except (EOFError, ValueError, OSError, struct.error):
+                # Keep the PC mirror alive if the container is unsupported.
+                while sys.stdin.buffer.read(65536):
+                    pass
+        elif len(sys.argv) == 4 and sys.argv[1] == "live":
             print(json.dumps(live(sys.argv[2], sys.argv[3])))
         elif len(sys.argv) == 3 and sys.argv[1] == "keypad":
             keypad_session(sys.argv[2], sys.stdin.buffer, lambda msg: print(json.dumps(msg), flush=True),

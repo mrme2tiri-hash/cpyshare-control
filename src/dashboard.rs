@@ -828,6 +828,10 @@ fn feedback(label: &gtk::Label) -> gtk::Box {
 }
 
 pub fn show(app: &adw::Application) {
+    show_at(app, None);
+}
+
+pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
     let root = column(0);
     let header = adw::HeaderBar::new();
     root.append(&header);
@@ -1119,14 +1123,18 @@ pub fn show(app: &adw::Application) {
             window.set_default_size(WIDTH, if small { HEIGHT - 235 } else { HEIGHT });
         }
     });
+    let tab = prefs.device.clone();
+    let preferences = devices.preferences;
     let weak = win.downgrade();
     settings.connect_toggled(move |button| {
         let open = button.is_active();
         compact.set_sensitive(!open);
         if open {
+            preferences.set(Some(&tab));
             picker_row.remove(&picker);
             slot.append(&picker);
         } else {
+            preferences.set(None);
             slot.remove(&picker);
             picker_row.prepend(&picker);
         }
@@ -1149,6 +1157,10 @@ pub fn show(app: &adw::Application) {
             }));
         }
     });
+    if let Some(name) = device_tab {
+        prefs.device.set_visible_child_name(name);
+        settings.set_active(true);
+    }
     win.present();
 }
 

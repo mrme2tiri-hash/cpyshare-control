@@ -231,6 +231,28 @@ fn launch(mut args: Vec<String>, audio_profile: Option<(&str, &str)>) -> Option<
             format!("{{ cpyshare.device = \"{id}\" }}"),
         );
     }
+    // scrcpy writes a second copy of its encoded packets into an anonymous
+    // pipe. The relay drains it even when there is no phone watching.
+    if audio_profile.is_none()
+        && args.iter().any(|a| a == "--keyboard=uhid")
+        && let Ok((reader, writer)) = std::io::pipe()
+        && let Ok(mut relay) =
+            Command::new(gtk::glib::home_dir().join(".local/bin/cpyshare-companion"))
+                .arg("mirror-relay")
+                .stdin(reader)
+                .spawn()
+    {
+        std::thread::spawn(move || {
+            let _ = relay.wait();
+        });
+        command.stdin(std::process::Stdio::from(std::fs::File::from(
+            std::os::fd::OwnedFd::from(writer),
+        )));
+        args.extend([
+            "--record=/proc/self/fd/0".into(),
+            "--record-format=mkv".into(),
+        ]);
+    }
     crate::fullscreen::configure(&mut command, args.iter().any(|arg| arg == "--fullscreen"));
     command
         .args(args)
