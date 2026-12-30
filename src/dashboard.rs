@@ -160,11 +160,45 @@ fn connection_hint(device: &profiles::DeviceProfile) -> String {
     }
 }
 
+fn live_controls(profile: &profiles::DeviceProfile, status: &gtk::Label) -> gtk::Box {
+    let id = &profile.id;
+    let live_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    live_controls.add_css_class("live-actions");
+    for (action, title) in [
+        ("power", "Send Power"),
+        ("stay.on", "Stay awake"),
+        ("stay.off", "Allow sleep"),
+    ] {
+        let button = gtk::Button::with_label(title);
+        let (id, status) = (id.clone(), status.clone());
+        button.set_hexpand(true);
+        button.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            let (id, status, b) = (id.clone(), status.clone(), b.clone());
+            glib::spawn_future_local(async move {
+                let result = gio::spawn_blocking(move || crate::companion::live(&id, action)).await;
+                b.set_sensitive(true);
+                status.set_text(match result {
+                    Ok(Ok(_)) => "Command sent.",
+                    _ => "Start video mirroring and check the ADB connection.",
+                });
+            });
+        });
+        live_controls.append(&button);
+    }
+    let stream = column(6);
+    stream.append(&label("Stay awake applies while plugged in"));
+    stream.append(&live_controls);
+    live_controls.append(&crate::keypad::button(profile));
+    stream
+}
+
 fn session(
     id: String,
     summary: &gtk::Label,
     hint: &gtk::Label,
     restart: &gtk::Button,
+    live_panel: &gtk::Box,
     message: &gtk::Label,
 ) -> gtk::Button {
     let action = gtk::Button::new();
@@ -217,6 +251,7 @@ fn session(
             });
         });
     }
+    let live_panel = live_panel.downgrade();
     let restart = restart.downgrade();
     let weak = action.downgrade();
     let summary = summary.clone();
@@ -230,7 +265,10 @@ fn session(
                     let id = selected;
                     let state = crate::external::display(&id)?;
                     let device = profiles::profile_by_id(&id)?;
-                    Ok::<_, std::io::Error>((state, connection_hint(&device)))
+                    let managed_video = state.0.running && !state.1.video()
+                        && crate::engine::session_env(&device).get("ENABLE_VIDEO").is_none_or(|v| v != "0")
+                        && sessions::is_running(&id)?;
+                    Ok::<_, std::io::Error>((state, connection_hint(&device), managed_video))
                 })
                 .await;
                 let Some(button) = weak.upgrade() else {
@@ -238,10 +276,15 @@ fn session(
                 };
                 if current == generation.get() && !pending.get() {
                     match result {
-                        Ok(Ok(((state, options), detail))) => {
+                        Ok(Ok(((state, options), detail, managed_video))) => {
+                            if let Some(panel) = live_panel.upgrade() {
+                                panel.set_visible(managed_video);
+                            }
                             crate::external::refresh(&id, &options);
                             if let Some(restart) = restart.upgrade() {
-                                restart.set_visible(options.video());
+                                restart.set_visible(options.video() || managed_video);
+                                restart.set_label(if options.video() {"Restart video"} else {"Restart session"});
+                                restart.set_tooltip_text(Some(if options.video() {crate::external::RESTART_NOTE} else {"Restart this device’s video and playback"}));
                             }
                             let detail = if options.video() {
                                 if options.fullscreen_pending {
@@ -284,6 +327,8 @@ fn session(
                         error => {
                             button.set_sensitive(false);
                             summary.remove_css_class("accent");
+                            if let Some(panel) = live_panel.upgrade() { panel.set_visible(false); }
+                            if let Some(restart) = restart.upgrade() { restart.set_visible(false); }
                             summary.set_text("Service unavailable");
                             summary.set_tooltip_text(Some(&format!("{error:?}")));
                         }
@@ -742,28 +787,7 @@ fn preferences(
     video_title.add_css_class("heading");
     stream.append(&video_title);
     stream.append(advanced);
-    let live_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    for (action, title) in [("power", "Send Power"), ("stay.on", "Stay awake"), ("stay.off", "Allow sleep")] {
-        let button = gtk::Button::with_label(title);
-        let (id, status) = (id.clone(), status.clone());
-        button.set_hexpand(true);
-        button.connect_clicked(move |b| {
-            b.set_sensitive(false);
-            let (id, status, b) = (id.clone(), status.clone(), b.clone());
-            glib::spawn_future_local(async move {
-                let result = gio::spawn_blocking(move || crate::companion::live(&id, action)).await;
-                b.set_sensitive(true);
-                status.set_text(match result {
-                    Ok(Ok(_)) => "Command sent.",
-                    _ => "Start video mirroring and check the ADB connection.",
-                });
-            });
-        });
-        live_controls.append(&button);
-    }
-    stream.append(&label("During mirroring · Stay awake applies while plugged in"));
-    stream.append(&live_controls);
-    stream.append(&crate::keypad::button(profile));
+    stream.append(&live_controls(profile, status));
     tabs.add_titled(&page(&stream), Some("stream"), "Video");
 
     let capture = column(14);
@@ -909,10 +933,29 @@ pub fn show(app: &adw::Application) {
                     &status,
                     button.clone().upcast(),
                 );
+            } else if button.label().as_deref() == Some("Restart session") {
+                let Some(win) = button.root().and_then(|r| r.downcast::<gtk::Window>().ok()) else {return};
+                let dialog = gtk::MessageDialog::builder().transient_for(&win).modal(true)
+                    .text("Restart this session?").secondary_text("Video and playback will pause briefly.").build();
+                dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+                dialog.add_button("Restart", gtk::ResponseType::Accept);
+                let (id, status) = (id.clone(), status.clone());
+                dialog.connect_response(move |d, response| {
+                    d.close();
+                    if response != gtk::ResponseType::Accept { return; }
+                    let (id, status) = (id.clone(), status.clone());
+                    glib::spawn_future_local(async move {
+                        let outcome = gio::spawn_blocking(move || sessions::restart_if_running(&id)).await;
+                        if !matches!(outcome, Ok(Ok(()))) {status.set_text("Could not restart this session.");}
+                    });
+                });
+                dialog.present();
             }
         });
     }
-    let action = session(device.id.clone(), &summary, &hint_text, &restart, &status);
+    let live_panel = live_controls(&device, &status);
+    live_panel.set_visible(false);
+    let action = session(device.id.clone(), &summary, &hint_text, &restart, &live_panel, &status);
     hero.append(&image);
     hero.append(&identity);
     picker_row.append(&action);
@@ -938,6 +981,7 @@ pub fn show(app: &adw::Application) {
     hint.append(&restart);
 
     session_card.append(&hint);
+    session_card.append(&live_panel);
 
     let (preset, advanced, audio_settings) = presets(&status);
     let list = group();

@@ -29,7 +29,7 @@ Use your checkout path if different. Omit `--with-audio-share` for the standard 
 - **From Linux** — Open **Preferences → Device settings → Companion → Update companion**.
 - **On Android** — Open the [matching APK](https://github.com/mrme2tiri-hash/cpyshare-control/releases) on each device and tap **Update**.
 
-Choose **Reconnect** or **Pair device** if prompted. For troubleshooting, open **FAQ & Help**.
+Choose **Reconnect** or **Pair device** if prompted. For a new pairing, tap **Scan pairing QR** on Android and scan the code in the Linux Companion tab within 90 seconds, or enter the eight digits. For troubleshooting, open **FAQ & Help**.
 
 <details>
 <summary>Show the Companion tab</summary>

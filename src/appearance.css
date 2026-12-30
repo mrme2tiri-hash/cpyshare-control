@@ -121,3 +121,7 @@ popover list > row:selected { background: @cp_fill; color: @cp_ink; }
   padding-left: 6px;
   padding-right: 6px;
 }
+.cpyshare .live-actions > button {
+  padding: 6px 8px;
+  border-radius: 22px;
+}

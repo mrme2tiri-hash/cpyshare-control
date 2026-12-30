@@ -712,6 +712,14 @@ public class UnifiedTest {
         checkCode(DEMO.replace("cpy1/", "cpy2/10080/"));
     }
 
+    @Test public void pairingQrRequiresCurrentPc() throws Exception {
+        String pin = "a".repeat(64), payload = "cpypair1/" + pin + "/00001234";
+        assertEquals("00001234", ScanActivity.pairCode(payload, pin));
+        assertNull(ScanActivity.pairCode(payload, "b".repeat(64)));
+        assertNull(ScanActivity.pairCode(payload + "0", pin));
+        assertNull(ScanActivity.pairCode(DEMO, pin));
+    }
+
     private void checkCode(String invite) throws Exception {
         Bitmap bitmap = ScanActivity.renderCode(invite);
         int size = bitmap.getWidth();

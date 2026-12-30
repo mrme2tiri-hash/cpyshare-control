@@ -87,6 +87,20 @@ class Dashboard(unittest.TestCase):
             self.send(b"\x00", lambda: True)
         self.child.stdin.write.assert_not_called()
 
+    def test_live_display_and_power_do_not_restart_the_mirror(self):
+        path = Mock()
+        adb = ("adb", "-t", "6")
+        with patch.object(bridge, "live_route", return_value=(path, adb, True)), \
+             patch.object(bridge, "live_helper", side_effect=lambda *a, **k: contextlib.nullcontext(["panel"])), \
+             patch.object(bridge, "run", return_value="display-ok") as run:
+            for action in ("screen.off", "screen.on", "power", "stay.on", "stay.off"):
+                self.assertTrue(bridge.live("pad", action)["ok"])
+            self.assertEqual(run.call_args_list, [
+                call("panel", "screen.off"), call("panel", "screen.on"),
+                call(*adb, "shell", "input", "keyevent", "KEYCODE_POWER"),
+                call(*adb, "shell", "svc", "power", "stayon", "true"),
+                call(*adb, "shell", "svc", "power", "stayon", "false")])
+
     def test_legacy_is_not_a_keypad_transport(self):
         with patch.object(bridge, "live_route", return_value=(None, (), False)), \
              patch.object(bridge, "live_helper") as helper:

@@ -290,6 +290,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "aa419f267a12470a7bdc1150768833d134727c6a0bc613434d516ab58b0e0981",
     "a97c8b082f9ff8c55c6f9a3e1bd9d150ef13b4511e02726eb557b4a4e5503401",
     "a8256d00b5efeb9144db7a25683a702660129071ea243545b118770d79cc3bfe",
     "60cf914565266622a5edd9624236e7c4d055f3285cbeb0d01c2399b5cfe23cfd",
@@ -1093,9 +1094,11 @@ def link_info():
         return {}
 
 
-def publish(device, usb, pairing, endpoint=None):
+def publish(device, usb, pairing, endpoint=None, fingerprint=""):
     data = {"device": device, "usb": usb, "expires": pairing.expires,
             "pin": ("" if pairing.confirmed else None) if pairing.token else pairing.code}
+    if data["pin"] and fingerprint:
+        data["fingerprint"] = fingerprint
     data["endpoint"] = usb if endpoint is None else endpoint
     temp = LINK_STATE.with_suffix(".tmp")
     temp.write_text(json.dumps(data))
@@ -1165,6 +1168,7 @@ def inspect(device):
             if result["verified"]:
                 result["transport"] = route_name(endpoint)
                 result["pin"] = state.get("pin") or ""
+                result["fingerprint"] = state.get("fingerprint", "")
                 result["paired"] = state.get("pin") == ""
         else:
             target = select_target(device)
@@ -1329,7 +1333,7 @@ def serve():
                     save_lease(target, server.auth, transport.port, server.material)
                     server.material = None
                 if state != published and not server.closed.is_set():
-                    publish(device, usb, server.auth, server.route)
+                    publish(device, usb, server.auth, server.route, server.fingerprint)
                     published = state
 
         server.update_link = update_link

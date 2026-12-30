@@ -70,7 +70,7 @@ public final class MainActivity extends Activity {
     private EditText code;
     private TextView webcamHint, floorHint, transport, title, summary, message, audioStatus, videoSettings, soundSettings, serverStatus, networkWarning;
     private String launchTransport = "";
-    private Button retry, pair, paste, recover, editVideo, editAudio, forget, installAudio, installWebcam;
+    private Button scanPair, retry, pair, paste, recover, editVideo, editAudio, forget, installAudio, installWebcam;
     private final Map<String, Toggle> switches = new LinkedHashMap<>();
     private final Map<String, Button> choices = new LinkedHashMap<>();
     private int port, generation, failures;
@@ -358,6 +358,12 @@ public final class MainActivity extends Activity {
             return true;
         });
         pairing.addView(code);
+        scanPair = button(pairing, "Scan pairing QR", v -> {
+            String permission = android.Manifest.permission.CAMERA;
+            if (checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                scanPairing();
+            else requestPermissions(new String[]{permission}, PAIR_CAMERA);
+        });
         pairingActions = line(pairing);
         paste = half(pairingActions, "Paste code", v -> pasteCode());
         pair = half(pairingActions, "Pair", v -> submitCode());
@@ -539,6 +545,22 @@ public final class MainActivity extends Activity {
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(code.getWindowToken(), 0);
         code.clearFocus();
         if (DirectAudioActivity.isTV(this) && pair.isShown()) pair.requestFocus();
+    }
+
+    private static final int PAIR_CAMERA = 910, PAIR_SCAN = 911;
+
+    private void scanPairing() {
+        if (busy || port == 0 || token != null) return;
+        startActivityForResult(new Intent(this, ScanActivity.class)
+                .putExtra("pairFingerprint", fingerprint), PAIR_SCAN);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+        super.onRequestPermissionsResult(request, names, results);
+        if (request != PAIR_CAMERA) return;
+        if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+            scanPairing();
+        else message.setText("Camera unavailable. Enter the eight digits instead.");
     }
 
     private void submitCode() {
@@ -770,7 +792,9 @@ public final class MainActivity extends Activity {
             pairingSteps.setText(port == 0
                     ? "On the PC, select this device and open Device settings → Companion → Pair device. "
                             + "The eight-digit code field will appear here."
-                    : "Enter the eight-digit code shown on your PC, then tap Pair.");
+                    : "Scan the QR on your PC or enter the eight digits and tap Pair.");
+            scanPair.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
+            scanPair.setEnabled(!busy && port != 0);
             pairingActions.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
             code.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
         }
@@ -996,6 +1020,17 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PAIR_SCAN) {
+            if (result != RESULT_OK || data == null || token != null || busy) return;
+            String digits = ScanActivity.pairCode(data.getStringExtra("invite"), fingerprint);
+            if (digits == null) {
+                message.setText("Pairing changed. Scan the current QR on your PC.");
+                return;
+            }
+            code.setText(digits);
+            submitCode();
+            return;
+        }
         SettingsBackup.result(this, request, result, data);
     }
     @Override protected void onPause() { closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }

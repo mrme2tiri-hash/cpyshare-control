@@ -74,10 +74,27 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         } catch (WriterException error) { throw new IllegalArgumentException("Invalid invite", error); }
     }
 
+    private String pairFingerprint;
+
+    static String pairCode(String text, String fingerprint) {
+        if (text == null || fingerprint == null || !fingerprint.matches("[0-9a-f]{64}")
+                || !text.matches("cpypair1/[0-9a-f]{64}/[0-9]{8}")
+                || !text.startsWith("cpypair1/" + fingerprint + "/")) return null;
+        return text.substring(text.length() - 8);
+    }
+
     static String decode(byte[] yuv, int width, int height) throws IOException {
+        return decode(yuv, width, height, null);
+    }
+
+    static String decode(byte[] yuv, int width, int height, String fingerprint) throws IOException {
         LuminanceSource source = new PlanarYUVLuminanceSource(yuv, width, height, 0, 0, width, height, false);
         try {
             String result = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(source))).getText();
+            if (fingerprint != null) {
+                if (pairCode(result, fingerprint) == null) throw new IOException();
+                return result;
+            }
             if (result.startsWith("cpyadb/")) LocalAdb.address(result.substring(7));
             else new AudioInvite(result);
             return result.trim();
@@ -97,7 +114,9 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
         message.setTextSize(18);
         message.setGravity(Gravity.CENTER);
         message.setPadding(24, 32, 24, 32);
-        message.setText("Point your camera at the cpyshare QR code");
+        pairFingerprint = getIntent().getStringExtra("pairFingerprint");
+        message.setText(pairFingerprint == null ? "Point your camera at the cpyshare QR code"
+                : "Scan the pairing QR on your PC");
         body.addView(message);
         FrameLayout frame = new FrameLayout(this);
         body.addView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -228,9 +247,9 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
             final int w = width, h = height;
             worker.execute(() -> {
                 String value = null;
-                try { value = decode(frame, w, h); }
+                try { value = decode(frame, w, h, pairFingerprint); }
                 catch (IOException | RuntimeException invalid) {
-                    runOnUiThread(() -> message.setText("Use a valid cpyshare audio invite"));
+                    runOnUiThread(() -> message.setText(pairFingerprint == null ? "Use a valid cpyshare audio invite" : "Scan the current QR for this device"));
                 }
                 final String result = value;
                 runOnUiThread(() -> {

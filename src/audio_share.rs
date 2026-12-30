@@ -27,6 +27,7 @@ struct State {
     listening: bool,
     override_echo: bool,
     pin: String,
+    fingerprint: String,
     transport: String,
     endpoint: String,
     target: String,
@@ -37,6 +38,20 @@ struct State {
 }
 
 impl State {
+    fn pair_payload(&self) -> Option<String> {
+        (self.connected
+            && self.verified
+            && !self.paired
+            && self.pin.len() == 8
+            && self.pin.bytes().all(|v| v.is_ascii_digit())
+            && self.fingerprint.len() == 64
+            && self
+                .fingerprint
+                .bytes()
+                .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase()))
+        .then(|| format!("cpypair1/{}/{}", self.fingerprint, self.pin))
+    }
+
     fn warning(&self) -> &'static str {
         match self.transport.as_str() {
             "Legacy 5555" => LEGACY_WARNING,
@@ -58,7 +73,7 @@ impl State {
                 "Reconnecting to your paired device…".into()
             } else if !self.pin.is_empty() {
                 format!(
-                    "{} · Enter this code on the device within 90 seconds.",
+                    "{} · Scan the QR or enter the code on the device within 90 seconds.",
                     self.transport
                 )
             } else {
@@ -178,6 +193,7 @@ struct Panel {
     connection: gtk::Label,
     warning: gtk::Label,
     code: gtk::Label,
+    qr: gtk::DrawingArea,
     copy: gtk::Button,
     audio: gio::SimpleAction,
     install_audio: gtk::Button,
@@ -250,6 +266,8 @@ impl Panel {
             self.copy.set_label("Copy code");
         }
         let show_code = s.pin.len() == 8 && s.pin.bytes().all(|c| c.is_ascii_digit());
+        self.qr.set_visible(s.pair_payload().is_some());
+        self.qr.queue_draw();
         self.copy.set_visible(show_code);
         self.code.set_visible(show_code);
         if let Some(row) = self.code.parent() {
@@ -465,6 +483,15 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     });
     code_row.append(&code);
     code_row.append(&copy);
+    let qr = gtk::DrawingArea::new();
+    qr.set_content_width(245);
+    qr.set_content_height(245);
+    qr.set_halign(gtk::Align::Center);
+    qr.set_visible(false);
+    qr.set_tooltip_text(Some(
+        "On Android choose Scan pairing QR. Keep this code private.",
+    ));
+    pairing.append(&qr);
     pairing.append(&code_row);
     let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let install = gtk::Button::with_label("Install companion");
@@ -523,7 +550,10 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
     let pairing_error = label("");
     pairing_error.add_css_class("error");
     for property in ["label", "visible"] {
-        error.bind_property(property, &pairing_error, property).sync_create().build();
+        error
+            .bind_property(property, &pairing_error, property)
+            .sync_create()
+            .build();
     }
     pairing.append(&pairing_error);
 
@@ -538,6 +568,7 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
         connection,
         warning,
         code,
+        qr,
         copy,
         audio,
         install_audio,
@@ -549,6 +580,33 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
         polling: Cell::new(false),
         revision: Cell::new(0),
         state: RefCell::new(State::default()),
+    });
+    let weak = Rc::downgrade(&panel);
+    panel.qr.set_draw_func(move |_, cr, width, height| {
+        let Some(payload) = weak.upgrade().and_then(|p| p.state.borrow().pair_payload()) else {
+            return;
+        };
+        let Ok(qr) = qrcodegen::QrCode::encode_text(&payload, qrcodegen::QrCodeEcc::Medium) else {
+            return;
+        };
+        let size = qr.size();
+        let scale = width.min(height) / (size + 8);
+        cr.set_source_rgb(1., 1., 1.);
+        let _ = cr.paint();
+        cr.translate(
+            ((width - size * scale) / 2) as f64,
+            ((height - size * scale) / 2) as f64,
+        );
+        cr.scale(scale as f64, scale as f64);
+        cr.set_source_rgb(0.04, 0.10, 0.18);
+        for y in 0..size {
+            for x in 0..size {
+                if qr.get_module(x, y) {
+                    cr.rectangle(x as f64, y as f64, 1., 1.);
+                }
+            }
+        }
+        let _ = cr.fill();
     });
     let weak = Rc::downgrade(&panel);
     panel.install_audio.connect_clicked(move |_| {
@@ -624,6 +682,26 @@ pub fn panels(name: crate::dashboard::DisplayName) -> (gtk::Box, gtk::Box) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pairing_qr_only_for_pending_verified_connection() {
+        let mut state = State {
+            connected: true,
+            verified: true,
+            fingerprint: "a".repeat(64),
+            pin: "00001234".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            state.pair_payload(),
+            Some(format!("cpypair1/{}/00001234", "a".repeat(64)))
+        );
+        state.paired = true;
+        assert!(state.pair_payload().is_none());
+        state.paired = false;
+        state.verified = false;
+        assert!(state.pair_payload().is_none());
+    }
+
     #[test]
     fn share_warns_about_legacy_and_unverified_routes_even_after_pairing() {
         for (transport, expected) in [

@@ -248,6 +248,12 @@ fn device_screen_on(settings: &HashMap<String, String>) -> bool {
         .unwrap_or(false)
 }
 
+// Panel power is applied to the live display, independent of the window.
+fn same_video_window(requested: &[String], applied: &[String]) -> bool {
+    requested.iter().filter(|s| *s != "--turn-screen-off")
+        .eq(applied.iter().filter(|s| *s != "--turn-screen-off"))
+}
+
 fn video_arguments(
     serial: &str,
     name: &str,
@@ -720,9 +726,7 @@ pub fn run(device_id: Option<String>) -> ! {
                 let enabled = current.get("ENABLE_VIDEO").is_none_or(|v| v == "1");
                 let requested =
                     video_arguments(&serial, &device_name, &selected.settings, &current);
-                // Live panel power is applied separately. Only relaunch for other arguments.
-                let same_window = requested.iter().filter(|s| *s != "--turn-screen-off")
-                    .eq(applied_video.iter().filter(|s| *s != "--turn-screen-off"));
+                let same_window = same_video_window(&requested, &applied_video);
                 if video_enabled && !enabled {
                     stop_child(&mut video);
                     fullscreen = None;
@@ -763,6 +767,17 @@ pub fn run(device_id: Option<String>) -> ! {
 #[cfg(test)]
 mod device_screen_tests {
     use super::*;
+
+    #[test]
+    fn live_panel_changes_keep_the_window_running() {
+        let args = |value: &str| video_arguments("serial", "Test",
+            &HashMap::from([("DEVICE_SCREEN_ON".into(), value.into())]), &HashMap::new());
+        assert!(same_video_window(&args("0"), &args("1")));
+        assert!(same_video_window(&args("1"), &args("0")));
+        let mut changed = args("1");
+        changed.push("--fullscreen".into());
+        assert!(!same_video_window(&changed, &args("0")));
+    }
 
     #[test]
     fn screen_defaults_to_off() {

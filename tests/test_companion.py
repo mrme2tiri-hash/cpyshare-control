@@ -349,10 +349,12 @@ class CompanionTests(unittest.TestCase):
         pair = bridge.Pairing()
         with tempfile.TemporaryDirectory() as folder, \
                 patch.object(bridge, "LINK_STATE", Path(folder) / "link.json"):
-            bridge.publish("pad", "usb", pair)
+            bridge.publish("pad", "usb", pair, fingerprint="a"*64)
+            self.assertEqual(bridge.link_info()["fingerprint"], "a"*64)
             self.assertEqual(bridge.link_info()["pin"], pair.code)
             key = pair.pair(pair.code)
-            bridge.publish("pad", "usb", pair)
+            bridge.publish("pad", "usb", pair, fingerprint="a"*64)
+            self.assertNotIn("fingerprint", bridge.link_info())
             self.assertEqual(bridge.link_info()["pin"], "")
             self.assertNotIn(key, bridge.LINK_STATE.read_text())
 
