@@ -92,7 +92,12 @@ pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
     let store = profiles::with_store(|store| Ok(store.clone()))?;
     let listed = adb(&["devices", "-l"]);
     let mdns = pairing_fields::services().unwrap_or_default();
-    let listed = authorized_list(listed, &mdns)?;
+    let peers = pairing_fields::vpn_peers();
+    let listed = if peers.is_empty() {
+        authorized_list(listed, &mdns)?
+    } else {
+        listed.unwrap_or_default()
+    };
     let mut devices: BTreeMap<String, DiscoveredDevice> = BTreeMap::new();
 
     for line in listed.lines().skip(1) {
@@ -146,6 +151,22 @@ pub fn scan() -> io::Result<Vec<DiscoveredDevice>> {
 
     let mut devices: Vec<_> = devices.into_values().collect();
     include_nearby(&mut devices, &mdns);
+    for (ip, name) in peers {
+        let host = ip.to_string();
+        if devices.iter().any(|d| {
+            d.nearby_ip.as_ref() == Some(&host)
+                || [&d.wireless, &d.legacy].iter().any(|addr| {
+                    addr.parse::<std::net::SocketAddr>().is_ok_and(|a| a.ip() == ip)
+                })
+        }) {
+            continue;
+        }
+        devices.push(DiscoveredDevice {
+            nearby_ip: Some(host),
+            model: name,
+            ..Default::default()
+        });
+    }
     for device in &mut devices {
         device.saved_name = store
             .devices

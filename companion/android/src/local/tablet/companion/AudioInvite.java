@@ -15,6 +15,12 @@ final class AudioInvite {
     final boolean bridge, enroll;
     final String pin, secret;
 
+    static boolean allowed(InetAddress address) {
+        byte[] ip = address.getAddress();
+        return ip.length == 4 && (address.isSiteLocalAddress()
+                || (ip[0] == 100 && (ip[1] & 0xc0) == 0x40));
+    }
+
     byte[] request() {
         return ((minutes == 0 ? "cpy1 " : "cpy2 " + minutes + " ") + secret + "\n")
                 .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
@@ -44,7 +50,7 @@ final class AudioInvite {
         }
         address = InetAddress.getByAddress(raw);
         port = Integer.parseInt(match.group(2));
-        if (!address.isSiteLocalAddress() || port < 1024 || port > 65535)
+        if (!allowed(address) || port < 1024 || port > 65535)
             throw new IOException("Use a private network address.");
         pin = match.group(3);
         secret = match.group(4);

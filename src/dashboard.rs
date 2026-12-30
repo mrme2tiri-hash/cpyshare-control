@@ -654,6 +654,34 @@ fn preferences(
     companion_page.append(&heading("Companion pairing", "pair"));
     companion.add_css_class("cp-panel");
     companion_page.append(&companion);
+    for (permission, title) in [
+        ("DASHBOARD_ID", "Allow this companion to control all PC profiles"),
+        ("KEYPAD_ID", "Allow manual lock-screen keys on other profiles"),
+    ] {
+        let check = gtk::CheckButton::with_label(title);
+        let identity = profile.settings.get("COMPANION_ID");
+        check.set_active(identity.is_some() && identity == profile.settings.get(permission));
+        let (id, status) = (id.clone(), status.clone());
+        check.connect_toggled(move |check| {
+            let result = profiles::with_store(|store| {
+                let controller = store.devices.iter_mut().find(|d| d.id == id && d.id == store.active_device)
+                    .ok_or_else(|| std::io::Error::other("Reopen the selected profile."))?;
+                if check.is_active() {
+                    let identity = controller.settings.get("COMPANION_ID")
+                        .ok_or_else(|| std::io::Error::other("Pair this controller first."))?.clone();
+                    controller.settings.insert(permission.into(), identity);
+                } else {
+                    controller.settings.remove(permission);
+                }
+                Ok(())
+            });
+            if let Err(e) = result {
+                status.set_text(&e.to_string());
+                if check.is_active() { check.set_active(false); }
+            }
+        });
+        companion_page.append(&check);
+    }
     tabs.add_titled(&page(&companion_page), Some("companion"), "Companion");
 
     let stream = column(14);
@@ -714,6 +742,28 @@ fn preferences(
     video_title.add_css_class("heading");
     stream.append(&video_title);
     stream.append(advanced);
+    let live_controls = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    for (action, title) in [("power", "Send Power"), ("stay.on", "Stay awake"), ("stay.off", "Allow sleep")] {
+        let button = gtk::Button::with_label(title);
+        let (id, status) = (id.clone(), status.clone());
+        button.set_hexpand(true);
+        button.connect_clicked(move |b| {
+            b.set_sensitive(false);
+            let (id, status, b) = (id.clone(), status.clone(), b.clone());
+            glib::spawn_future_local(async move {
+                let result = gio::spawn_blocking(move || crate::companion::live(&id, action)).await;
+                b.set_sensitive(true);
+                status.set_text(match result {
+                    Ok(Ok(_)) => "Command sent.",
+                    _ => "Start video mirroring and check the ADB connection.",
+                });
+            });
+        });
+        live_controls.append(&button);
+    }
+    stream.append(&label("During mirroring · Stay awake applies while plugged in"));
+    stream.append(&live_controls);
+    stream.append(&crate::keypad::button(profile));
     tabs.add_titled(&page(&stream), Some("stream"), "Video");
 
     let capture = column(14);

@@ -19,6 +19,8 @@ pub const DEVICE_KEYS: &[&str] = &[
     "AUDIO_FLOOR",
     "USB",
     "COMPANION_ID",
+    "DASHBOARD_ID",
+    "KEYPAD_ID",
     "WIFI",
     "LAST_CONNECT",
     "LAST_WIFI",

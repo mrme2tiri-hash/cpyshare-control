@@ -7,7 +7,15 @@
   <img src="../../docs/android-share.png" width="280" alt="Share on Android using Android capture">
 </p>
 
-Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
+Use the **same APK on both devices**. TVs open **Audio streaming → Share** by default. Phones and tablets open **Mirroring controls**. Tap the other screen’s name to switch. In Audio streaming, expand **Extra · App preferences** and change **Open Audio streaming at launch** to remember your preferred start screen. PC pairing requests still open the pairing screen. The desktop and the companion need matching APKs for PC control.
+
+For Tailscale over 5G, choose **Share → Android capture → Network → VPN only**. If discovery misses a peer, enter its private VPN address. Tap a QR code to enlarge it and temporarily raise brightness.
+
+## PC dashboard
+
+1. Pair the phone in **Preferences → Device settings → Companion** on Linux. Enable **Allow this companion to control all PC profiles**.
+2. Open **Mirroring controls** on the phone and pick a device. Controls stay visible and dimmed while offline. Start video mirroring to use live display controls.
+3. For manual entry, enable **Allow manual lock-screen keys on other profiles** on the PC. Select another mirrored device connected by USB or verified Wireless debugging, open its lock screen and tap **PIN or password**. Android may restrict input.
 
 ## Upgrade
 

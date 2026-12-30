@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 
 pub fn address(ip: &str, port: &str) -> Result<String, &'static str> {
@@ -124,9 +125,61 @@ pub fn unique_port(text: &str, host: &str, service: &str) -> Option<u16> {
     }
 }
 
+// Tailscale generally does not relay mDNS. Only use its local inventory.
+pub fn vpn_peers() -> BTreeMap<IpAddr, String> {
+    let output = std::process::Command::new("timeout")
+        .args(["2", "tailscale", "status", "--json"])
+        .output();
+    match output {
+        Ok(out) if out.status.success() => android_peers(&out.stdout),
+        _ => BTreeMap::new(),
+    }
+}
+
+fn android_peers(data: &[u8]) -> BTreeMap<IpAddr, String> {
+    let mut peers = BTreeMap::new();
+    let Ok(status) = serde_json::from_slice::<serde_json::Value>(data) else {
+        return peers;
+    };
+    if status["BackendState"] != "Running" {
+        return peers;
+    }
+    let Some(nodes) = status["Peer"].as_object() else {
+        return peers;
+    };
+    for peer in nodes.values() {
+        if peer["Online"] != true
+            || !peer["OS"].as_str().is_some_and(|os| os.eq_ignore_ascii_case("android"))
+        {
+            continue;
+        }
+        let name: String = peer["HostName"].as_str().unwrap_or_default()
+            .chars().filter(|ch| !ch.is_control()).take(48).collect();
+        for address in peer["TailscaleIPs"].as_array().into_iter().flatten() {
+            if let Some(IpAddr::V4(ip)) = address.as_str().and_then(|s| s.parse().ok())
+                && matches!(ip.octets(), [100, 64..=127, _, _])
+            {
+                peers.insert(IpAddr::V4(ip), if name.is_empty() { "Android".into() } else { name.clone() });
+            }
+        }
+    }
+    peers
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_online_android_tailscale_peers_are_suggested() {
+        let status = br#"{"BackendState":"Running","Peer":{
+            "a":{"OS":"android","Online":true,"HostName":"Phone","TailscaleIPs":["100.111.2.3","fd7a::1","100.128.0.1"]},
+            "b":{"OS":"Android","Online":false,"TailscaleIPs":["100.64.1.1"]},
+            "c":{"OS":"linux","Online":true,"TailscaleIPs":["100.64.1.2"]}
+        }}"#;
+        assert_eq!(android_peers(status), BTreeMap::from([("100.111.2.3".parse().unwrap(), "Phone".to_owned())]));
+        assert!(android_peers(b"").is_empty());
+    }
+
     #[test]
     fn avahi_supplements_adb_without_mixing_ports() {
         let mut text = avahi_services("=;wifi;IPv4;phone;_adb-tls-connect._tcp;local;phone.local;192.168.8.235;41234;\n\

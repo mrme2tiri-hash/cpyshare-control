@@ -299,10 +299,8 @@ def accept(listener, tls, secret):
     raise RuntimeError("The invitation expired or too many clients failed authentication.")
 
 
-def private(value):
-    addr = ipaddress.IPv4Address(value)
-    return any(addr in ipaddress.ip_network(net) for net in
-               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+def private(value, *, local=False):
+    return connect.private_address(ipaddress.IPv4Address(value), local=local)
 
 
 def speakers(peer, route):
@@ -365,7 +363,7 @@ def remember(peer, config):
 def saved_server(executable):
     config = json.loads(STATE.read_text())
     tls, _, _ = connect.credentials(config)
-    if not private(config["address"]):
+    if not private(config["address"], local=True):
         raise ValueError("Invalid saved LAN address.")
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -439,7 +437,7 @@ def main():
         addresses = []
         with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError, ValueError):
             interfaces = json.loads(connect.run("ip", "-j", "-4", "addr", "show", "up"))
-            addresses = [a["local"] for i in interfaces for a in i["addr_info"] if private(a["local"])]
+            addresses = [a["local"] for i in interfaces for a in i["addr_info"] if private(a["local"], local=True)]
         devices = []
         with contextlib.suppress(OSError, RuntimeError, subprocess.SubprocessError):
             devices = sorted(connect.online())
@@ -449,7 +447,7 @@ def main():
     if args.gui:
         threading.Thread(target=watch_window, daemon=True).start()
     addr = args.bind
-    if args.route != "pc" and (not addr or not private(addr)):
+    if args.route != "pc" and (not addr or not private(addr, local=True)):
         raise ValueError("Choose the PC's private IPv4 address.")
     executable = shutil.which("scrcpy")
     adb = shutil.which("adb")

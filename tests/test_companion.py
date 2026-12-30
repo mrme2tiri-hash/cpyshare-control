@@ -90,7 +90,8 @@ class CompanionTests(unittest.TestCase):
             self.assertIsNone(bridge.CUSTOM.fullmatch(command + ";adb"))
         self.assertIsNone(bridge.CUSTOM.fullmatch("sound.800,30,4M,128K,40"))
 
-    def test_wifi_only_uses_saved_private_addresses_in_priority_order(self):
+    @patch.object(bridge, "run", side_effect=OSError)
+    def test_wifi_only_uses_saved_private_addresses_in_priority_order(self, _no_route):
         self.assertEqual(bridge.wireless({"LAST_WIFI": "192.0.2.4:40001", "WIFI": "192.0.2.4:5555",
                                           "WIRELESS_ADDR": "198.51.100.2:40005", "LAST_CONNECT": "198.51.100.2:40005"}),
                          ["192.0.2.4:40001", "192.0.2.4:5555", "198.51.100.2:40005", "198.51.100.2:5555"])

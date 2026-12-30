@@ -30,7 +30,7 @@ final class TcpAudio implements Closeable {
     TcpAudio(int slot) { this.slot = slot; }
 
     void connect(Context context, AdbConnection adb, Socket control, String id) throws Exception {
-        if (closed || !control.getLocalAddress().isSiteLocalAddress())
+        if (closed || !AudioInvite.allowed(control.getLocalAddress()))
             throw new IOException("No private interface");
         String path = "/data/local/tmp/cpyshare-tcp-" + UUID.randomUUID() + ".jar";
         LocalAdb.upload(context, adb, path, "media.jar");

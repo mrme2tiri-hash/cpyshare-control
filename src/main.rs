@@ -12,6 +12,7 @@ mod device_screen;
 mod direct_audio;
 mod discovery;
 mod engine;
+mod keypad;
 mod external;
 mod fullscreen;
 mod mic_meter;
@@ -153,16 +154,6 @@ fn clear_message(label: &gtk::Label) {
     // Successful actions clear transient messages. The session summary is
     // maintained separately so polling never erases an actionable error.
     label.set_text("");
-}
-
-fn video_settings() -> [String; 4] {
-    ["ENABLE_VIDEO", "MAX_SIZE", "MAX_FPS", "VIDEO_BR"].map(|key| {
-        let default = STREAM_FIELDS
-            .iter()
-            .find(|f| f.1 == key)
-            .map_or("1", |f| f.2);
-        env_get(key).unwrap_or_else(|| default.to_owned())
-    })
 }
 
 fn apply_flags(label: &gtk::Label) {
@@ -1533,6 +1524,9 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                             e.set_text("Legacy ADB is unencrypted. Use only on a trusted network.");
                             return;
                         }
+                        if !device.model.is_empty() {
+                            n.set_text(&device.model);
+                        }
                         pairing_ip.set_text(host);
                         pairing.set_expanded(true);
                         e.set_text("Enter a device name. If needed, open Pair device with pairing code on Android.");
@@ -1585,6 +1579,7 @@ fn device_controls(status: &gtk::Label) -> DeviceControls {
                                         let label = match &device.saved_name {
                                             Some(saved) => format!("{host} · Nearby · Saved as {saved}"),
                                             None if !device.legacy.is_empty() => format!("{host} · Legacy ADB · Unencrypted"),
+                                            None if !device.model.is_empty() => format!("{host} · Tailscale · {}", device.model),
                                             None => format!("{host} · Nearby"),
                                         };
                                         f.append_text(&label);

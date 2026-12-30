@@ -64,6 +64,10 @@ final class Link {
 
     static JSONObject exchange(Socket socket, String request) throws IOException, JSONException {
         socket.getOutputStream().write((request + "\n").getBytes(StandardCharsets.US_ASCII));
+        return readReply(socket);
+    }
+
+    static JSONObject readReply(Socket socket) throws IOException, JSONException {
         InputStream input = socket.getInputStream();
         // Keep the first PCM bytes in the socket for AudioTrack.
         ByteArrayOutputStream line = new ByteArrayOutputStream();

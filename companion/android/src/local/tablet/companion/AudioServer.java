@@ -72,7 +72,7 @@ final class AudioServer implements Closeable {
     }
 
     static AudioServer relay(InetAddress local, int slot) throws Exception {
-        if (slot < 0 || slot > 1 || !local.isSiteLocalAddress()) throw new IOException("Invalid relay");
+        if (slot < 0 || slot > 1 || !AudioInvite.allowed(local)) throw new IOException("Invalid relay");
         // Separate aliases keep simultaneous handshakes and saved pairings independent.
         return new AudioServer(local, 0, null, ALIAS + ".relay." + slot);
     }

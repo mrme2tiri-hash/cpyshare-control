@@ -30,13 +30,47 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
 
     static Bitmap renderCode(String text) {
         try {
-            BitMatrix matrix = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 480, 480);
+            java.util.Map<EncodeHintType, Object> hints = new java.util.EnumMap<>(EncodeHintType.class);
+            hints.put(EncodeHintType.ERROR_CORRECTION, com.google.zxing.qrcode.decoder.ErrorCorrectionLevel.H);
+            hints.put(EncodeHintType.MARGIN, 0);
+            BitMatrix matrix = new QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints);
             int size = matrix.getWidth();
-            int[] pixels = new int[size * size];
-            for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                    pixels[y * size + x] = matrix.get(x, y) ? Color.BLACK : Color.WHITE;
-            return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888);
+            Bitmap bitmap = Bitmap.createBitmap(720, 720, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(Color.WHITE);
+            canvas.drawRoundRect(0, 0, 720, 720, 52, 52, paint);
+            canvas.translate(360, 360);
+            canvas.save();
+            float unit = (float)Math.floor(720 * .79 / size);
+            canvas.scale(unit, unit);
+            canvas.translate(-size / 2f, -size / 2f);
+            paint.setColor(0xff133866);
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
+                if (!matrix.get(x,y) || (y < 7 && (x < 7 || x >= size-7)) || (x < 7 && y >= size-7)) continue;
+                canvas.drawCircle(x+.5f, y+.5f, .5f, paint);
+                if (x > 0 && matrix.get(x-1,y)) canvas.drawRect(x-.5f,y,x+.5f,y+1,paint);
+                if (y > 0 && matrix.get(x,y-1)) canvas.drawRect(x,y-.5f,x+1,y+.5f,paint);
+            }
+            for (int corner = 0; corner < 3; corner++) {
+                int x = corner == 1 ? size-7 : 0, y = corner == 2 ? size-7 : 0;
+                for (int i = 0; i < 3; i++) {
+                    paint.setColor(i == 1 ? Color.WHITE : 0xff133866);
+                    canvas.drawRoundRect(x+i,y+i,x+7-i,y+7-i,1.8f,1.8f,paint);
+                }
+            }
+            canvas.restore();
+            paint.setColor(Color.WHITE);
+            canvas.drawRoundRect(-129,-57,129,57,57,57,paint);
+            paint.setColor(0xff145aaa);
+            canvas.drawRoundRect(-120,-48,120,48,48,48,paint);
+            paint.setColor(Color.WHITE);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(34);
+            canvas.drawText("Scan on",0,-6,paint);
+            canvas.drawText("the listener",0,30,paint);
+            return bitmap;
         } catch (WriterException error) { throw new IllegalArgumentException("Invalid invite", error); }
     }
 

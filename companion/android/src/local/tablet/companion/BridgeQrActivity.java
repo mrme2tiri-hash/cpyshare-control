@@ -31,6 +31,7 @@ public final class BridgeQrActivity extends Activity {
             body.addView(title);
             ImageView image = new ImageView(this);
             image.setImageBitmap(ScanActivity.renderCode(code));
+            new QrZoom(this, image);
             body.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
             Button close = new Button(this);
             close.setText("Close · Code expires in 2 minutes");

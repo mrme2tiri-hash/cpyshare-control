@@ -79,15 +79,20 @@ pub fn menu(ip: &gtk::Entry, refresh: impl Fn(&str, &str) + 'static) -> gtk::Men
         let mut last = None;
         while let Some(visible) = weak.upgrade().map(|m| m.is_mapped()) {
             if visible {
-                let found = gio::spawn_blocking(fields::services).await;
+                let found = gio::spawn_blocking(|| {
+                    (fields::services().ok(), fields::vpn_peers())
+                }).await;
                 if !weak.upgrade().is_some_and(|m| m.is_mapped()) {
                     continue;
                 }
-                let services = found.ok().and_then(Result::ok);
+                let (services, peers) = found.unwrap_or_default();
                 let mut choices = BTreeMap::new();
                 for (host, name) in &saved {
                     let label = if name.is_empty() { "Saved".to_owned() } else { format!("Saved · {name}") };
                     choices.insert(*host, label);
+                }
+                for (host, name) in peers {
+                    choices.entry(host).or_insert_with(|| format!("Tailscale · {name}"));
                 }
                 if let Some(text) = services {
                     for host in fields::nearby(&text) {

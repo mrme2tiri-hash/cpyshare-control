@@ -1,6 +1,6 @@
 # Audio streaming and remembered pairing · Companion 0.13.2
 
-See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring, listening presets, crackling checks and an optional Linux-assisted ADB relay.
+See the [Android audio guide](../companion/tv/README.md) for Audio streaming and Mirroring controls, listening presets, crackling checks and an optional Linux-assisted ADB relay.
 
 ## Choose the connection
 
@@ -20,9 +20,9 @@ Android capture runs independently of scrcpy. Leave existing playback preference
 ## Test direct audio
 
 1. Install the matching companion APK on each Android device (Android 10 or later). Use **Device settings → Companion → Update companion** or open the bundled APK on Android. For direct audio alone you can skip PC pairing and Android debugging.
-2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. The sender needs Wi-Fi or Ethernet as its active network.
+2. Connect both devices to a trusted private network with IPv4. Guest networks with client isolation can block the connection. **Automatic** prefers Wi-Fi or Ethernet. For Tailscale over 5G, choose **Network → VPN only** on the sender. Both devices need a private route to each other.
 3. On the source, select **Audio streaming → Share → Start sharing**. Android asks for audio recording and screen capture permission. This mode uses Android playback capture for eligible games and media. It opens no microphone or video stream. No samples are saved. Start with low receiver volume.
-4. Scan the QR using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
+4. Tap the QR to enlarge and brighten it. Scan it using the camera beside the receiver’s invite field, or choose **Copy one-time invite**. Transfer it privately to the receiver. Treat it as a password. It contains the private address, port, TLS certificate fingerprint and a random access secret. Anyone with the invite and network access could be the first to listen. Never post it in issues or screenshots.
 5. On another Android device open **Audio streaming → Listen**, scan or paste the invite and tap **Connect**. Select **Quality**, **Low latency**, **Cinema** or **Stability**. On Linux expand **General → Audio → Receive Android audio over Wi-Fi**, or use the same section on the first-run screen. Choose **Listen**.
 6. Start a local media track that permits playback capture. Use the Android **Stop sharing** button or notification, or **Stop listening** on Linux. Keep the Linux window open during playback. Stop before changing networks.
 

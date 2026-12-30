@@ -76,7 +76,7 @@ def user_files(home, runtime, purge):
     paths = [home / ".local/bin" / name for name in BINARIES]
     paths.extend(units / name for name in UNITS)
     paths.append(config / "bridge.json")
-    paths.extend([share / "cpyshare-companion.apk",
+    paths.extend([share / "live.jar", share / "cpyshare-companion.apk",
                   home / ".local/share/icons/hicolor/scalable/apps/local.cpyshare.control.svg",
                   home / ".local/share/applications/local.cpyshare.control.desktop",
                   home / ".local/share/dbus-1/services/local.cpyshare.control.service",

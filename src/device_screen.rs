@@ -84,7 +84,7 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
         on_off::new("Device screen", crate::env_get(KEY).as_deref() == Some("1"));
     action.set_enabled(false);
     buttons.set_tooltip_text(Some(
-        "Saved screen preference. OFF turns off the device display when video starts.",
+        "Change the panel during mirroring and save it for the next session.",
     ));
     let busy = Rc::new(Cell::new(false));
     let polling = Rc::new(Cell::new(false));
@@ -111,6 +111,9 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
                     }
                     if !current.connected {
                         return Err(io::Error::other("Selected device is disconnected."));
+                    }
+                    if crate::sessions::is_running(&expected_id)? && crate::env_get("ENABLE_VIDEO").as_deref() != Some("0") {
+                        crate::companion::live(&expected_id, if requested { "screen.on" } else { "screen.off" })?;
                     }
                     crate::profiles::update_device_settings(
                         &expected_id,

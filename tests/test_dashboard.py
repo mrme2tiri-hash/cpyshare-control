@@ -1,0 +1,122 @@
+"""Simulate the paired control and live display boundaries without real credentials."""
+import contextlib
+import io
+import json
+import unittest
+from unittest.mock import MagicMock, Mock, patch, call
+
+from companion import connect as bridge
+from tools import adb_audio_relay as relay
+
+
+class Dashboard(unittest.TestCase):
+    def setUp(self):
+        srv = self.server = MagicMock(device="phone", usb="chosen", route="chosen")
+        srv.target.device_id = "a" * 64
+        srv.auth = bridge.Pairing()
+        self.token = srv.auth.pair(srv.auth.code)
+        srv.closed.is_set.return_value = False
+
+    def request(self, verb):
+        handler = bridge.Handler.__new__(bridge.Handler)
+        handler.server = self.server
+        handler.request = MagicMock()
+        handler.rfile = io.BytesIO((self.token + " " + verb + "\n").encode())
+        handler.handle()
+        return json.loads(handler.request.sendall.call_args.args[0])
+
+    def test_routing_keeps_controller_binding_and_limits_actions(self):
+        with patch.object(bridge, "run", return_value='{"other":true}') as run:
+            for verb in ["target.pad.share.on", "target.pad.webcam.install", "target.pad.shell",
+                         "target...power", "target.pad.target.pc.power"]:
+                self.assertIn("error", self.request(verb))
+            run.assert_not_called()
+            self.assertTrue(self.request("target.pad.confirm.mirror.on")["other"])
+            run.assert_called_once_with(bridge.CPYSHARE_CONTROL, "--companion", "phone",
+                                        "chosen", "target.pad.confirm.mirror.on", timeout=45)
+
+    def test_keypad_permissions_bound_to_current_controller(self):
+        settings = {k: "a"*64 for k in ("COMPANION_ID", "DASHBOARD_ID", "KEYPAD_ID")}
+        def allowed():
+            return bridge.keypad_access(self.server, self.token, "pad", "chosen")
+        with patch.object(bridge, "profile", return_value=("phone", "chosen", settings)):
+            self.assertTrue(allowed())
+            self.assertFalse(bridge.keypad_access(self.server, self.token, "phone", "chosen"))
+            for k in settings:
+                settings[k] = "b"*64
+                self.assertFalse(allowed())
+                settings[k] = "a"*64
+            self.server.route = "other"
+            self.assertFalse(allowed())
+
+    def test_removed_profile_ends_manual_input(self):
+        controller = {"id": "phone", "settings": {"USB": "chosen", **{
+            k: "a"*64 for k in ("COMPANION_ID", "DASHBOARD_ID", "KEYPAD_ID")}}}
+        data = {"active_device": "phone", "devices": [controller, {"id": "pad"}]}
+        with patch.object(bridge.Path, "read_text", side_effect=lambda: json.dumps(data)):
+            self.assertTrue(bridge.keypad_access(self.server, self.token, "pad", "chosen"))
+            data["devices"].pop()
+            with self.assertRaisesRegex(RuntimeError, "removed"):
+                bridge.keypad_access(self.server, self.token, "pad", "chosen")
+
+    def send(self, data, permitted):
+        path = Mock()
+        path.exists.return_value = True
+        child = self.child = MagicMock()
+        child.stdout.readline.side_effect = [b"ready\n"] + [b"ok\n"]*len(data)
+        with patch.object(bridge, "live_route", return_value=(path, ("adb", "-t", "6"), True)), \
+             patch.object(bridge, "live_helper", return_value=contextlib.nullcontext(["adb"])), \
+             patch.object(bridge.subprocess, "Popen") as process, \
+             patch.object(bridge.select, "select", return_value=([child.stdout], [], [])):
+            process.return_value.__enter__.return_value = child
+            self.replies = []
+            bridge.keypad_session("pad", io.BytesIO(data), self.replies.append, permitted)
+            self.assertEqual(process.call_args.args, (["adb"],))
+
+    def test_manual_keys_sent_separately_and_enter_ends_session(self):
+        self.send(b"A7\x08!\rX", lambda: True)
+        self.assertEqual(self.child.stdin.write.call_args_list,
+                         [call(b"A"), call(b"7"), call(b"\x08"), call(b"!"), call(b"\r")])
+        self.assertEqual(self.replies, [{"ready": True}] + [{"sent": True}]*5)
+
+    def test_revocation_and_invalid_keys_stop_before_writing(self):
+        with self.assertRaises(RuntimeError):
+            self.send(b"ab", Mock(side_effect=[True, True, False]))
+        self.child.stdin.write.assert_called_once_with(b"a")
+        with self.assertRaises(ValueError):
+            self.send(b"\x00", lambda: True)
+        self.child.stdin.write.assert_not_called()
+
+    def test_legacy_is_not_a_keypad_transport(self):
+        with patch.object(bridge, "live_route", return_value=(None, (), False)), \
+             patch.object(bridge, "live_helper") as helper:
+            with self.assertRaises(RuntimeError):
+                bridge.keypad_session("pad", io.BytesIO(), Mock(), lambda: True)
+            helper.assert_not_called()
+
+
+class Vpn(unittest.TestCase):
+    def test_shared_space_needs_a_tunnel(self):
+        host = "100.72.1.9"
+        invite = f"cpy1/{host}/1234/" + "a"*64 + "/" + "b"*32
+        settings = {"WIRELESS_ADDR": host + ":34211"}
+        with patch.object(bridge, "run") as run:
+            route = '[{"dev":"tailscale0"}]'
+            tunnel = '[{"linkinfo":{"info_kind":"tun"}}]'
+            run.side_effect = [route, tunnel, route, tunnel]
+            self.assertEqual(bridge.parse_invite(invite)[0], (host, 1234))
+            self.assertEqual(bridge.wireless(settings), [host + ":34211"])
+            run.side_effect = [route, '[{}]', OSError()]
+            for _ in range(2):
+                with self.assertRaises(ValueError):
+                    bridge.parse_invite(invite)
+
+    def test_shared_bind_address_must_belong_to_local_vpn(self):
+        addr = "100.72.1.2"
+        addresses = '[{"ifname":"wg0","addr_info":[{"local":"100.72.1.2"}]}]'
+        with patch.object(relay.connect, "run", side_effect=[
+            addresses, '[{"linkinfo":{"info_kind":"wireguard"}}]', addresses, '[{}]', addresses
+        ]):
+            self.assertTrue(relay.private(addr, local=True))
+            self.assertFalse(relay.private(addr, local=True))
+            self.assertFalse(relay.private("100.72.1.3", local=True))

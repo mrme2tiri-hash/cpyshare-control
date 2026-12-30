@@ -19,7 +19,7 @@ final class LocalAdb {
         byte[] raw = new byte[4];
         for (int i = 0; i < 4; i++) raw[i] = (byte)Integer.parseInt(parts[i]);
         InetAddress ip = InetAddress.getByAddress(raw);
-        if (!ip.isSiteLocalAddress() || !host.equals(ip.getHostAddress()))
+        if (!AudioInvite.allowed(ip) || !host.equals(ip.getHostAddress()))
             throw new IOException("Use a private IPv4 address");
         return ip;
     }
@@ -125,9 +125,9 @@ final class LocalAdb {
         return host == null ? InetAddress.getByName("127.0.0.1") : address(host);
     }
 
-    static boolean available(String host) {
+    static boolean available(Context context, String host) {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(target(host), 5555), 1200);
+            ShareNetwork.connect(context, socket, target(host), 5555, 1200);
             return true;
         } catch (IOException unavailable) { return false; }
     }
@@ -135,7 +135,7 @@ final class LocalAdb {
     static AdbConnection connect(Context c, String host, Socket socket, int port, boolean wireless)
             throws Exception {
         if (port < 1024 || port > 65535) throw new IOException("Invalid ADB port");
-        socket.connect(new InetSocketAddress(target(host), port), 5000);
+        ShareNetwork.connect(c, socket, target(host), port, 5000);
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000);
         AdbCrypto key = identity(c);

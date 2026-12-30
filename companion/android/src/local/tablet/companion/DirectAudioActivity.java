@@ -206,7 +206,8 @@ public final class DirectAudioActivity extends Activity {
                 }).setNegativeButton("Cancel", null).show();
     }
 
-    private Button listenTab, shareTab;
+    private Button listenTab, shareTab, networkButton;
+    private QrZoom inviteZoom;
     private boolean sharing, adbMode;
     private LinearLayout methods, adbPanel;
     private Button androidTab, adbTab, restart, transportButton;
@@ -371,12 +372,12 @@ public final class DirectAudioActivity extends Activity {
         LinearLayout head = box(body, true);
         text(head, "Audio streaming", 22, ink)
                 .setLayoutParams(new LinearLayout.LayoutParams(0,-2,1.35f));
-        button(head, "Mirroring", false, v -> {
+        button(head, "Mirroring controls", false, v -> {
             startActivity(new Intent(this, MainActivity.class).putExtra("pcControls", true)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
             finish();
         });
-        status = text(body, "Connect on the same trusted Wi-Fi.", 15, accent);
+        status = text(body, "Use the same trusted Wi-Fi or VPN.", 15, accent);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         LinearLayout transport = box(body, true);
         pause = button(transport, "Pause", true, v -> command(DirectAudioService.paused ? "play" : "pause", -1));
@@ -425,6 +426,7 @@ public final class DirectAudioActivity extends Activity {
         listenTab = button(tabs, "Listen", false, v -> section(false));
         shareTab = button(tabs, "Share", false, v -> section(true));
         image = new ImageView(this);
+        inviteZoom = new QrZoom(this, image);
         image.setContentDescription("Private audio invitation");
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setVisibility(View.GONE);
@@ -455,7 +457,7 @@ public final class DirectAudioActivity extends Activity {
         first.setChecked(audioFirst(this));
         first.setOnCheckedChangeListener((v,on) -> setAudioFirst(this, on));
         switchRow(settings, first, null);
-        text(settings, "When off, the app opens Mirroring.", 14, muted);
+        text(settings, "When off, the app opens Mirroring controls.", 14, muted);
         group(settings, "Audio processing");
         Switch clicks = colors.toggle(this);
         clicks.setText("Reduce crackling");
@@ -534,6 +536,15 @@ public final class DirectAudioActivity extends Activity {
         methods = box(sender, true);
         androidTab = button(methods, "Android capture", true, v -> selectMethod(false));
         adbTab = button(methods, "ADB capture", false, v -> selectMethod(true));
+        networkButton = button(sender, "Network · " + ShareNetwork.LABELS[ShareNetwork.mode(this)], false, null);
+        networkButton.setOnClickListener(v -> new AppDialog(this).setTitle("Sharing network")
+                .setSingleChoiceItems(new String[]{"Automatic · prefer LAN, then VPN", "Wi-Fi or Ethernet only",
+                        "VPN only · Tailscale or other private VPN over Wi-Fi or 5G"},
+                        ShareNetwork.mode(this), (d, index) -> {
+                            prefs.edit().putInt(ShareNetwork.KEY, index).apply();
+                            caption(networkButton, "Network · " + ShareNetwork.LABELS[index]);
+                            d.dismiss();
+                        }).setNegativeButton("Cancel", null).show());
         adbPanel = box(sender, false);
         addAdbSetup();
         share = box(sender, false);
@@ -923,7 +934,7 @@ public final class DirectAudioActivity extends Activity {
     private void checkPort() {
         adbStatus.setText("Checking this device…");
         new Thread(() -> {
-            boolean open = LocalAdb.available(null);
+            boolean open = LocalAdb.available(this, null);
             runOnUiThread(() -> adbStatus.setText(open
                     ? "Local port 5555 is open. Verify access from the listening device or PC."
                     : "Local port closed or blocked. Try Wireless debugging, or use adb tcpip 5555 from an authorized USB connection."));
@@ -934,6 +945,7 @@ public final class DirectAudioActivity extends Activity {
         try {
             String address = DirectAudioService.localAddress(this).getHostAddress();
             ImageView qr = new ImageView(this);
+            new QrZoom(this, qr);
             qr.setImageBitmap(ScanActivity.renderCode("cpyadb/" + address));
             qr.setAdjustViewBounds(true);
             qr.setMaxHeight(getResources().getDisplayMetrics().heightPixels / 2);
@@ -1073,6 +1085,7 @@ public final class DirectAudioActivity extends Activity {
     private final Runnable refresh = new Runnable() {
         public void run() {
             boolean active = DirectAudioService.active;
+            networkButton.setVisibility(active ? View.GONE : View.VISIBLE);
             boolean listening = active && DirectAudioService.receiving;
             int mask = DirectAudioService.occupied;
             int live = DirectAudioService.ready;
@@ -1088,12 +1101,13 @@ public final class DirectAudioActivity extends Activity {
                 boolean show = !invite.isEmpty();
                 if (show) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
                 else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                inviteZoom.close();
                 image.setImageBitmap(show ? ScanActivity.renderCode(invite) : null);
                 image.setVisibility(show ? View.VISIBLE : View.GONE);
                 image.setKeepScreenOn(show);
             }
             if (!active && !warning.isEmpty()) value = warning;
-            if (value.isEmpty()) value = "Connect on the same trusted Wi-Fi.";
+            if (value.isEmpty()) value = "Use the same trusted Wi-Fi or VPN.";
             if (active && !invite.isEmpty())
                 value = (invite.startsWith("cpy2/") ? "Pair only with your own receiver. " : "")
                         + "Scan with the camera beside the invite field, then tap Connect. Private code · 2 minutes.";
@@ -1177,6 +1191,7 @@ public final class DirectAudioActivity extends Activity {
     @Override protected void onStop() {
         // Release the QR bitmap when another TV app takes the foreground.
         previous = null;
+        if (inviteZoom != null) inviteZoom.close();
         image.setImageDrawable(null);
         image.setVisibility(View.GONE);
         image.setKeepScreenOn(false);

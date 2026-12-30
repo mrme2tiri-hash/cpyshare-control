@@ -10,7 +10,8 @@ from companion import connect as bridge
 
 
 class InviteTests(unittest.TestCase):
-    def test_explicit_private_ipv4_only(self):
+    @patch.object(bridge, "run", side_effect=OSError)
+    def test_explicit_private_ipv4_only(self, _no_route):
         for host in ("127.0.0.1", "localhost", "10.0.1", "010.0.0.1", "192.0.2.1",
                      "172.32.0.1", "169.254.0.1", "100.64.0.1", "10.0.0.256", "224.1.1.1"):
             with self.assertRaises(ValueError):

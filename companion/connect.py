@@ -24,9 +24,10 @@ import sys
 import tempfile
 import threading
 import time
+import zipfile
 
 CONTROLS = frozenset(
-    {"status", "recover", "share.override", "share.install", "webcam.install", "preset.latency", "preset.quality",
+    {"status", "recover", "power", "stay.on", "stay.off", "share.override", "share.install", "webcam.install", "preset.latency", "preset.quality",
      "camera.front", "camera.back", "rotate.0", "rotate.90", "rotate.180", "rotate.270"}
     | {f"{control}.{value}" for control in
        ("mirror", "screen", "cursor", "fullscreen", "borderless", "video", "playback", "duplicate",
@@ -60,11 +61,13 @@ def run(*args, timeout=6):
     return result.stdout.strip()
 
 
-def profile(expected=None):
+def profile(expected=None, *, target=None):
     data = json.loads((Path.home() / ".config/cpyshare-control/devices.json").read_text())
     selected = data["active_device"]
     if expected is not None and selected != expected:
         raise RuntimeError("The selected profile changed. Reopen Pairing.")
+    if target is not None and not any(p["id"] == target for p in data["devices"]):
+        raise RuntimeError("The target profile was removed.")
     device = next((p for p in data["devices"] if p["id"] == selected), None)
     if not device or not re.fullmatch(r"[a-zA-Z0-9_-]+", selected):
         raise RuntimeError("Select the device in cpyshare control first.")
@@ -90,21 +93,52 @@ def physical_usb(serial):
     return False
 
 
+SHARED = ipaddress.ip_network("100.64.0.0/10")
+LAN = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
+
+
+def private_address(address, *, local=False):
+    if any(address in net for net in LAN):
+        return True
+    if address not in SHARED:
+        return False
+    # Tailscale shares an address range with mobile carriers. Require a tunnel.
+    try:
+        if local:
+            links = json.loads(run("ip", "-j", "-4", "addr", "show", "up", timeout=2))
+            devices = {link["ifname"] for link in links for ip in link["addr_info"]
+                       if ip["local"] == str(address)}
+        else:
+            route = json.loads(run("ip", "-j", "-4", "route", "get", str(address), timeout=2))
+            devices = {route[0]["dev"]}
+        for device in devices:
+            link = json.loads(run("ip", "-j", "-d", "link", "show", "dev", device, timeout=2))[0]
+            if link.get("linkinfo", {}).get("info_kind") in ("tun", "wireguard"):
+                return True
+    except (ValueError, KeyError, TypeError, IndexError, *TRANSIENT):
+        pass
+    return False
+
+
 def wireless(settings, *, derive=True):
     # Same preference order as the mirror. Only explicit IPv4 endpoints and
     # their derived legacy ports can be tried. Never discover other devices.
-    saved = []
+    saved, legacy = [], []
     for key in ("LAST_WIFI", "WIFI", "WIRELESS_ADDR", "LAST_CONNECT", "LEGACY_ADDR"):
         host, _, port = settings.get(key, "").partition(":")
         try:
             ip = ipaddress.IPv4Address(host)
         except ValueError:
             continue
-        if not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_reserved or ip.is_link_local:
+        if ip in SHARED:
+            if not private_address(ip):
+                continue
+        elif not ip.is_private or ip.is_loopback or ip.is_unspecified or ip.is_reserved or ip.is_link_local:
             continue
         if port.isascii() and port.isdecimal() and len(port) <= 5 and 0 < int(port) < 65536:
             saved.append(f"{ip}:{int(port)}")
-    legacy = [f"{s.split(':')[0]}:5555" for s in saved] if derive else []
+            if derive and ip not in SHARED:
+                legacy.append(f"{ip}:5555")
     return list(dict.fromkeys(saved + legacy))
 
 
@@ -256,6 +290,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "60cf914565266622a5edd9624236e7c4d055f3285cbeb0d01c2399b5cfe23cfd",
     "5381f8de2e4033d14ee2a2e44a6d7410f34822d243a614d307598c6a2c6490db",
     "b8129fbe68e9d592f248122903b77336cf583096c156dfca9480996b6fdddc69",
     "f14bc63bcbe062d8e7aa838204a15ed489f820e8a1aa407bee2dd016bbb94965",
@@ -701,6 +736,135 @@ class AudioInstall:
         self.worker.start()
 
 
+def mirror_process(device):
+    """Only address the video child of this profile's systemd supervisor."""
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", device):
+        raise ValueError("Invalid profile.")
+    pid = run("systemctl", "--user", "show", f"cpyshare-scrcpy@{device}.service",
+              "-p", "MainPID", "--value", timeout=2)
+    if not pid.isdecimal() or int(pid) <= 1:
+        raise RuntimeError("Start managed video mirroring first.")
+    matches = []
+    for child in Path(f"/proc/{pid}/task/{pid}/children").read_text().split():
+        path = Path("/proc") / child / "cmdline"
+        with contextlib.suppress(OSError):
+            args = path.read_bytes().split(b"\0")
+            if (len(args) > 4 and args[0].split(b"/")[-1] == b"scrcpy"
+                    and args[1] == b"-s" and args[3].startswith(b"--window-title=")
+                    and args[3].endswith(b" Video") and b"--keyboard=uhid" in args
+                    and b"--no-control" not in args):
+                matches.append((path, args[2].decode()))
+    if len(matches) != 1:
+        raise RuntimeError("Start one managed video mirror for this profile.")
+    return matches[0]
+
+
+def live_route(device):
+    path, serial = mirror_process(device)
+    for line in run("adb", "devices", "-l", timeout=3).splitlines():
+        fields = line.split()
+        if fields[:2] != [serial, "device"]:
+            continue
+        for field in fields[2:]:
+            if re.fullmatch("transport_id:[0-9]+", field):
+                adb = ("adb", "-t", field.split(":")[1])
+                secure = physical_usb(serial) if ":" not in serial else route_name(serial) == "Wi-Fi"
+                return path, adb, secure
+    raise RuntimeError("Video transport disconnected.")
+
+
+@contextlib.contextmanager
+def live_helper(adb, display=False):
+    """Push read-only code for this session. No user input is part of the command."""
+    remote = "/data/local/tmp/cpyshare-" + secrets.token_hex(12)
+    files = [APK.with_name("live.jar")]
+    with tempfile.TemporaryDirectory() as directory:
+        if display:
+            jar = Path(directory) / "scrcpy.jar"
+            with zipfile.ZipFile(APK) as archive:
+                jar.write_bytes(archive.read("assets/scrcpy-server.jar"))
+            files.append(jar)
+        paths = [remote + str(i) + ".jar" for i in range(len(files))]
+        try:
+            for src, dst in zip(files, paths):
+                run(*adb, "push", str(src), dst)
+            run(*adb, "shell", "chmod", "444", *paths)
+            yield [*adb, "shell", "-T", "CLASSPATH=" + ":".join(paths),
+                   "app_process", "/", "local.tablet.keypad.KeySink"]
+        finally:
+            with contextlib.suppress(*TRANSIENT):
+                run(*adb, "shell", "rm", "-f", *paths)
+
+
+def live(device, action):
+    path, adb, secure = live_route(device)
+    if action == "status":
+        result = {"liveVideo": True, "secure": secure}
+        with contextlib.suppress(*TRANSIENT):
+            value = run(*adb, "shell", "settings", "get", "global", "stay_on_while_plugged_in", timeout=2)
+            if value.isdecimal() or value == "null":
+                result["stay"] = value not in ("0", "null")
+        return result
+    if action in ("screen.on", "screen.off"):
+        with live_helper(adb, display=True) as command:
+            if not path.exists() or "display-ok" not in run(*command, action).splitlines():
+                raise RuntimeError("Panel power unavailable.")
+    elif action == "power":
+        run(*adb, "shell", "input", "keyevent", "KEYCODE_POWER")
+    elif action in ("stay.on", "stay.off"):
+        run(*adb, "shell", "svc", "power", "stayon", "true" if action == "stay.on" else "false")
+    else:
+        raise ValueError("Unsupported live control.")
+    return {"ok": True}
+
+
+def keypad_access(server, key, device, route):
+    if (server.closed.is_set() or not route or server.route != route
+            or not server.auth.accepts(key) or server.device == device):
+        return False
+    _, usb, settings = profile(server.device, target=device)
+    identity = server.target.device_id
+    return (usb == server.usb and bool(identity)
+            and all(settings.get(prop) == identity for prop in ("COMPANION_ID", "DASHBOARD_ID", "KEYPAD_ID")))
+
+
+def keypad_session(device, reader, respond, permitted):
+    if not permitted():
+        raise RuntimeError("Keypad permission is off.")
+    path, adb, secure = live_route(device)
+    if not secure:
+        raise RuntimeError("Use USB or verified Wireless debugging.")
+    # Keep one transport open. Never replay a key or move to a new transport.
+    with live_helper(adb) as command, subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, bufsize=0) as child:
+        try:
+            def check(expected):
+                if not select.select([child.stdout], [], [], 4)[0] or child.stdout.readline(32).strip() != expected:
+                    raise RuntimeError("Check the tablet lock screen and input permissions.")
+            check(b"ready")
+            respond({"ready": True})
+            while True:
+                data = reader.read(1)
+                if not data:
+                    return
+                if data not in (b"\x08", b"\r") and not 32 <= data[0] <= 126:
+                    raise ValueError("Unsupported key.")
+                if not permitted() or not path.exists():
+                    raise RuntimeError("Keypad session ended.")
+                child.stdin.write(data)
+                check(b"ok")
+                respond({"sent": True})
+                if data == b"\r":
+                    return
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         srv = self.server
@@ -734,6 +898,22 @@ class Handler(socketserver.StreamRequestHandler):
                 reply(client, {"error": "Check the device connection and cpyshare control on the PC."})
 
     def authenticated(self, srv, client, key, verb, command):
+        target = re.fullmatch(r"target[.]([a-zA-Z0-9_-]{1,64})[.](.+)", verb)
+        if target:
+            device, action = target.groups()
+            command = action.removeprefix("confirm.")
+            if action == "keypad":
+                route = srv.route
+                client.settimeout(45)
+                try:
+                    keypad_session(device, self.rfile, lambda data: reply(client, data),
+                                   lambda: keypad_access(srv, key, device, route))
+                except RuntimeError:
+                    reply(client, {"error": "Check keypad permission, the lock screen and the connection."})
+                return
+            if command.startswith("share.") or "install" in command:
+                reply(client, {"error": "Use the paired profile for this action."})
+                return
         if verb == "mixer":
             def permitted():
                 if srv.closed.is_set() or not srv.route or not srv.auth.accepts(key):
@@ -1292,8 +1472,7 @@ def parse_invite(value):
         raise ValueError("Paste a complete cpyshare audio invite.")
     host, port, pin, secret = match.groups()
     address = ipaddress.IPv4Address(host)
-    if not any(address in ipaddress.ip_network(net) for net in
-               ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")) or not 1024 <= int(port) <= 65535:
+    if not private_address(address) or not 1024 <= int(port) <= 65535:
         raise ValueError("Use a private network address.")
     return (host, int(port)), pin, secret
 
@@ -1347,7 +1526,12 @@ if __name__ == "__main__":
     tools = Path.home() / ".local/lib/cpyshare-control/bin"
     os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)
     try:
-        if sys.argv[1:] == ["direct-audio"]:
+        if len(sys.argv) == 4 and sys.argv[1] == "live":
+            print(json.dumps(live(sys.argv[2], sys.argv[3])))
+        elif len(sys.argv) == 3 and sys.argv[1] == "keypad":
+            keypad_session(sys.argv[2], sys.stdin.buffer, lambda msg: print(json.dumps(msg), flush=True),
+                           lambda: profile(sys.argv[2])[0] == sys.argv[2])
+        elif sys.argv[1:] == ["direct-audio"]:
             try:
                 direct_audio(sys.stdin.readline(192))
             except (OSError, ValueError):

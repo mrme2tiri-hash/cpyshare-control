@@ -29,7 +29,7 @@ fn start(invite: &str) -> std::io::Result<Player> {
 }
 
 pub fn receiver() -> gtk::Expander {
-    let panel = gtk::Expander::new(Some("Receive Android audio over Wi-Fi"));
+    let panel = gtk::Expander::new(Some("Receive Android audio over Wi-Fi or VPN"));
     let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
     let status = gtk::Label::builder().wrap(true).xalign(0.)
         .label("On Android choose Audio streaming → Share → Start sharing. Paste its private invite here. Use your own trusted network.").build();
@@ -154,7 +154,7 @@ pub fn bridge() -> gtk::Expander {
     }
     route.set_active(Some(0));
     let ip = gtk::Entry::builder()
-        .placeholder_text("PC LAN IPv4 address")
+        .placeholder_text("PC LAN or VPN IPv4 address")
         .build();
     let remember = gtk::CheckButton::with_label("Remember one listening device until revoked");
     let show_tv = gtk::CheckButton::with_label("Show private QR on sharing device");
@@ -180,6 +180,10 @@ pub fn bridge() -> gtk::Expander {
     form.append(&keep);
     form.append(&gtk::Label::new(Some("PC address for Android listeners")));
     form.append(&ip);
+    let addresses = gtk::Label::builder().wrap(true).selectable(true).build();
+    addresses.add_css_class("dim-label");
+    addresses.set_visible(false);
+    form.append(&addresses);
     form.append(&show_tv);
     form.append(&remember);
     let note = gtk::Label::builder().wrap(true).xalign(0.).label(
@@ -237,6 +241,8 @@ pub fn bridge() -> gtk::Expander {
     );
     refresh.connect_clicked(move |b| {
         let (source, ip, status, start) = fields.clone();
+        let addresses = addresses.clone();
+        addresses.set_visible(false);
         let (forget, remember) = (revoke.clone(), persist.clone());
         let button = b.clone();
         button.set_sensitive(false);
@@ -271,6 +277,8 @@ pub fn bridge() -> gtk::Expander {
                 } else {
                     source.set_active_id(previous.as_deref().or(list.saved.as_deref()));
                 }
+                addresses.set_text(&list.addresses.join("  ·  "));
+                addresses.set_visible(list.addresses.len() > 1);
                 if ip.text().is_empty()
                     && let Some(addr) = list.addresses.first()
                 {

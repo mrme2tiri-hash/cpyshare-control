@@ -6,6 +6,8 @@ The Linux application stores profiles and settings in `~/.config/cpyshare-contro
 
 The default companion pairing lasts for one PC session. For an optional time-limited pairing, Linux saves a token verifier, the pinned TLS certificate and private key, the device binding, APK digest, signing certificate fingerprint when verified, port and expiry under `~/.config/cpyshare-control/leases/` in private files. Keep this directory out of shared backups. The PC stores no reusable PIN or plaintext bearer token there. **Forget pairing**, device removal and uninstall remove the saved lease. Expired offline records may remain on disk until replaced or removed, and cannot reconnect. The Android companion uses Android Keystore when available and otherwise keeps session credentials in memory. Select **Disconnect** on the PC to end the link or **Forget this session** in the companion to discard the saved session on Android.
 
+The optional PC dashboard grants a paired companion control of all saved profiles. Manual lock-screen input needs separate permission for other profiles. Each key passes through the PC to the selected mirror, so use only a trusted PC. The keypad does not save the PIN or password. Disable either permission in **Device settings → Companion**.
+
 ## Network safety
 
 Prefer USB or Android Wireless debugging. Starting a mirror over USB can enable legacy ADB on port 5555 for automatic fallback. Legacy ADB traffic is unencrypted. Use it only on a secure private network you control. Avoid it on someone else’s Wi-Fi and on public, guest or shared networks.

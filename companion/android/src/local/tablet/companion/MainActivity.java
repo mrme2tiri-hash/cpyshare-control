@@ -41,7 +41,12 @@ import org.json.JSONObject;
 /** Remote for the single cpyshare control profile approved on the PC. */
 public final class MainActivity extends Activity {
     private int ink, muted, accent, actionText, cardColor, soft, page, errorColor;
-    private Button appearance;
+    private Button appearance, picker, power, keypad;
+    private LinearLayout pairedAudio, liveDisplay, cameraSettings;
+    private Button cameraToggle;
+    private TextView inputHint;
+    private boolean interactive;
+    private ManualKeys keys;
     private android.widget.CheckBox echoOverride;
 
     private void applyTheme() {
@@ -137,7 +142,7 @@ public final class MainActivity extends Activity {
 
     // One persistent authenticated connection, separate from controls and PCM.
     private void startMixer() {
-        if (mixing || !resumed || !online || token == null || state == null) return;
+        if (otherDevice() || mixing || !resumed || !online || token == null || state == null) return;
         mixing = true;
         final int revision = ++mixerRevision;
         final String pin = fingerprint, key = token;
@@ -227,9 +232,10 @@ public final class MainActivity extends Activity {
 
     private final class Toggle {
         final Button off, on;
+        final LinearLayout row;
 
         Toggle(LinearLayout parent, String name, String key) {
-            LinearLayout row = box(parent, false);
+            row = box(parent, false);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             TextView title = label(row, name, 16, ink, true);
@@ -292,7 +298,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout head = line(body);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        label(head, "Mirroring", 22, ink, false)
+        label(head, "Mirroring controls", 20, ink, false)
                 .setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Button audio = button(head, "Audio streaming", v ->
                 startActivity(new Intent(this, DirectAudioActivity.class)));
@@ -305,6 +311,8 @@ public final class MainActivity extends Activity {
         transport = label(header, "PAIRING", 14, accent, true);
         transport.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, header, "pair", accent);
+        picker = button(body, "", v -> pickDevice());
+        picker.setVisibility(View.GONE);
         title = label(body, "", 20, ink, true);
         title.setVisibility(View.GONE);
         summary = label(body, "", 16, muted, false);
@@ -357,7 +365,7 @@ public final class MainActivity extends Activity {
 
         controls = box(body, false);
         LinearLayout session = box(controls, true);
-        label(session, "Mirroring controls", 19, ink, true);
+        label(session, "Session controls", 19, ink, true);
         new Toggle(session, "Session", "mirror");
         recover = button(session, "Restart scrcpy for this device", v -> command("recover"));
 
@@ -372,6 +380,15 @@ public final class MainActivity extends Activity {
         new Toggle(capture, "Fullscreen", "fullscreen");
         new Toggle(capture, "Borderless", "borderless");
 
+        liveDisplay = box(capture, false);
+        new Toggle(liveDisplay, "Stay awake while plugged in", "stay");
+        power = button(liveDisplay, "Send Power button", v -> command("power"));
+        inputHint = label(liveDisplay, "", 14, muted, false);
+        keypad = button(liveDisplay, "PIN or password", v -> {
+            if (!online || state == null || !state.optBoolean("keypad") || !otherDevice()) return;
+            closeKeys();
+            keys = new ManualKeys(this, state.optString("name"), state.optString("profile"), port, fingerprint, token);
+        });
         LinearLayout sound = box(controls, true);
         label(sound, "Audio", 19, ink, true);
         label(sound, "Device → PC", 16, ink, true);
@@ -379,23 +396,24 @@ public final class MainActivity extends Activity {
         new Toggle(sound, "Duplicate audio", "duplicate");
         new Toggle(sound, "Keep volume above 0", "floor");
         floorHint = label(sound, "", 14, muted, false);
-        deviceVolume = new Channel(sound, "device", "Device → PC");
-        LinearLayout integration = line(sound);
+        pairedAudio = box(sound, false);
+        deviceVolume = new Channel(pairedAudio, "device", "Device → PC");
+        LinearLayout integration = line(pairedAudio);
         integration.setGravity(Gravity.CENTER_VERTICAL);
         label(integration, "Audio Share integration", 19, ink, true)
                 .setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, integration, "echo", accent);
-        serverStatus = label(sound, "", 14, muted, false);
-        installAudio = button(sound, "Install Audio Share on PC", v -> command("share.install"));
+        serverStatus = label(pairedAudio, "", 14, muted, false);
+        installAudio = button(pairedAudio, "Install Audio Share on PC", v -> command("share.install"));
         echoOverride = new android.widget.CheckBox(this);
         echoOverride.setText("Disable echo protection once · I know what I’m doing");
         echoOverride.setTextColor(ink);
         echoOverride.setMinHeight(dp(48));
-        sound.addView(echoOverride);
-        new Toggle(sound, "Share on PC", "share");
-        new Toggle(sound, "PC → Device", "audio");
-        audioStatus = label(sound, "", 14, muted, false);
-        shareVolume = new Channel(sound, "share", "Playback volume");
+        pairedAudio.addView(echoOverride);
+        new Toggle(pairedAudio, "Share on PC", "share");
+        new Toggle(pairedAudio, "PC → Device", "audio");
+        audioStatus = label(pairedAudio, "", 14, muted, false);
+        shareVolume = new Channel(pairedAudio, "share", "Playback volume");
 
         button(sound, "Device A → PC → Device B  ›", v ->
                 startActivity(new Intent(this, DirectAudioActivity.class).putExtra("showListen",true)));
@@ -446,8 +464,8 @@ public final class MainActivity extends Activity {
     }
 
     private void fold(LinearLayout parent, String name, LinearLayout content) {
-        content.setVisibility(View.GONE);
-        Button toggle = button(box(parent, false), name, v -> {
+        cameraSettings = content;
+        Button toggle = cameraToggle = button(box(parent, false), name, v -> {
             boolean open = content.getVisibility() == View.VISIBLE;
             content.setVisibility(open ? View.GONE : View.VISIBLE);
             ((Button)v).setText(open ? name : "Hide camera settings");
@@ -554,6 +572,7 @@ public final class MainActivity extends Activity {
     }
 
     private void begin(Intent intent) {
+        closeKeys();
         stopMixer();
         final int revision = ++generation;
         if (dialog != null) dialog.dismiss();
@@ -623,11 +642,42 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private boolean otherDevice() { return state != null && state.optBoolean("other"); }
+
+    private void closeKeys() {
+        if (keys != null) keys.close();
+        keys = null;
+    }
+
+    private void pickDevice() {
+        JSONArray devices = state == null ? null : state.optJSONArray("devices");
+        if (devices == null || busy || !online) return;
+        String[] names = new String[devices.length()];
+        int selected = -1;
+        for (int i = 0; i < names.length; i++) {
+            JSONObject device = devices.optJSONObject(i);
+            if (device == null) return;
+            names[i] = device.optString("name") + (device.optBoolean("paired") ? " · This device" : "");
+            if (device.optString("id").equals(state.optString("profile"))) selected = i;
+        }
+        dialog = new AppDialog(this).setTitle("PC dashboard").setSingleChoiceItems(names, selected, (d, i) -> {
+            d.dismiss();
+            JSONObject next = devices.optJSONObject(i);
+            if (token == null || !online || busy || next == null) return;
+            String id = next.optString("id");
+            if (!id.matches("[A-Za-z0-9_-]{1,64}")) return;
+            closeKeys();
+            request(token + " " + (next.optBoolean("paired") ? "status" : "target." + id + ".status"), "switch");
+        }).setNegativeButton("Cancel", null).show();
+    }
+
     private void command(String cmd) {
-        if (token != null && (online || cmd.equals("status"))) request(token + " " + cmd, cmd);
+        String prefix = otherDevice() ? "target." + state.optString("profile") + "." : "";
+        if (token != null && (online || cmd.equals("status"))) request(token + " " + prefix + cmd, cmd);
     }
 
     private void endSession() {
+        closeKeys();
         stopMixer();
         launchTransport = "";
         generation++;
@@ -658,9 +708,53 @@ public final class MainActivity extends Activity {
         if (!SpeakerService.active) choose("audio", true);
     }
 
+    private void enableControls(View view, boolean enabled) {
+        view.setEnabled(enabled);
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup)view;
+            for (int i = 0; i < group.getChildCount(); i++)
+                enableControls(group.getChildAt(i), enabled);
+        }
+    }
+
+    private void connectionState(boolean connected) {
+        if (interactive && connected) return;
+        interactive = connected;
+        enableControls(controls, connected);
+        controls.setAlpha(connected ? 1f : .52f);
+        cameraSettings.setVisibility(connected ? View.GONE : View.VISIBLE);
+        cameraToggle.setText("Camera settings");
+        if (connected) {
+            // Only a live mixer reading may enable a volume slider.
+            deviceVolume.volume.setEnabled(false);
+            shareVolume.volume.setEnabled(false);
+        } else {
+            closeKeys();
+            inputHint.setVisibility(View.VISIBLE);
+            if (mixing) stopMixer();
+            pairedAudio.setVisibility(View.VISIBLE);
+            liveDisplay.setVisibility(View.VISIBLE);
+            inputHint.setText("Pair and connect to your PC to use these controls.");
+            if (state == null) {
+                installAudio.setVisibility(View.VISIBLE);
+                installAudio.setText("Install Audio Share on PC");
+                installWebcam.setVisibility(View.VISIBLE);
+                echoOverride.setVisibility(View.VISIBLE);
+                echoOverride.setChecked(false);
+                for (Toggle toggle : switches.values()) toggle.show(false, false);
+                for (Button choice : choices.values()) choice.setSelected(false);
+                videoSettings.setText("");
+                soundSettings.setText("");
+                serverStatus.setText("");
+                floorHint.setText("");
+                webcamHint.setText("");
+            }
+        }
+    }
+
     private void renderAudio() {
         boolean ready = !busy && online && state != null && state.optBoolean("share");
-        switches.get("audio").show(ready || SpeakerService.active, SpeakerService.active);
+        switches.get("audio").show(interactive && (ready || SpeakerService.active), SpeakerService.active);
         audioStatus.setText(SpeakerService.paused ? "PC audio paused. Tap Play in Android’s media controls to listen live." : SpeakerService.status);
     }
 
@@ -673,17 +767,22 @@ public final class MainActivity extends Activity {
         pairing.setVisibility(paired || (busy && port == 0) ? View.GONE : View.VISIBLE);
         if (!paired) {
             pairingSteps.setText(port == 0
-                    ? "On the PC, select this device and open Device settings → Profile → Pair device. "
+                    ? "On the PC, select this device and open Device settings → Companion → Pair device. "
                             + "The eight-digit code field will appear here."
                     : "Enter the eight-digit code shown on your PC, then tap Pair.");
             pairingActions.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
             code.setVisibility(port == 0 ? View.GONE : View.VISIBLE);
         }
-        controls.setVisibility(paired && state != null ? View.VISIBLE : View.GONE);
+        connectionState(paired && online && state != null);
         pair.setEnabled(!busy && port != 0);
         paste.setEnabled(!busy && port != 0);
         code.setEnabled(!busy && port != 0);
         pair.setText(busy && port != 0 ? "Pairing…" : "Pair");
+        boolean dashboard = paired && state != null && state.optJSONArray("devices") != null;
+        picker.setText(dashboard ? state.optString("name") + "   ▾" : "PC dashboard");
+        picker.setEnabled(dashboard && online && !busy);
+        picker.setAlpha(picker.isEnabled() ? 1f : .5f);
+        picker.setVisibility(dashboard || !interactive ? View.VISIBLE : View.GONE);
         appearance.setEnabled(!busy);
         String route = paired && state != null ? state.optString("transport") : launchTransport;
         transport.setText(!paired ? (port != 0 ? launchTransport : busy ? "Checking…" : "Not paired") : online && state != null
@@ -697,15 +796,28 @@ public final class MainActivity extends Activity {
                     + "Use only a secure network you control. Avoid public, shared or someone else’s Wi-Fi.");
         }
         if (state != null) {
+            if (otherDevice() && online) transport.setText("PC dashboard  ·  " + route);
+            boolean live = interactive && state.optBoolean("liveVideo");
+            pairedAudio.setVisibility(interactive && otherDevice() ? View.GONE : View.VISIBLE);
+            power.setEnabled(live && !busy);
+            power.setAlpha(live || !interactive ? 1f : .55f);
+            boolean usable = live && state.optBoolean("keypad");
+            keypad.setEnabled(usable && !busy);
+            keypad.setAlpha(usable || !interactive ? 1f : .55f);
+            if (interactive) inputHint.setText(!live ? "Start video mirroring on the PC to use live controls."
+                    : !otherDevice() ? "Select a different PC device for PIN or password entry."
+                    : !usable ? "Allow manual keys on the PC and use USB or encrypted Wireless debugging." : "");
+            inputHint.setVisibility(usable ? View.GONE : View.VISIBLE);
+            if (!usable) closeKeys();
             title.setText(state.optString("name"));
-            title.setVisibility(title.length() == 0 ? View.GONE : View.VISIBLE);
+            title.setVisibility(dashboard || title.length() == 0 ? View.GONE : View.VISIBLE);
             if (online) {
                 long expiry = state.optLong("leaseExpires") * 1000L;
                 summary.setText(state.optString("status") + (expiry == 0 ? "" : "\nPaired until "
                         + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,
                             java.text.DateFormat.SHORT).format(new java.util.Date(expiry))));
             }
-            boolean enabled = online && !busy;
+            boolean enabled = interactive && !busy;
             boolean cameraReady = state.optBoolean("webcamReady") || state.optBoolean("webcam");
             boolean installedCamera = cameraReady || state.optBoolean("webcamInstalled");
             webcamHint.setVisibility(cameraReady ? View.GONE : View.VISIBLE);
@@ -724,6 +836,7 @@ public final class MainActivity extends Activity {
                 String key = item.getKey();
                 if (key.equals("audio")) continue;
                 boolean allowed = enabled;
+                if (key.equals("stay")) allowed &= live && state.has("stay");
                 if (key.equals("floor")) allowed &= hasFloor && !floorLocked;
                 if (key.equals("borderless")) allowed &= !state.optBoolean("fullscreen");
                 if (key.equals("webcam")) allowed &= cameraReady;
@@ -768,7 +881,7 @@ public final class MainActivity extends Activity {
 
     private void confirm(String cmd, String explanation) {
         if (isFinishing() || isDestroyed()) return;
-        dialog = new AppDialog(this).setTitle("Apply change?").setMessage(explanation)
+        dialog = new AppDialog(this).setTitle(otherDevice() ? "Apply to " + state.optString("name") + "?" : "Apply change?").setMessage(explanation)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Apply", (d, which) -> command("confirm." + cmd)).show();
     }
@@ -803,7 +916,14 @@ public final class MainActivity extends Activity {
                     if (poll && failures > 0) message.setText("");
                     failures = 0;
                     online = true;
-                    if (data.has("token")) {
+                    if (data.optBoolean("resetTarget")) {
+                        if (dialog != null) dialog.dismiss();
+                        closeKeys();
+                        state = null;
+                        title.setVisibility(View.GONE);
+                        message.setText("Dashboard access or device changed. Returning to the paired device.");
+                        command("status");
+                    } else if (data.has("token")) {
                         hideKeyboard();
                         token = data.optString("token");
                         code.setText("");
@@ -813,7 +933,7 @@ public final class MainActivity extends Activity {
                         confirm(cmd, data.optString("confirm"));
                     } else {
                         state = data;
-                        followShare();
+                        if (!otherDevice()) followShare(); else if (mixing) stopMixer();
                         if (data.optBoolean("webcamRequested")) {
                             Toast.makeText(this, "Check the PC to review webcam setup.", Toast.LENGTH_LONG).show();
                         }
@@ -840,7 +960,7 @@ public final class MainActivity extends Activity {
                                 : error instanceof Link.Rejected ? "The PC could not load controls."
                                 : error instanceof javax.net.ssl.SSLHandshakeException ? "Could not verify the PC session."
                                 : "The control connection is unavailable.";
-                        summary.setText(cause + " Mirroring can still work. On the PC, open Device settings → Profile "
+                        summary.setText(cause + " Mirroring can still work. On the PC, open Device settings → Companion "
                                 + "and choose Reconnect. If you see Pair device, pairing is required.");
                         if (!poll) message.setText("Reply lost. Check the setting after reconnection.");
                     } else {
@@ -858,7 +978,7 @@ public final class MainActivity extends Activity {
     private final Runnable tick = new Runnable() {
         int count;
         public void run() {
-            if (online) startMixer(); else if (mixing) stopMixer();
+            if (interactive) startMixer(); else if (mixing) stopMixer();
             if (!busy && !polling && token != null && count++ % (failures < 3 ? 4 : 20) == 0) command("status");
             renderAudio();
             ui.postDelayed(this, 500);
@@ -873,7 +993,7 @@ public final class MainActivity extends Activity {
         if (online && token != null) command("status");
         tick.run();
     }
-    @Override protected void onPause() { resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onPause() { closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
         generation++;
         if (dialog != null) dialog.dismiss();

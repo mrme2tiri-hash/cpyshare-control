@@ -50,6 +50,7 @@ install_atomic() {
 }
 
 mkdir -p "$HOME/.local/share/cpyshare-control"
+install_atomic 644 companion/live.jar "$HOME/.local/share/cpyshare-control/live.jar" companion
 install_atomic 644 companion/cpyshare-companion.apk "$HOME/.local/share/cpyshare-control/cpyshare-companion.apk" companion
 install_atomic 755 companion/connect.py "$HOME/.local/bin/cpyshare-companion" bin
 install_atomic 755 tools/adb_audio_relay.py "$HOME/.local/bin/cpyshare-bridge" bin

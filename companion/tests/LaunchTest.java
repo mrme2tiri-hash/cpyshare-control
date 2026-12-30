@@ -107,6 +107,41 @@ public class LaunchTest {
         }
     }
 
+    @Test public void keypadNeedsAnActiveAuthorizedMirror() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            checkScreen(a, null, "Follow system");
+            View root = a.findViewById(android.R.id.content);
+            View integration = find(root, "Audio Share integration");
+            View keys = find(root, "PIN or password"), power = find(root, "Send Power button");
+            assertTrue(keys.isShown() && power.isShown());
+            assertFalse(keys.isEnabled() || power.isEnabled());
+            org.json.JSONObject state = new org.json.JSONObject().put("name","Tablet")
+                    .put("profile","tablet").put("other",true).put("devices",new org.json.JSONArray());
+            for (String key : new String[]{"token", "online", "state"}) {
+                java.lang.reflect.Field field = MainActivity.class.getDeclaredField(key);
+                field.setAccessible(true);
+                field.set(a, key.equals("token") ? "demo" : key.equals("online") ? Boolean.TRUE : state);
+            }
+            java.lang.reflect.Method render = MainActivity.class.getDeclaredMethod("render");
+            render.setAccessible(true);
+            state.put("liveVideo", true);
+            render.invoke(a);
+            assertTrue(power.isEnabled());
+            assertFalse(keys.isEnabled());
+            state.put("keypad", true);
+            render.invoke(a);
+            assertTrue(keys.isEnabled());
+            assertFalse(integration.isShown());
+            java.lang.reflect.Field online = MainActivity.class.getDeclaredField("online");
+            online.setAccessible(true);
+            online.set(a, false);
+            render.invoke(a);
+            assertFalse(keys.isEnabled() || power.isEnabled());
+            assertTrue(integration.isShown());
+        }
+    }
+
     @Test public void audioControlsTrackPcInstallation() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
@@ -139,12 +174,12 @@ public class LaunchTest {
             render.invoke(activity);
             assertTrue(on.isSelected());
             assertFalse(on.isEnabled() || off.isEnabled());
-            View mirror = (View) find(root, "Mirroring controls").getParent();
+            View mirror = (View) find(root, "Session controls").getParent();
             View streaming = (View) find(root, "Video").getParent();
             android.view.ViewGroup cards = (android.view.ViewGroup) mirror.getParent();
             assertEquals(cards.indexOfChild(mirror) + 1, cards.indexOfChild(streaming));
             assertSame(find(root, "Audio").getParent(), find(root, "Edit audio settings").getParent());
-            assertSame(find(root, "Audio").getParent(), find(root, "Audio Share integration").getParent().getParent());
+            assertSame(find(root, "Audio").getParent(), find(root, "Audio Share integration").getParent().getParent().getParent());
             assertSame(find(root, "Video").getParent(), find(root, "Edit video settings").getParent());
             assertSame(find(root, "Mic & camera").getParent(), find(root, "Install Webcam on PC").getParent());
             assertSame(find(root, "Mic & camera").getParent(), find(root, "Microphone").getParent().getParent());
@@ -205,7 +240,11 @@ public class LaunchTest {
             View root = controller.get().findViewById(android.R.id.content);
             awaitText(root, "Companion updated. Pair again to restore controls.");
             assertNull(find(root, "Reconnecting…"));
-            assertNull(find(root, "Mirroring controls"));
+            assertNotNull(find(root, "Mirroring controls"));
+            assertTrue(find(root, "PIN or password").isShown());
+            assertFalse(find(root, "PIN or password").isEnabled());
+            assertFalse(find(root, "Edit video settings").isEnabled());
+            assertTrue(find(root, "Audio streaming").isEnabled());
             assertNotNull(find(root, "Pairing required"));
             assertNull(find(root, "Pair"));
             controller.newIntent(new Intent(c, MainActivity.class)
@@ -222,7 +261,11 @@ public class LaunchTest {
             View root = controller.get().findViewById(android.R.id.content);
             assertTrue(awaitText(root, "Retry controls").isEnabled());
             assertNotNull(find(root, "Controls offline"));
-            assertNull(find(root, "Mirroring controls"));
+            assertNotNull(find(root, "Mirroring controls"));
+            assertTrue(find(root, "PIN or password").isShown());
+            assertFalse(find(root, "PIN or password").isEnabled());
+            assertFalse(find(root, "Edit video settings").isEnabled());
+            assertTrue(find(root, "Audio streaming").isEnabled());
             assertTrue(SessionStore.current("first"));
             controller.pause();
             SessionStore.save(c, 40666, "invalid", "second");
@@ -244,7 +287,7 @@ public class LaunchTest {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             View root = controller.get().findViewById(android.R.id.content);
             checkScreen(controller.get(), null, "Follow system");
-            assertSame(find(root, "Mirroring").getParent(), find(root, "Audio streaming").getParent());
+            assertSame(find(root, "Mirroring controls").getParent(), find(root, "Audio streaming").getParent());
             assertEquals(-1, find(root, "Theme · Follow system").getLayoutParams().width);
             View badge = find(root, "?");
             float density = root.getResources().getDisplayMetrics().density;

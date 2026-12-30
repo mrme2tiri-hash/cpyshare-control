@@ -27,7 +27,7 @@ for variant in standard full; do
     install -Dm644 packaging/local.cpyshare.control.desktop "$root/usr/share/applications/local.cpyshare.control.desktop"
     install -Dm644 packaging/local.cpyshare.control.svg "$root/usr/share/icons/hicolor/scalable/apps/local.cpyshare.control.svg"
     install -m755 target/release/cpyshare-control "$app/"
-    install -m644 companion/{connect.py,cpyshare-companion.apk} "$app/companion/"
+    install -m644 companion/{connect.py,cpyshare-companion.apk,live.jar} "$app/companion/"
     install -m644 tools/adb_audio_relay.py "$app/tools/"
     install -m644 uninstall.py "$app/"
     install -m644 packaging/{*.service,env.example,dependencies.sh,local.cpyshare.control.*} "$app/packaging/"

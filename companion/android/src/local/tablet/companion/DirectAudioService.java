@@ -657,10 +657,10 @@ public final class DirectAudioService extends Service {
                         : send && peer.server == null ? inviteFailure(error, reconnect)
                         : duplicate ? "Sharing device speakers require Android 13+, an updated bridge and an app that allows capture."
                         : bridge ? "Check that the PC is signed in, the sharing device is awake and both addresses are unchanged."
-                        : reconnect ? "Saved connection failed. Check Wi-Fi and expiry or pair again."
-                        : minutes > 0 ? "Pairing failed. Check Wi-Fi and device storage."
+                        : reconnect ? "Saved connection failed. Check the network and expiry or pair again."
+                        : minutes > 0 ? "Pairing failed. Check the network and device storage."
                         : send ? "Listener disconnected. Create a fresh invite."
-                        : "Connection failed. Check Wi-Fi and use a fresh invite.";
+                        : "Connection failed. Check the network and use a fresh invite.";
             } finally {
                 final String message = result;
                 main.post(() -> finishPeer(peer, message));
@@ -770,7 +770,7 @@ public final class DirectAudioService extends Service {
 
     private static String inviteFailure(Exception error, boolean saved) {
         if (error instanceof java.net.NoRouteToHostException)
-            return "No private IPv4 address. Connect to Wi-Fi or Ethernet and try again.";
+            return "No private route. Check Wi-Fi or connect both devices to the same VPN.";
         if (error instanceof java.net.SocketException)
             return "Couldn’t open the audio port. Check local network access and try again.";
         if (saved) return "Paired address or key unavailable. Rejoin the same network or pair again.";
@@ -782,35 +782,7 @@ public final class DirectAudioService extends Service {
     }
 
     private static InetAddress localAddress(android.content.Context context, InetAddress preferred) throws IOException {
-        ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
-        Network active = manager.getActiveNetwork();
-        InetAddress first = lanAddress(manager, active);
-        if (first != null && (preferred == null || preferred.equals(first))) return first;
-        // Mobile data or a VPN can be the default even while local Wi-Fi is connected.
-        for (Network candidate : manager.getAllNetworks()) {
-            if (candidate.equals(active)) continue;
-            InetAddress address = lanAddress(manager, candidate);
-            if (address == null) continue;
-            if (preferred == null || preferred.equals(address)) return address;
-            if (first == null) first = address;
-        }
-        if (first != null) return first;
-        throw new java.net.NoRouteToHostException("Private Wi-Fi required.");
-    }
-
-    private static InetAddress lanAddress(ConnectivityManager manager, Network candidate) {
-        if (candidate == null) return null;
-        NetworkCapabilities caps = manager.getNetworkCapabilities(candidate);
-        if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-                || !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return null;
-        LinkProperties network = manager.getLinkProperties(candidate);
-        if (network == null) return null;
-        for (LinkAddress link : network.getLinkAddresses()) {
-            InetAddress address = link.getAddress();
-            if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address;
-        }
-        return null;
+        return new ShareNetwork(context).select(ShareNetwork.mode(context), preferred);
     }
 
     static boolean hasSignal(byte[] pcm, int count) {
@@ -986,7 +958,7 @@ public final class DirectAudioService extends Service {
         try (SSLSocket client = (SSLSocket)Link.socket(invite.pin)) {
             peer.connection = client;
             if (stopped || peer.closed) return;
-            client.connect(new InetSocketAddress(invite.address, invite.port), 4000);
+            ShareNetwork.connect(this, client, invite.address, invite.port, 6000);
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);
             AudioControl.offer(client, true, invite.bridge);

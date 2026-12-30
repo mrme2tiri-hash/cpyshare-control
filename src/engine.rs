@@ -720,12 +720,15 @@ pub fn run(device_id: Option<String>) -> ! {
                 let enabled = current.get("ENABLE_VIDEO").is_none_or(|v| v == "1");
                 let requested =
                     video_arguments(&serial, &device_name, &selected.settings, &current);
+                // Live panel power is applied separately. Only relaunch for other arguments.
+                let same_window = requested.iter().filter(|s| *s != "--turn-screen-off")
+                    .eq(applied_video.iter().filter(|s| *s != "--turn-screen-off"));
                 if video_enabled && !enabled {
                     stop_child(&mut video);
                     fullscreen = None;
                     video_enabled = false;
                 } else if enabled
-                    && (!video_enabled || requested != applied_video)
+                    && (!video_enabled || !same_window)
                     && crate::external::scan(&device.id).is_ok_and(|s| !s.video())
                 {
                     video_enabled = true;

@@ -70,6 +70,7 @@ final class SharingDevices {
     static final class Search {
         final Handler ui = new Handler(Looper.getMainLooper());
         final NsdManager nsd;
+        final ShareNetwork routes;
         final Result result;
         final List<NsdManager.DiscoveryListener> listeners = new ArrayList<>();
         final Queue<NsdServiceInfo> pending = new ArrayDeque<>();
@@ -77,6 +78,7 @@ final class SharingDevices {
         boolean closed, resolving;
 
         Search(android.content.Context c, Result result) {
+            routes = new ShareNetwork(c);
             nsd = c.getSystemService(NsdManager.class);
             this.result = result;
         }
@@ -127,7 +129,7 @@ final class SharingDevices {
                 if (closed) return;
                 String type = types.remove();
                 if (info != null && info.getHost() instanceof java.net.Inet4Address
-                        && info.getHost().isSiteLocalAddress() && !isLocal(info.getHost()) && info.getPort() >= 1024 && info.getPort() <= 65535)
+                        && routes.canReach(info.getHost()) && !isLocal(info.getHost()) && info.getPort() >= 1024 && info.getPort() <= 65535)
                     result.found(type, info.getHost().getHostAddress(), info.getPort());
                 resolving = false;
                 resolveNext();
@@ -190,7 +192,7 @@ final class SharingDevices {
                     + (WirelessAdb.paired(owner, ip) ? " · Pairing saved" : " · Pairing required"));
             AppDialog results = new AppDialog(owner);
             results.setTitle("Nearby sharing devices");
-            if (ips.isEmpty()) results.setMessage("No other sharing devices found. Check Wireless debugging and Wi-Fi, or enter the address manually.");
+            if (ips.isEmpty()) results.setMessage("No devices advertised. VPNs often block nearby discovery. Enter the VPN address or use a sharing QR code.");
             else results.setItems(rows.toArray(new String[0]), (d,i) -> choose(ips.get(i), found.get(ips.get(i))));
             results.setPositiveButton("Enter manually", (d,i) -> select.open("", 0, false))
                     .setNegativeButton("Close", null).show();
@@ -206,7 +208,7 @@ final class SharingDevices {
                         .setMessage("Checking reachability only. Use legacy ADB only on a trusted network.")
                         .setNegativeButton("Cancel", null).show();
                 new Thread(() -> {
-                    boolean reachable = LocalAdb.available(ip);
+                    boolean reachable = LocalAdb.available(owner, ip);
                     ui.post(() -> {
                         if (!checking.isShowing() || owner.isFinishing() || owner.isDestroyed()) return;
                         checking.dismiss();

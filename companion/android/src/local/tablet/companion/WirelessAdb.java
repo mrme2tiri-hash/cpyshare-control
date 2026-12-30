@@ -46,7 +46,7 @@ final class WirelessAdb {
 
     static void pair(Context c, InetAddress address, int port, byte[] code) throws Exception {
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(address, port), 5000);
+            ShareNetwork.connect(c, socket, address, port, 5000);
             byte[] key = LocalAdb.identity(c).getAdbPublicKeyPayload();
             String publicKey = new String(key, StandardCharsets.US_ASCII).split(" ")[0] + " cpyshare@android\0";
             try (SSLSocket tls = tls(c, socket, true, null)) {

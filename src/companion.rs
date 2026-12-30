@@ -1,9 +1,8 @@
-//! Commands for the one paired profile. All keys, actions and restart targets
+//! Commands for a paired controller and its permitted profiles. All keys, actions and restart targets
 //! are chosen here. No shell text, arbitrary ADB requests or paths cross the link.
 use crate::{
-    dashboard::{LATENCY, QUALITY, has_settings},
-    env_get, microphones, profiles, sessions, webcam_controls as camera, webcams,
-    window_preference_flag,
+    dashboard::{LATENCY, QUALITY},
+    microphones, profiles, sessions, webcam_controls as camera, webcams, window_preference_flag,
 };
 use serde_json::{Value, json};
 use std::io;
@@ -134,6 +133,19 @@ fn status(id: &str) -> io::Result<Value> {
     let shared = crate::engine::load_env();
     let (state, external) = crate::external::display(id)?;
     let flag = |key| enabled(&device, key);
+    let env = |key: &str| {
+        device
+            .settings
+            .get(key)
+            .or_else(|| shared.get(key))
+            .map(String::as_str)
+    };
+    let has_settings =
+        |values: crate::dashboard::Profile| values.iter().all(|(k, v)| env(k) == Some(*v));
+    let stream: Vec<_> = crate::STREAM_FIELDS
+        .iter()
+        .map(|(_, key, default)| env(key).unwrap_or(default))
+        .collect();
     let preset = if has_settings(LATENCY) {
         "latency"
     } else if has_settings(QUALITY) {
@@ -148,12 +160,12 @@ fn status(id: &str) -> io::Result<Value> {
         "name":device.name, "mirror":state.running, "status":state.summary,
         "cursor":flag("MOUSE_FREE"), "fullscreen":flag("WINDOW_FULLSCREEN"),
         "borderless":flag("WINDOW_BORDERLESS"), "screen":flag("DEVICE_SCREEN_ON"),
-        "video":env_get("ENABLE_VIDEO").as_deref()!=Some("0"),
-        "duplicate":env_get("AUDIO_DUP").is_none_or(|value| value == "1"),
+        "video":env("ENABLE_VIDEO").as_deref()!=Some("0"),
+        "duplicate":env("AUDIO_DUP").is_none_or(|value| value == "1"),
         "floor":crate::volume_floor::enabled(&shared, &device.settings),
         "floorOverride":shared.contains_key(crate::volume_floor::KEY),
-        "playback":env_get("ENABLE_AUDIO").as_deref()!=Some("0"),
-        "preset":preset, "stream":crate::stream_values(),
+        "playback":env("ENABLE_AUDIO").as_deref()!=Some("0"),
+        "preset":preset, "stream":stream,
         "mic":microphones::companion_active(id).unwrap_or(false),
         "webcamInstalled":crate::webcam_setup::ready(),
         "webcamReady":webcams::companion_ready(id),
@@ -232,13 +244,101 @@ fn matches_profile(device: &profiles::DeviceProfile, id: &str, binding: &str) ->
             .is_some_and(|saved| saved == binding)
 }
 
+pub fn live(id: &str, action: &str) -> io::Result<Value> {
+    sessions::unit(id)?;
+    let helper = std::path::PathBuf::from(
+        std::env::var_os("HOME").ok_or_else(|| io::Error::other("Missing home"))?,
+    )
+    .join(".local/bin/cpyshare-companion");
+    let output = std::process::Command::new(helper)
+        .args(["live", id, action])
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            "Check the selected video session and ADB connection.",
+        ));
+    }
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+fn granted(device: &profiles::DeviceProfile, permission: &str) -> bool {
+    device.settings.get("COMPANION_ID").is_some_and(|identity| {
+        valid_digest(identity) && device.settings.get(permission) == Some(identity)
+    })
+}
+
 pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
     sessions::unit(id)?;
-    let device = profiles::active_profile()?;
-    if !matches_profile(&device, id, binding) {
+    let store = profiles::DeviceStore::load()?;
+    let controller = store.active()?;
+    if !matches_profile(controller, id, binding) {
         return Err(io::Error::other(
             "Selected device changed. Pair again on the PC.",
         ));
+    }
+    let dashboard = granted(controller, "DASHBOARD_ID");
+    let (device, raw) = if let Some(target) = raw.strip_prefix("target.") {
+        let (target, action) = target
+            .split_once('.')
+            .ok_or_else(|| io::Error::other("Missing control"))?;
+        let Some(profile) = store
+            .devices
+            .iter()
+            .find(|d| d.id == target && d.id != id && dashboard)
+        else {
+            return Ok(json!({"resetTarget":true}));
+        };
+        sessions::unit(target)?;
+        if action.trim_start_matches("confirm.").starts_with("share.") || action.contains("install")
+        {
+            return Err(io::Error::other("Use the paired profile for this action."));
+        }
+        (profile, action)
+    } else {
+        (controller, raw)
+    };
+    let mut result = apply(device, raw)?;
+    if result.get("mirror").is_some() {
+        result["profile"] = json!(device.id);
+        result["other"] = json!(device.id != id);
+        if dashboard {
+            result["devices"] = json!(
+                store
+                    .devices
+                    .iter()
+                    .map(|d| json!({"id":d.id,"name":d.name,"paired":d.id==id}))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if result["mirror"] == true
+            && result["video"] == true
+            && let Ok(info) = live(&device.id, "status")
+        {
+            result["liveVideo"] = info["liveVideo"].clone();
+            if info["stay"].is_boolean() {
+                result["stay"] = info["stay"].clone();
+            }
+            result["keypad"] = json!(
+                device.id != id && granted(controller, "KEYPAD_ID") && info["secure"] == true
+            );
+        }
+    }
+    Ok(result)
+}
+
+fn apply(device: &profiles::DeviceProfile, raw: &str) -> io::Result<Value> {
+    let id = device.id.as_str();
+    let shared = crate::engine::load_env();
+    let env_get = |key: &str| {
+        device
+            .settings
+            .get(key)
+            .or_else(|| shared.get(key))
+            .cloned()
+    };
+    if matches!(raw, "power" | "stay.on" | "stay.off") {
+        live(id, raw)?;
+        return status(id);
     }
     let confirmed = raw.starts_with("confirm.");
     let command = raw.strip_prefix("confirm.").unwrap_or(raw);
@@ -292,17 +392,22 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
     let running = !external.video() && sessions::is_running(id)?;
     let video = env_get("ENABLE_VIDEO").as_deref() != Some("0");
     let audio = env_get("ENABLE_AUDIO").as_deref() != Some("0");
-    let screen = enabled(&device, "DEVICE_SCREEN_ON");
+    let screen = enabled(device, "DEVICE_SCREEN_ON");
 
     if let Some((key, value)) = preference(command) {
         if (!external.video() || device.settings.contains_key(key))
-            && enabled(&device, key) == command.ends_with(".on")
+            && enabled(device, key) == command.ends_with(".on")
         {
+            return status(id);
+        }
+        if key == "DEVICE_SCREEN_ON" && running && video {
+            live(id, command)?;
+            profiles::update_device_settings(id, &[(key, value)])?;
             return status(id);
         }
         let relaunch = running
             && video
-            && !(key == "WINDOW_BORDERLESS" && enabled(&device, "WINDOW_FULLSCREEN"));
+            && !(key == "WINDOW_BORDERLESS" && enabled(device, "WINDOW_FULLSCREEN"));
         if !confirmed && (relaunch || command == "screen.off") {
             let mut effect = String::new();
             if relaunch {
@@ -329,7 +434,8 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
         };
         let next_video = next("ENABLE_VIDEO", video);
         let stop = !next_video && !next("ENABLE_AUDIO", audio);
-        let before = crate::video_settings();
+        let before = ["ENABLE_VIDEO", "MAX_SIZE", "MAX_FPS", "VIDEO_BR"]
+            .map(|key| env_get(key).unwrap_or_default());
         let video_change = ["ENABLE_VIDEO", "MAX_SIZE", "MAX_FPS", "VIDEO_BR"]
             .iter()
             .zip(&before)
@@ -418,6 +524,28 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn permissions_follow_the_paired_identity() {
+        let mut controller = profiles::DeviceProfile {
+            id: "phone".into(),
+            name: "Phone".into(),
+            settings: Default::default(),
+        };
+        assert!(!granted(&controller, "DASHBOARD_ID"));
+        controller
+            .settings
+            .insert("COMPANION_ID".into(), "ab".repeat(32));
+        controller
+            .settings
+            .insert("DASHBOARD_ID".into(), "ab".repeat(32));
+        assert!(granted(&controller, "DASHBOARD_ID"));
+        assert!(!granted(&controller, "KEYPAD_ID"));
+        controller
+            .settings
+            .insert("COMPANION_ID".into(), "cd".repeat(32));
+        assert!(!granted(&controller, "DASHBOARD_ID"));
+    }
+
     #[test]
     fn commands_require_the_selected_profile_and_its_usb_or_wireless_identity() {
         let mut device = profiles::DeviceProfile {

@@ -43,7 +43,11 @@ final class AdbSetup {
         scroll.addView(form);
         if (!local) action("Find nearby", v -> discover(start));
         host = local ? null : input(form, "Sharing device IPv4 address", InputType.TYPE_CLASS_PHONE);
-        if (!local) host.setText(address);
+        if (!local) {
+            host.setText(address);
+            if (new ShareNetwork(a).tunnel != null)
+                action("Find by VPN name", v -> findVpnPeer(start));
+        }
         EditText name = local ? null : input(form, "Device name (optional)", InputType.TYPE_CLASS_TEXT);
         if (!local) {
             name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(36)});
@@ -166,6 +170,32 @@ final class AdbSetup {
         text.setPadding(0, Math.round(14 * activity.getResources().getDisplayMetrics().density), 0, 0);
         parent.addView(text);
         return text;
+    }
+
+    private void findVpnPeer(Start start) {
+        if (busy) return;
+        LinearLayout fields = column();
+        EditText name = input(fields, "Tailscale or VPN device name",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        name.setHint("studio-phone");
+        new AppDialog(activity).setTitle("Find by VPN name").setView(fields)
+                .setMessage("Use a MagicDNS name or private hostname. You’ll still need the device’s connection port.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Find", (d, i) -> {
+                    String value = name.getText().toString().trim();
+                    update(true, "Looking up the device on your VPN…");
+                    new Thread(() -> {
+                        String ip = new ShareNetwork(activity).lookup(value);
+                        activity.runOnUiThread(() -> {
+                            if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed()) return;
+                            if (ip == null) {
+                                update(false, "No private VPN address found. Check the name or enter the VPN IPv4 address.");
+                                return;
+                            }
+                            dialog.dismiss();
+                            new AdbSetup(activity, ip, start);
+                        });
+                    }, "vpn-name").start();
+                }).show();
     }
 
     private LinearLayout column() {
@@ -353,7 +383,7 @@ final class AdbSetup {
                 replied = true;
             } catch (Exception | LinkageError failure) { /* Restart can close the socket. */ }
             try { Thread.sleep(1800); } catch (InterruptedException stopped) { return; }
-            boolean open = LocalAdb.available(target);
+            boolean open = LocalAdb.available(activity, target);
             String result = (replied ? "Request sent. " : "Change unconfirmed. ")
                     + (open ? "Port 5555 is reachable. Select Legacy ADB to use it." : "Port 5555 is unreachable. Verify in Developer options.")
                     + (secure ? " Wireless debugging may need a new port or pairing." : "");

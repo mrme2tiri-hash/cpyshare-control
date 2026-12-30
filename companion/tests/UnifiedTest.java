@@ -71,6 +71,36 @@ public class UnifiedTest {
         local.setLinkAddresses(java.util.Collections.singletonList(LinkAddress.class.getConstructor(java.net.InetAddress.class, int.class).newInstance(java.net.InetAddress.getByName("192.168.1.3"), 24)));
         cm.setLinkProperties(wifi, local);
         assertEquals("192.168.1.3", DirectAudioService.localAddress(c).getHostAddress());
+        c.getSharedPreferences("direct", 0).edit().putInt(ShareNetwork.KEY, ShareNetwork.VPN).apply();
+        assertEquals("10.0.0.2", DirectAudioService.localAddress(c).getHostAddress());
+    }
+
+    @Test public void cellularSharingRequiresAnActualTunnel() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        ConnectivityManager manager = c.getSystemService(ConnectivityManager.class);
+        ShadowConnectivityManager cm = Shadows.shadowOf(manager);
+        Network network = manager.getActiveNetwork();
+        NetworkCapabilities caps = ShadowNetworkCapabilities.newInstance();
+        Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR);
+        cm.setNetworkCapabilities(network, caps);
+        LinkProperties links = new LinkProperties();
+        java.net.InetAddress address = LocalAdb.address("100.87.3.8");
+        links.setLinkAddresses(java.util.Collections.singletonList(LinkAddress.class
+                .getConstructor(java.net.InetAddress.class, int.class).newInstance(address, 32)));
+        cm.setLinkProperties(network, links);
+        assertFalse(new ShareNetwork(c).canReach(address));
+        try { DirectAudioService.localAddress(c); fail("Carrier IP accepted"); }
+        catch (java.net.NoRouteToHostException expected) {}
+        Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN);
+        cm.setNetworkCapabilities(network, caps);
+        assertTrue(new ShareNetwork(c).canReach(address));
+        assertEquals(address, DirectAudioService.localAddress(c));
+        try { new ShareNetwork(c).select(ShareNetwork.LAN, null); fail("VPN accepted as Wi-Fi"); }
+        catch (java.net.NoRouteToHostException expected) {}
+        for (String bad : new String[]{"100.63.255.255","100.128.0.1","8.8.8.8"})
+            assertFalse(AudioInvite.allowed(java.net.InetAddress.getByName(bad)));
+        for (String good : new String[]{"100.64.0.1","100.127.255.254"})
+            assertEquals(good, new AudioInvite(DEMO.replace("192.168.10.5", good)).address.getHostAddress());
     }
 
     @Test public void listenTabUsesThemeAndDialogUsesStartColor() {
@@ -669,8 +699,11 @@ public class UnifiedTest {
         }
     }
 
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     @Test public void qrRoundTrip() throws Exception {
         checkCode(DEMO);
+        checkCode(DEMO.replace("192.168.10.5", "100.85.51.23"));
+        checkCode(DEMO.replace("cpy1/", "cpyb/"));
         checkCode(DEMO.replace("cpy1/", "cpy2/" + AudioPair.UNTIL_REMOVED + "/"));
         checkCode("cpyadb/192.168.10.5");
         checkCode(DEMO.replace("cpy1/", "cpy2/10080/"));
@@ -715,7 +748,7 @@ public class UnifiedTest {
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
             assertTrue(find(root, "Start sharing").isFocusable());
-            assertNotNull(find(root, "Mirroring"));
+            assertNotNull(find(root, "Mirroring controls"));
             DirectAudioService.active = true;
             DirectAudioService.invitation = DEMO;
             ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
