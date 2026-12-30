@@ -654,11 +654,12 @@ public final class DirectAudioService extends Service {
                 result = peer.opusError != null ? peer.opusError : peer.connected ? "Device disconnected."
                         : tv != null && authorized[0] ? "Audio playback could not start. Check the listening device’s output and retry."
                         : tv != null ? AdbSetup.failureMessage(error, intent.getBooleanExtra("adbWireless", false))
+                        : send && peer.server == null ? inviteFailure(error, reconnect)
                         : duplicate ? "Sharing device speakers require Android 13+, an updated bridge and an app that allows capture."
                         : bridge ? "Check that the PC is signed in, the sharing device is awake and both addresses are unchanged."
                         : reconnect ? "Saved connection failed. Check Wi-Fi and expiry or pair again."
                         : minutes > 0 ? "Pairing failed. Check Wi-Fi and device storage."
-                        : send ? "Check Wi-Fi and Android capture permission."
+                        : send ? "Listener disconnected. Create a fresh invite."
                         : "Connection failed. Check Wi-Fi and use a fresh invite.";
             } finally {
                 final String message = result;
@@ -767,19 +768,49 @@ public final class DirectAudioService extends Service {
         });
     }
 
+    private static String inviteFailure(Exception error, boolean saved) {
+        if (error instanceof java.net.NoRouteToHostException)
+            return "No private IPv4 address. Connect to Wi-Fi or Ethernet and try again.";
+        if (error instanceof java.net.SocketException)
+            return "Couldn’t open the audio port. Check local network access and try again.";
+        if (saved) return "Paired address or key unavailable. Rejoin the same network or pair again.";
+        return "Couldn’t create a secure invite (" + error.getClass().getSimpleName() + "). Try again.";
+    }
+
     static InetAddress localAddress(android.content.Context context) throws IOException {
+        return localAddress(context, null);
+    }
+
+    private static InetAddress localAddress(android.content.Context context, InetAddress preferred) throws IOException {
         ConnectivityManager manager = context.getSystemService(ConnectivityManager.class);
-        Network activeNetwork = manager.getActiveNetwork();
-        NetworkCapabilities caps = manager.getNetworkCapabilities(activeNetwork);
-        LinkProperties network = manager.getLinkProperties(activeNetwork);
-        if (network != null && caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) {
-            for (LinkAddress link : network.getLinkAddresses()) {
-                InetAddress address = link.getAddress();
-                if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address;
-            }
+        Network active = manager.getActiveNetwork();
+        InetAddress first = lanAddress(manager, active);
+        if (first != null && (preferred == null || preferred.equals(first))) return first;
+        // Mobile data or a VPN can be the default even while local Wi-Fi is connected.
+        for (Network candidate : manager.getAllNetworks()) {
+            if (candidate.equals(active)) continue;
+            InetAddress address = lanAddress(manager, candidate);
+            if (address == null) continue;
+            if (preferred == null || preferred.equals(address)) return address;
+            if (first == null) first = address;
         }
-        throw new IOException("Private Wi-Fi required.");
+        if (first != null) return first;
+        throw new java.net.NoRouteToHostException("Private Wi-Fi required.");
+    }
+
+    private static InetAddress lanAddress(ConnectivityManager manager, Network candidate) {
+        if (candidate == null) return null;
+        NetworkCapabilities caps = manager.getNetworkCapabilities(candidate);
+        if (caps == null || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                || !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) return null;
+        LinkProperties network = manager.getLinkProperties(candidate);
+        if (network == null) return null;
+        for (LinkAddress link : network.getLinkAddresses()) {
+            InetAddress address = link.getAddress();
+            if (address instanceof Inet4Address && address.isSiteLocalAddress()) return address;
+        }
+        return null;
     }
 
     static boolean hasSignal(byte[] pcm, int count) {
@@ -792,7 +823,7 @@ public final class DirectAudioService extends Service {
     }
 
     private void sendAudio(Peer peer, int minutes, AudioInvite saved) throws Exception {
-        try (AudioServer endpoint = new AudioServer(localAddress(this), minutes, saved)) {
+        try (AudioServer endpoint = new AudioServer(localAddress(this, saved == null ? null : saved.address), minutes, saved)) {
             peer.server = endpoint;
             if (stopped || peer.closed) return;
             main.post(() -> {

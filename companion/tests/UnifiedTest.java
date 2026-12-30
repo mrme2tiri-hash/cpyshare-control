@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.content.*;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.net.*;
+import org.robolectric.shadows.*;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
@@ -22,11 +24,16 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
-    @Test public void paletteFollowsPlatformAndRespectsBlueOptOut() {
+    @Test public void paletteFollowsPlatformAndPreservesExplicitThemes() {
         Context c = RuntimeEnvironment.getApplication();
         assertEquals(android.os.Build.VERSION.SDK_INT >= 31, Palette.dynamic(c));
-        assertEquals(0xff000000, new Palette(c, true).page);
+        RuntimeEnvironment.setQualifiers("+night");
+        assertTrue(Palette.dark(c));
+        assertEquals(0xff0e1621, new Palette(c, true).page);
         assertEquals("Theme · Follow system", Palette.label(c));
+        SharedPreferences appearance = c.getSharedPreferences("appearance", 0);
+        appearance.edit().putInt("theme", 2).apply();
+        assertEquals(0xff000000, new Palette(c, true).page);
         Palette amoled = new Palette(c, true);
         assertEquals(0xff121212, amoled.card);
         assertEquals(0xffffffff, amoled.ink);
@@ -35,10 +42,35 @@ public class UnifiedTest {
         assertEquals(0xff000000, amoled.onAccent);
         assertNotEquals(0xff000000, new Palette(c, false).page);
         c.getSharedPreferences("appearance", 0).edit().putBoolean("dynamic", false).apply();
+        assertEquals("Theme · cpyshare Blue", Palette.label(c));
         assertFalse(Palette.dynamic(c));
         assertEquals(0xff0e1621, new Palette(c, true).page);
         assertEquals(0xff9ecbff, new Palette(c, true).accent);
         assertEquals(0xff135ea8, new Palette(c, false).accent);
+    }
+
+    @Test public void inviteUsesWifiBehindVpn() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        ConnectivityManager manager = c.getSystemService(ConnectivityManager.class);
+        ShadowConnectivityManager cm = Shadows.shadowOf(manager);
+        Network vpn = manager.getActiveNetwork();
+        NetworkCapabilities caps = ShadowNetworkCapabilities.newInstance();
+        Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
+        Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN);
+        cm.setNetworkCapabilities(vpn, caps);
+        LinkProperties links = new LinkProperties();
+        links.setLinkAddresses(java.util.Collections.singletonList(LinkAddress.class.getConstructor(java.net.InetAddress.class, int.class).newInstance(java.net.InetAddress.getByName("10.0.0.2"), 24)));
+        cm.setLinkProperties(vpn, links);
+        Network wifi = ShadowNetwork.newInstance(42);
+        cm.addNetwork(wifi, ShadowNetworkInfo.newInstance(NetworkInfo.DetailedState.CONNECTED,
+                ConnectivityManager.TYPE_WIFI, 0, true, true));
+        NetworkCapabilities lan = ShadowNetworkCapabilities.newInstance();
+        Shadows.shadowOf(lan).addTransportType(NetworkCapabilities.TRANSPORT_WIFI);
+        cm.setNetworkCapabilities(wifi, lan);
+        LinkProperties local = new LinkProperties();
+        local.setLinkAddresses(java.util.Collections.singletonList(LinkAddress.class.getConstructor(java.net.InetAddress.class, int.class).newInstance(java.net.InetAddress.getByName("192.168.1.3"), 24)));
+        cm.setLinkProperties(wifi, local);
+        assertEquals("192.168.1.3", DirectAudioService.localAddress(c).getHostAddress());
     }
 
     @Test public void listenTabUsesThemeAndDialogUsesStartColor() {
@@ -639,6 +671,7 @@ public class UnifiedTest {
 
     @Test public void qrRoundTrip() throws Exception {
         checkCode(DEMO);
+        checkCode(DEMO.replace("cpy1/", "cpy2/" + AudioPair.UNTIL_REMOVED + "/"));
         checkCode("cpyadb/192.168.10.5");
         checkCode(DEMO.replace("cpy1/", "cpy2/10080/"));
     }
@@ -901,7 +934,7 @@ public class UnifiedTest {
                 .putLong("end", now + 3600000).apply();
         try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
             View root = screen.get().findViewById(android.R.id.content);
-            assertNull(find(root, "Share with saved receiver"));
+            assertNull(find(root, "Share with paired device"));
             assertNull(Shadows.shadowOf(screen.get()).getNextStartedService());
             find(root, "Listen to saved sender").performClick();
             Intent request = Shadows.shadowOf(screen.get()).getNextStartedService();
@@ -913,6 +946,28 @@ public class UnifiedTest {
             ShadowLooper.idleMainLooper();
             assertEquals(0, AudioPair.expiry(c, false));
             assertNull(find(root, "Listen to saved sender"));
+        }
+    }
+
+    @Test public void permanentReceiverCanBeReusedOrForgotten() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = c.getSharedPreferences("directReceiver", 0);
+        javax.crypto.SecretKey key = javax.crypto.KeyGenerator.getInstance("AES").generateKey();
+        AudioInvite offer = new AudioInvite(DEMO.replace("cpy1/", "cpy2/" + AudioPair.UNTIL_REMOVED + "/"));
+        AudioPair.save(prefs, true, offer, "dd".repeat(16), key);
+        assertEquals(Long.MAX_VALUE, AudioPair.expiry(c, true));
+        assertEquals(offer.address, AudioPair.load(prefs, true, key).address);
+        try (ActivityController<DirectAudioActivity> screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            View root = screen.get().findViewById(android.R.id.content);
+            find(root, "Share").performClick();
+            assertNotNull(find(root, "Share with paired device"));
+            assertNotNull(find(root, "Share with a new device"));
+            find(root, "Forget receiver").performClick();
+            ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            ShadowLooper.idleMainLooper();
+            assertEquals(0, AudioPair.expiry(c, true));
+            assertNull(find(root, "Share with paired device"));
+            assertNotNull(find(root, "Start sharing"));
         }
     }
 

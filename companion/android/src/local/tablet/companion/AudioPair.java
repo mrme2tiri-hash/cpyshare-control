@@ -16,8 +16,9 @@ import javax.crypto.spec.GCMParameterSpec;
 /** One optional peer per role. Saved credentials never enter QR codes or intents. */
 final class AudioPair {
     private static final String KEY = "cpyshare.direct.pairs";
-    static final int[] MINUTES = {60, 1440, 10080};
-    static final String[] LABELS = {"1 hour", "24 hours", "7 days"};
+    static final int UNTIL_REMOVED = AudioInvite.UNTIL_REMOVED;
+    static final int[] MINUTES = {60, 1440, 10080, UNTIL_REMOVED};
+    static final String[] LABELS = {"1 hour", "24 hours", "7 days", "Until removed"};
 
     static String label(int minutes) {
         for (int i = 0; i < MINUTES.length; i++) if (MINUTES[i] == minutes) return LABELS[i];
@@ -31,9 +32,13 @@ final class AudioPair {
         prefs(c, sending).edit().clear().apply();
     }
 
+    static long expiryAt(long start, int minutes) {
+        return minutes == UNTIL_REMOVED ? Long.MAX_VALUE : start + minutes * 60000L;
+    }
+
     static boolean valid(long start, long end, long now) {
         if (start <= 0 || now < start || now >= end) return false;
-        for (int minutes : MINUTES) if (end - start == minutes * 60000L) return true;
+        for (int minutes : MINUTES) if (end == expiryAt(start, minutes)) return true;
         return false;
     }
 
@@ -69,7 +74,7 @@ final class AudioPair {
         label(offer.minutes);
         String data = "cpy1/" + offer.address.getHostAddress() + "/" + offer.port + "/" + offer.pin + "/" + token;
         new AudioInvite(data);
-        long start = System.currentTimeMillis(), end = start + offer.minutes * 60000L;
+        long start = System.currentTimeMillis(), end = expiryAt(start, offer.minutes);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key);
         cipher.updateAAD(binding(sending, start, end));

@@ -456,12 +456,13 @@ public class QualityPcmTest {
             assertEquals(minutes, code.minutes);
             assertEquals("cpy2 " + minutes + " " + code.secret + "\n",
                     new String(code.request(), java.nio.charset.StandardCharsets.US_ASCII));
-            long end = 100L + minutes * 60000L;
+            long end = AudioPair.expiryAt(100L, minutes);
             assertTrue(AudioPair.valid(100,end,end-1));
             assertFalse(AudioPair.valid(100,end,end));
             assertFalse(AudioPair.valid(100,end,99));
         }
-        assertFalse(AudioPair.valid(100,Long.MAX_VALUE,120));
+        assertTrue(AudioPair.valid(100,Long.MAX_VALUE,120));
+        assertFalse(AudioPair.valid(100,Long.MAX_VALUE-1,120));
         for (String invalid : new String[]{"0","61","10081","-60","060"}) {
             try {
                 new AudioInvite("cpy2/"+invalid+"/"+suffix);

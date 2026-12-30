@@ -81,12 +81,12 @@ Use the same APK on each Android device. Start with one ordinary or remembered c
 
 ## Remember the listening device for later
 
-1. Install 0.13.2 on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours** or **7 days**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
+1. Use the updated app on both devices. On the sharing device choose **Pair and remember receiver** and select **1 hour**, **24 hours**, **7 days** or **Until removed**. Approve capture. Keep the code private. The first device with the code to connect can become the saved listener.
 2. On the listening device scan the new code, tap **Connect** and confirm **Save and listen**. This saves one sender on the listening device and one receiver on the sharing device. A new pairing replaces the previous entry for that role.
-3. Next time choose **Share with saved receiver** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
-4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Manage saved receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
+3. Next time choose **Share with paired device** on the sharing device and approve Android’s capture request. On the listening device tap **Listen to saved sender** within two minutes. No QR scan is needed. There is no background sharing.
+4. The displayed deadline limits new connections. It does not end an active stream. Reconnecting never extends it. Stop first, then use **Forget receiver → Forget** on the sharing device to revoke access and **Forget sender** on the listening device to clear its entry. If the sharing device changes IP address, the saved port is unavailable, or a key is lost, pair again.
 
-**Start sharing** still creates an ordinary single-use invitation. Use this for Linux receivers, older companions and temporary guests. It keeps existing saved connections intact.
+**Start sharing** (or **Share with a new device** when paired) creates an ordinary single-use invitation. Use this for Linux receivers, older companions and temporary guests. It keeps existing saved connections intact.
 
 ## Test capture on the sharing device
 

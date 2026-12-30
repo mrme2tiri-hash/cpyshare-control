@@ -58,24 +58,6 @@ public final class MainActivity extends Activity {
         errorColor = dark ? 0xffffb69d : 0xff9f371d;
     }
 
-    private void styleBars() {
-        boolean light = actionText == 0xffffffff;
-        getWindow().setStatusBarColor(page);
-        getWindow().setNavigationBarColor(page);
-        View decor = getWindow().getDecorView();
-        if (Build.VERSION.SDK_INT >= 30) {
-            WindowInsetsController controller = decor.getWindowInsetsController();
-            if (controller != null) {
-                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                controller.setSystemBarsAppearance(light ? mask : 0, mask);
-                return;
-            }
-        }
-        decor.setSystemUiVisibility(light ?
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
-    }
-
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout pairing, pairingActions, controls;
@@ -225,6 +207,9 @@ public final class MainActivity extends Activity {
 
     private Button button(LinearLayout row, String name, View.OnClickListener action) {
         Button b = new Button(this);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setTranslationZ(0);
         b.setText(name);
         b.setTextSize(14);
         b.setAllCaps(false);
@@ -441,7 +426,7 @@ public final class MainActivity extends Activity {
             AppDialog.navigation(scroll, actionText != 0xffffffff);
         }
         // Android 11+ needs the window's decor view before looking up the insets controller.
-        styleBars();
+        Palette.styleBars(this, page, actionText == 0xffffffff);
         // An older activity recreated after pairing must not replay its old launch.
         begin(bundle != null && SessionStore.hasCachedSession() ? new Intent() : getIntent());
     }

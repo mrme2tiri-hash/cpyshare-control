@@ -33,14 +33,32 @@ final class Palette {
         String text = label.toString();
         if (text.equals("Stop") || text.startsWith("Stop ")) return Action.STOP;
         if (text.equals("Listen")) return dialogPrimary ? Action.START : null;
-        if (text.startsWith("Listen to ") || text.equals("Connect")
+        if (text.startsWith("Share with ") || text.startsWith("Listen to ") || text.equals("Connect")
                 || text.equals("Start") || text.startsWith("Start ") || text.equals("Play"))
             return Action.START;
         return null;
     }
 
+    static void styleBars(Activity activity, int page, boolean light) {
+        activity.getWindow().setStatusBarColor(page);
+        activity.getWindow().setNavigationBarColor(page);
+        android.view.View decor = activity.getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsetsController controller = decor.getWindowInsetsController();
+            if (controller != null) {
+                int mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(light ? mask : 0, mask);
+                return;
+            }
+        }
+        decor.setSystemUiVisibility(light ?
+                android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+    }
+
     static boolean blue(Context c) {
-        return !c.getSharedPreferences("appearance", 0).getBoolean("dynamic", true);
+        int mode = choice(c);
+        return mode == 3 || mode == 4 || (mode == 0 && dark(c));
     }
 
     static boolean dynamic(Context c) {
@@ -49,34 +67,32 @@ final class Palette {
 
     static int choice(Context c) {
         int value = c.getSharedPreferences("appearance", 0).getInt("theme", 0);
-        return value == 1 || value == 2 ? value : 0;
+        // Preserve explicit choices made with the former palette switch.
+        if ((value == 1 || value == 2) && !c.getSharedPreferences("appearance", 0).getBoolean("dynamic", true))
+            return value == 2 ? 3 : 4;
+        return value >= 1 && value <= 4 ? value : 0;
     }
 
     static boolean dark(Context c) {
         int mode = choice(c);
-        return mode == 2 || (mode == 0 && (c.getResources().getConfiguration().uiMode
+        return mode == 2 || mode == 3 || (mode == 0 && (c.getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }
 
-    private static String[] themes(Context c) {
-        return new String[]{"Follow system", "Light", blue(c) ? "Blue Dark" : "AMOLED Dark"};
+    private static String[] themes() {
+        return new String[]{"Follow system", "Light", "AMOLED Dark", "cpyshare Blue", "cpyshare Blue Light"};
     }
 
     static String label(Context c) {
-        return "Theme · " + themes(c)[choice(c)];
+        return "Theme · " + themes()[choice(c)];
     }
 
     static AlertDialog choose(Activity activity, java.util.function.BooleanSupplier busy) {
-        boolean classic = blue(activity);
         return new AppDialog(activity).setTitle("Appearance")
-                .setSingleChoiceItems(themes(activity), choice(activity), (d, index) -> {
+                .setSingleChoiceItems(themes(), choice(activity), (d, index) -> {
                     d.dismiss();
                     if (index == choice(activity) || busy.getAsBoolean()) return;
-                    activity.getSharedPreferences("appearance", 0).edit().putInt("theme", index).apply();
-                    activity.recreate();
-                }).setNeutralButton(classic ? "Use default palette" : "Use cpyshare blue", (d, which) -> {
-                    if (busy.getAsBoolean()) return;
-                    activity.getSharedPreferences("appearance", 0).edit().putBoolean("dynamic", classic).apply();
+                    activity.getSharedPreferences("appearance", 0).edit().putInt("theme", index).remove("dynamic").apply();
                     activity.recreate();
                 }).setNegativeButton("Cancel", null).show();
     }

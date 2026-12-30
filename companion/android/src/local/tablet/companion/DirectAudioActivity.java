@@ -299,7 +299,7 @@ public final class DirectAudioActivity extends Activity {
     private void style(Button b, boolean primary) {
         boolean focus = !tv && b.hasFocus() && !b.isInTouchMode();
         Palette.Action action = Palette.action(b.getText(), false);
-        GradientDrawable d = shape(action != null ? action.surface(dark) : primary ? accent : fill, 24);
+        GradientDrawable d = shape(action != null ? action.surface(dark) : primary ? accent : fill, 1000);
         if (focus) d.setStroke(dp(3), dark ? Color.WHITE : 0xff053366);
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(((primary ? onAccent : accent) & 0xffffff) | 0x30000000), d, null));
@@ -309,6 +309,9 @@ public final class DirectAudioActivity extends Activity {
 
     private Button button(LinearLayout parent, String caption, boolean primary, View.OnClickListener action) {
         Button b = new Button(this);
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setTranslationZ(0);
         b.setText(caption);
         b.setTextSize(15);
         b.setAllCaps(false);
@@ -513,6 +516,7 @@ public final class DirectAudioActivity extends Activity {
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
         setContentView(root);
+        Palette.styleBars(this, colors.page, !dark);
         if (tv) AppDialog.navigation(root, dark);
         if (tv && sharing) (adbMode ? adbTab : send).requestFocus();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -550,7 +554,7 @@ public final class DirectAudioActivity extends Activity {
         savedReceiver = box(share, false);
         send = button(share, "Start sharing", tv, v -> beginSharing(0));
         button(share, "Pair and remember receiver", false, v ->
-            new AppDialog(this).setTitle("Remember one receiver")
+            new AppDialog(this).setTitle(receiverExpiry > 0 ? "Replace paired receiver" : "Remember one receiver")
                 .setItems(AudioPair.LABELS, (dialog, index) -> beginSharing(AudioPair.MINUTES[index]))
                 .setNegativeButton("Cancel", null).show());
         text(share, "Keep invitations private. Pair only your own devices.", 14, muted);
@@ -587,18 +591,21 @@ public final class DirectAudioActivity extends Activity {
     private void savedControls(boolean sending) {
         long expiry = AudioPair.expiry(this, sending);
         if (expiry == (sending ? receiverExpiry : senderExpiry)) return;
-        if (sending) receiverExpiry = expiry; else senderExpiry = expiry;
+        if (sending) {
+            receiverExpiry = expiry;
+            caption(send, expiry == 0 ? "Start sharing" : "Share with a new device");
+        } else senderExpiry = expiry;
         LinearLayout group = sending ? savedReceiver : savedSender;
         group.removeAllViews();
         if (expiry == 0) return;
         String peer = sending ? "receiver" : "sender";
-        text(group, "Saved " + peer + " until " + java.text.DateFormat.getDateTimeInstance(3,3)
-                .format(new java.util.Date(expiry)), 14, accent);
-        button(group, sending ? "Share with saved receiver" : "Listen to saved sender", true, v -> {
+        text(group, "Saved " + peer + " until " + (expiry == Long.MAX_VALUE ? "removed"
+                : java.text.DateFormat.getDateTimeInstance(3,3).format(new java.util.Date(expiry))), 14, accent);
+        button(group, sending ? "Share with paired device" : "Listen to saved sender", true, v -> {
             if (sending) beginSharing(-1);
             else start(new Intent(this, DirectAudioService.class).setAction("receive").putExtra("saved", true));
         });
-        button(group, sending ? "Manage saved receiver" : "Forget sender", false, v -> new AppDialog(this)
+        button(group, sending ? "Forget receiver" : "Forget sender", false, v -> new AppDialog(this)
                 .setTitle("Forget saved " + peer + "?").setMessage("You’ll need another pairing code to reconnect.")
                 .setPositiveButton("Forget", (dialog, which) -> {
                     AudioPair.forget(this, sending);
@@ -730,7 +737,7 @@ public final class DirectAudioActivity extends Activity {
                 }
                 if (code.minutes == 0) listen(value, 0);
                 else new AppDialog(this).setTitle("Remember this sender?")
-                        .setMessage("Save for " + AudioPair.label(code.minutes)
+                        .setMessage((code.minutes == AudioPair.UNTIL_REMOVED ? "Save until removed" : "Save for " + AudioPair.label(code.minutes))
                                 + " and replace any previously saved sender. Reconnect only when you choose Listen to saved sender.")
                         .setPositiveButton("Save and listen", (dialog, which) -> listen(value, code.minutes))
                         .setNegativeButton("Cancel", null).show();

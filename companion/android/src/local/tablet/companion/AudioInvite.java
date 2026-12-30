@@ -7,6 +7,7 @@ import java.util.regex.Pattern;
 
 /** Direct audio is scoped to one private IPv4 address. Never resolve hostnames. */
 final class AudioInvite {
+    static final int UNTIL_REMOVED = Integer.MAX_VALUE;
     private static final Pattern INVITE = Pattern.compile(
             "cpy1/([0-9.]{7,15})/([1-9][0-9]{3,4})/([a-f0-9]{64})/([a-f0-9]{32})");
     final InetAddress address;
@@ -26,7 +27,7 @@ final class AudioInvite {
         if (bridge) code = "cpy1/" + code.substring(5);
         if (code.startsWith("cpy2/")) {
             String[] fields = code.split("/", 3);
-            if (fields.length != 3 || !fields[1].matches("60|1440|10080"))
+            if (fields.length != 3 || !fields[1].matches("60|1440|10080|" + UNTIL_REMOVED))
                 throw new IOException("Invalid pairing duration.");
             minutes = Integer.parseInt(fields[1]);
             code = "cpy1/" + fields[2];
