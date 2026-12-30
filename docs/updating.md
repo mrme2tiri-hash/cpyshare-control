@@ -2,6 +2,13 @@
 
 Stop streaming and mirroring. Choose **Pause link** to keep a remembered pairing. Update in place without uninstalling.
 
+## Back up before uninstalling
+
+- **Android** — Choose **Backup and restore → Back up** beside Theme. Save the JSON in Documents before removing the old app. After installing, choose **Restore** and pair again. Both versions need backup support.
+- **Linux** — Choose **Backup → Back up profiles**. **Restore profiles** restores the theme and adds missing profiles.
+
+Keep each platform’s file private. It contains device details and settings. Pairing credentials and signing keys are excluded.
+
 ## Linux
 
 - **RPM or DEB** — Download the [latest release](https://github.com/mrme2tiri-hash/cpyshare-control/releases/latest) in your current edition. Repeat the [command for your distro](../README.md#install-or-update-on-linux).

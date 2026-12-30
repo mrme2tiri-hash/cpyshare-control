@@ -438,6 +438,7 @@ public final class MainActivity extends Activity {
         appearance = button(body, Palette.label(this), v -> dialog = Palette.choose(this, () -> busy));
         appearance.setTextColor(ink);
         appearance.setBackground(shape(soft, 24));
+        button(body, "Backup and restore", v -> SettingsBackup.show(this));
         button(body, "FAQ & Help", v -> Help.faq(this));
         setContentView(scroll);
         if (DirectAudioActivity.isTV(this)) {
@@ -992,6 +993,10 @@ public final class MainActivity extends Activity {
         refreshControls();
         if (online && token != null) command("status");
         tick.run();
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        SettingsBackup.result(this, request, result, data);
     }
     @Override protected void onPause() { closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {

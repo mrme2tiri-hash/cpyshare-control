@@ -6,9 +6,9 @@ thread_local! {
     static CSS: gtk::CssProvider = gtk::CssProvider::new();
 }
 
-const THEMES: [&str; 3] = ["Blue", "AMOLED Dark", "Light"];
+pub(crate) const THEMES: [&str; 3] = ["Blue", "AMOLED Dark", "Light"];
 
-fn selected() -> usize {
+pub(crate) fn selected() -> usize {
     profiles::directory()
         .ok()
         .and_then(|dir| std::fs::read_to_string(dir.join("theme")).ok())
@@ -16,7 +16,7 @@ fn selected() -> usize {
         .unwrap_or(0)
 }
 
-fn apply(index: usize) {
+pub(crate) fn apply(index: usize) {
     let (page, card, fill, ink, accent, on) = match index {
         1 => (
             "#000000", "#151515", "#292929", "#ffffff", "#ffffff", "#000000",

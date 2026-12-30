@@ -1,3 +1,4 @@
+mod backup;
 mod appearance;
 use adw::prelude::*;
 use gtk::{gio, glib};

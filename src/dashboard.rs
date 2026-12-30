@@ -846,10 +846,12 @@ pub fn show(app: &adw::Application) {
         body.append(&crate::direct_audio::bridge());
         let tools = gtk::Expander::new(Some("Extra"));
         let options = column(10);
-        options.append(&crate::appearance::picker(&status).0);
         options.append(&crate::desktop::controls());
         tools.set_child(Some(&options));
         body.append(&tools);
+        let (_, theme) = crate::appearance::picker(&status);
+        body.append(&crate::appearance::shortcut(&theme));
+        body.append(&crate::backup::button());
         let help = gtk::Expander::new(Some("FAQ & Help"));
         help.set_child(Some(&faq()));
         body.append(&help);
@@ -1012,12 +1014,14 @@ pub fn show(app: &adw::Application) {
     let footer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     let preferences_link = gtk::Button::with_label("Preferences");
     footer.set_homogeneous(true);
+    footer.add_css_class("dashboard-footer");
     let help_link = gtk::Button::with_label("FAQ & Help");
     for link in [&preferences_link, &help_link] {
         link.add_css_class("cp-nav");
     }
     footer.append(&preferences_link);
     footer.append(&crate::appearance::shortcut(&prefs.theme));
+    footer.append(&crate::backup::button());
     footer.append(&help_link);
     body.append(&footer);
     for (link, page) in [

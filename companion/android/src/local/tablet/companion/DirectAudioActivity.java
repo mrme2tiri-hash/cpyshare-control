@@ -514,6 +514,7 @@ public final class DirectAudioActivity extends Activity {
         awake.setChecked(prefs.getBoolean("awake", false));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
         switchRow(settings, awake, null);
+        button(extras, "Backup and restore", false, v -> SettingsBackup.show(this));
         button(extras, "FAQ & Help", false, v -> Help.faq(this));
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
@@ -1049,6 +1050,7 @@ public final class DirectAudioActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (SettingsBackup.result(this, request, result, data)) return;
         if (request == CAPTURE) {
             pending = false;
             if (result == RESULT_OK && data != null)

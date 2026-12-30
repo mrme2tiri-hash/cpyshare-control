@@ -130,7 +130,10 @@ public class UnifiedTest {
             View theme = find(root, Palette.label(screen.get()));
             ViewGroup group = (ViewGroup) extra.getParent();
             assertSame(group, theme.getParent());
-            assertSame(find(root, "FAQ & Help"), group.getChildAt(group.indexOfChild(theme) + 1));
+            View backup = find(root, "Backup and restore");
+            assertSame(backup, group.getChildAt(group.indexOfChild(theme) + 1));
+            assertTrue(backup.isShown());
+            assertSame(find(root, "FAQ & Help"), group.getChildAt(group.indexOfChild(theme) + 2));
             assertTrue(theme.isShown());
             extra.performClick();
             assertTrue(theme.isShown());

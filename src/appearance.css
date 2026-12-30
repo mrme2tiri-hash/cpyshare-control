@@ -117,3 +117,7 @@ popover list > row:selected { background: @cp_fill; color: @cp_ink; }
 .cpyshare-dialog button.text-button:hover, .cpyshare button.text-button:hover {
   box-shadow: inset 0 0 0 1px alpha(currentColor,0.34);
 }
+.cpyshare .dashboard-footer button.cp-nav, .cpyshare .dashboard-footer .cp-theme > button {
+  padding-left: 6px;
+  padding-right: 6px;
+}

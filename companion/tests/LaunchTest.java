@@ -20,6 +20,28 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void backupRestoresPreferencesWithoutAuthority() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        android.content.SharedPreferences p = c.getSharedPreferences("direct",0);
+        String ip = "192.168.1.8", key = SharingDevices.key(ip)+"Name";
+        p.edit().putString("secret","test-secret").putBoolean("remoteMedia",true)
+                .putBoolean("autoSync",false).putInt("channels",2)
+                .putStringSet("sharingDevices",java.util.Collections.singleton(ip))
+                .putString(key,"Tablet").apply();
+        org.json.JSONObject data = new org.json.JSONObject(SettingsBackup.snapshot(c).toString());
+        assertFalse(data.toString().contains("test-secret"));
+        assertFalse(data.has("remoteMedia"));
+        p.edit().clear().apply();
+        data.put("channels",99);
+        try { SettingsBackup.prepare(c,data); fail(); } catch (java.io.IOException expected) {}
+        assertFalse(p.contains("autoSync"));
+        data.put("channels",2).put("remoteMedia",true);
+        SettingsBackup.prepare(c,data).run();
+        assertEquals("Tablet",p.getString(key,""));
+        assertFalse(p.getBoolean("autoSync",true));
+        assertFalse(p.contains("remoteMedia"));
+        assertEquals(2,p.getInt("channels",0));
+    }
     private static View find(View root, String text) {
         ArrayList<View> matches = new ArrayList<>();
         root.findViewsWithText(matches, text, View.FIND_VIEWS_WITH_TEXT);
@@ -64,6 +86,7 @@ public class LaunchTest {
         assertFalse(activity.isFinishing());
         assertNotNull(status, find(root, status));
         assertNotNull(find(root, "Theme · " + theme));
+        assertTrue(find(root, "Backup and restore").isEnabled());
         assertNotNull(find(root, "Audio streaming"));
         assertNotNull(find(root, "Pairing required"));
         if (route == null) assertNull(find(root, "Pair"));

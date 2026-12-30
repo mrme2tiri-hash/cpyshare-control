@@ -31,12 +31,12 @@ fn preference(command: &str) -> Option<(&'static str, &'static str)> {
     ))
 }
 
-fn number(text: &str, min: u32, max: u32) -> bool {
+pub(crate) fn number(text: &str, min: u32, max: u32) -> bool {
     text.bytes().all(|c| c.is_ascii_digit())
         && text.parse::<u32>().is_ok_and(|n| (min..=max).contains(&n))
 }
 
-fn bitrate(text: &str, max: u32) -> bool {
+pub(crate) fn bitrate(text: &str, max: u32) -> bool {
     let (digits, scale) = match text.as_bytes().last() {
         Some(b'k' | b'K') => (&text[..text.len() - 1], 1000),
         Some(b'm' | b'M') => (&text[..text.len() - 1], 1_000_000),
