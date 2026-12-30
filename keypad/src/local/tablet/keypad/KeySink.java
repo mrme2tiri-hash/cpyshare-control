@@ -129,8 +129,13 @@ public final class KeySink {
     }
 
     private static void run(boolean touchscreen) throws Exception {
-        windows = Class.forName("android.view.WindowManagerGlobal")
-                .getMethod("getWindowManagerService").invoke(null);
+        // app_process lacks ApplicationSharedMemory on newer Android versions.
+        // Look up the window binder directly, retaining the keyguard check.
+        Object binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class).invoke(null, "window");
+        windows = Class.forName("android.view.IWindowManager$Stub")
+                .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+        if (windows == null) return;
         locked = Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked");
         Class<?> manager;
         try { manager = Class.forName("android.hardware.input.InputManagerGlobal"); }
