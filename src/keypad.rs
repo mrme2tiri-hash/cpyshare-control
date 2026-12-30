@@ -105,7 +105,7 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
     let title = gtk::Label::new(Some(name));
     title.add_css_class("title-2");
     body.append(&title);
-    let hint = gtk::Label::new(Some("Checking the lock screen…"));
+    let hint = gtk::Label::new(Some("Waking device and swiping up…"));
     hint.set_wrap(true);
     hint.set_max_width_chars(36);
     hint.set_justify(gtk::Justification::Center);
@@ -209,7 +209,7 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
                 approve.set_visible(true);
             }
             Ok(0) => {
-                hint.set_text("Wake the device and open its PIN prompt first. Dots show keys sent, not whether Android accepted them.");
+                hint.set_text("Enter your PIN or password. Dots show keys sent, not whether Android accepted them.");
                 grid.set_sensitive(true);
             }
             Ok(2) => {

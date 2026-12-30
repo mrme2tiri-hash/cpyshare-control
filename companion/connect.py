@@ -297,6 +297,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "ba677211e73170b6ed4a3bbb136cdcd9ccfad67f16ef4591ca2f93dd7e3ddbe2",
     "6ce3e50197cbe69f633cd93e6b1758eade051691c092fd014471d9e166474908",
     "0108275918268b3c86b0ebe3ce3906cfa970ea1ed7e8515ad135722c92d2e259",
     "bf5502801385f8e43dfdb8147ba21e7edffff8ceefc41fa754cdc046af375e2b",
@@ -1139,7 +1140,7 @@ def keypad_session(device, reader, respond, permitted, *, desktop=False):
             stderr=subprocess.DEVNULL, bufsize=0) as child:
         try:
             def check(expected):
-                if not select.select([child.stdout], [], [], 4)[0] or child.stdout.readline(32).strip() != expected:
+                if not select.select([child.stdout], [], [], 8 if expected == b"ready" else 4)[0] or child.stdout.readline(32).strip() != expected:
                     raise RuntimeError("Check the tablet lock screen and input permissions.")
             check(b"ready")
             respond({"ready": True})

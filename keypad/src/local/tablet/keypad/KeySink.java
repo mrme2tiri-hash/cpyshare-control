@@ -98,6 +98,36 @@ public final class KeySink {
         } finally { cancel(); }
     }
 
+    // WAKEUP is idempotent, unlike POWER. Never swipe through an unlocked app.
+    private static boolean preparePrompt() throws Exception {
+        dispatch(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP));
+        dispatch(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP));
+        SystemClock.sleep(600);
+        if (!locked()) return false;
+        Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
+        Object manager = displays.getMethod("getInstance").invoke(null);
+        Object display = displays.getMethod("getDisplayInfo", int.class).invoke(manager, 0);
+        int width = display.getClass().getField("logicalWidth").getInt(display);
+        int height = display.getClass().getField("logicalHeight").getInt(display);
+        if (width <= 0 || height <= 0) return false;
+
+        long start = SystemClock.uptimeMillis();
+        for (int step = 0; step <= 16; step++) {
+            boolean active = locked();
+            if (!active && step == 0) return false;
+            int action = !active ? MotionEvent.ACTION_CANCEL : step == 0 ? MotionEvent.ACTION_DOWN
+                    : step == 16 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+            MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                    width * .5f, height * (.82f - step * .04f), 0);
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            try { dispatch(event); } finally { event.recycle(); }
+            if (!active) return false;
+            if (step < 16) SystemClock.sleep(15);
+        }
+        SystemClock.sleep(350);
+        return locked();
+    }
+
     private static void run(boolean touchscreen) throws Exception {
         windows = Class.forName("android.view.WindowManagerGlobal")
                 .getMethod("getWindowManagerService").invoke(null);
@@ -108,7 +138,7 @@ public final class KeySink {
         input = manager.getMethod("getInstance").invoke(null);
         inject = manager.getMethod("injectInputEvent", InputEvent.class, int.class);
         if (touchscreen) { touch(); return; }
-        if (!locked()) return;
+        if (!preparePrompt()) return;
         System.out.println("ready");
         int key;
         while ((key = System.in.read()) >= 0) {

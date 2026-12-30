@@ -33,7 +33,7 @@ final class ManualKeys {
         message = new TextView(owner);
         message.setTextColor(new Palette(owner, Palette.dark(owner)).ink);
         message.setGravity(Gravity.CENTER);
-        message.setText("Checking the lock screen…");
+        message.setText("Waking device and swiping up…");
         body.addView(message);
         pad = column();
         body.addView(pad);
@@ -63,7 +63,7 @@ final class ManualKeys {
                 socket.setSoTimeout(6000);
                 owner.runOnUiThread(() -> {
                     if (closed) return;
-                    message.setText("Open the lock screen first. Each key sends immediately.");
+                    message.setText("Enter your PIN or password. Each key sends immediately.");
                     ready = true;
                     layout(0);
                 });
@@ -169,7 +169,7 @@ final class ManualKeys {
         closed = true;
         sender.shutdownNow();
         Socket socket = connection;
-        if (socket != null) try { socket.close(); } catch (IOException ignored) {}
+        if (socket != null) new Thread(() -> { try { socket.close(); } catch (IOException ignored) {} }, "keypad-close").start();
     }
 
     void close() {
