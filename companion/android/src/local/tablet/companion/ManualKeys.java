@@ -58,13 +58,16 @@ final class ManualKeys {
                 Socket socket = Link.socket(pin);
                 connection = socket;
                 if (closed) { socket.close(); return; }
-                if (!Link.send(socket, port, token + " target." + id + ".keypad").optBoolean("ready"))
+                org.json.JSONObject hello = Link.send(socket, port, token + " target." + id + ".keypad");
+                if (!hello.optBoolean("ready"))
                     throw new IOException();
                 socket.setSoTimeout(6000);
                 owner.runOnUiThread(() -> {
                     if (closed) return;
                     message.setText("Enter your PIN or password. Each key sends immediately.");
+                    monitor = hello.optBoolean("monitor");
                     ready = true;
+                    if (monitor) poll();
                     layout(0);
                 });
             } catch (Exception failed) { fail(); }
@@ -134,20 +137,35 @@ final class ManualKeys {
         button(line, "Enter", v -> send(13));
     }
 
+    private boolean monitor;
+    private void poll() {
+        pad.postDelayed(() -> { if (!closed && ready) send(127); }, 500);
+    }
+
     private void send(int key) {
         if (closed || !ready) return;
         // Acknowledge in order on one socket. Closing discards unsent events.
-        if (key == 13) ready = false;
+        if (key == 13 && !monitor) ready = false;
         sender.execute(() -> {
             if (closed) return;
             try {
                 Socket socket = connection;
                 socket.getOutputStream().write(key);
                 socket.getOutputStream().flush();
-                if (!Link.readReply(socket).optBoolean("sent")) throw new IOException();
+                org.json.JSONObject reply = Link.readReply(socket);
+                if (reply.optBoolean("unlocked")) {
+                    owner.runOnUiThread(this::close);
+                    return;
+                }
+                if (!reply.optBoolean(key == 127 ? "locked" : "sent")) throw new IOException();
                 owner.runOnUiThread(() -> {
                     if (closed) return;
-                    if (key == 13) { close(); return; }
+                    if (key == 127) { poll(); return; }
+                    if (key == 13) {
+                        if (!monitor) close();
+                        else { count = 0; message.setText("Waiting for unlock…"); }
+                        return;
+                    }
                     count = Math.max(0, count + (key == 8 ? -1 : 1));
                     StringBuilder dots = new StringBuilder();
                     for (int i = 0; i < Math.min(count, 20); i++) dots.append("● ");

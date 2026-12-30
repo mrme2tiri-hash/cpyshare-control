@@ -297,6 +297,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "66759df74f11870deb198be9dd57fd6182d557aaf79b7488d304730a5ecbc9e7",
     "ba677211e73170b6ed4a3bbb136cdcd9ccfad67f16ef4591ca2f93dd7e3ddbe2",
     "6ce3e50197cbe69f633cd93e6b1758eade051691c092fd014471d9e166474908",
     "0108275918268b3c86b0ebe3ce3906cfa970ea1ed7e8515ad135722c92d2e259",
@@ -1139,24 +1140,35 @@ def keypad_session(device, reader, respond, permitted, *, desktop=False):
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, bufsize=0) as child:
         try:
-            def check(expected):
-                if not select.select([child.stdout], [], [], 8 if expected == b"ready" else 4)[0] or child.stdout.readline(32).strip() != expected:
-                    raise RuntimeError("Check the tablet lock screen and input permissions.")
-            check(b"ready")
-            respond({"ready": True})
+            def response(timeout):
+                if select.select([child.stdout], [], [], timeout)[0]:
+                    return child.stdout.readline(32).strip()
+                raise RuntimeError("Lock screen did not respond.")
+            if response(8) != b"ready":
+                raise RuntimeError("Check the tablet lock screen and input permissions.")
+            respond({"ready": True, "monitor": True})
+            deadline = time.monotonic() + 45
             while True:
                 data = reader.read(1)
-                if not data:
+                if not data or time.monotonic() >= deadline:
                     return
-                if data not in (b"\x08", b"\r") and not 32 <= data[0] <= 126:
+                probe = data == b"\x7f"
+                if not probe and data not in (b"\x08", b"\r") and not 32 <= data[0] <= 126:
                     raise ValueError("Unsupported key.")
                 if not permitted() or not path.exists():
                     raise RuntimeError("Keypad session ended.")
                 child.stdin.write(data)
-                check(b"ok")
-                respond({"sent": True})
-                if data == b"\r":
+                result = response(4)
+                if result == b"unlocked":
+                    respond({"unlocked": True})
                     return
+                if probe and result == b"locked":
+                    respond({"locked": True})
+                elif not probe and result == b"ok":
+                    deadline = time.monotonic() + 45
+                    respond({"sent": True})
+                else:
+                    raise RuntimeError("Lock screen input ended.")
         finally:
             child.stdin.close()
             try:

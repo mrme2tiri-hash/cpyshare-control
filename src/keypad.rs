@@ -46,23 +46,33 @@ fn session(
             return None;
         }
         ack.send(0).ok()?;
-        while let Ok(key) = input.recv_timeout(Duration::from_secs(45)) {
+        loop {
+            let key = match input.recv_timeout(Duration::from_millis(500)) {
+                Ok(key) => key,
+                Err(mpsc::RecvTimeoutError::Timeout) => 127,
+                Err(_) => break,
+            };
             if closed.load(Ordering::Acquire) {
                 break;
             }
             child.stdin.as_mut()?.write_all(&[key]).ok()?;
-            if reply()?["sent"] != true {
+            let response = reply()?;
+            if response["unlocked"] == true {
+                ack.send(2).ok()?;
+                break;
+            }
+            if key == 127 && response["locked"] == true {
+                continue;
+            }
+            if response["sent"] != true {
                 return None;
             }
             ack.send(match key {
                 8 => -1,
-                13 => 2,
+                13 => 4,
                 _ => 1,
             })
             .ok()?;
-            if key == 13 {
-                break;
-            }
         }
         Some(())
     })();
@@ -141,7 +151,7 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
     let press = move |key| {
         if let Some(grid) = weak.upgrade()
             && grid.is_sensitive()
-            && (send.try_send(key).is_err() || key == 13)
+            && send.try_send(key).is_err()
         {
             grid.set_sensitive(false);
         }
@@ -211,6 +221,10 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
             Ok(0) => {
                 hint.set_text("Enter your PIN or password. Dots show keys sent, not whether Android accepted them.");
                 grid.set_sensitive(true);
+            }
+            Ok(4) => {
+                count = 0;
+                dots.set_text("");
             }
             Ok(2) => {
                 window.close();

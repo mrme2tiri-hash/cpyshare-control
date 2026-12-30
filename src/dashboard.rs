@@ -537,6 +537,8 @@ fn tabs(body: &gtk::Box, primary: bool) -> gtk::Stack {
     stack.set_hhomogeneous(false);
     let switch = gtk::StackSwitcher::new();
     switch.set_stack(Some(&stack));
+    switch.set_margin_start(18);
+    switch.set_margin_end(18);
     switch.set_hexpand(true);
     switch.set_halign(gtk::Align::Fill);
     if primary {
@@ -643,6 +645,8 @@ fn preferences(
     scope.add_titled(&page(&faq()), Some("help"), "Help");
     let picker = column(0);
     picker.set_hexpand(true);
+    picker.set_margin_start(18);
+    picker.set_margin_end(18);
     device_body.append(&picker);
     let tabs = tabs(&device_body, false);
     let general = self::tabs(&general_body, false);

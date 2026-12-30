@@ -128,11 +128,11 @@ class Dashboard(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "removed"):
                 bridge.keypad_access(self.server, self.token, "pad", "chosen")
 
-    def send(self, data, permitted):
+    def send(self, data, permitted, replies=None):
         path = Mock()
         path.exists.return_value = True
         child = self.child = MagicMock()
-        child.stdout.readline.side_effect = [b"ready\n"] + [b"ok\n"]*len(data)
+        child.stdout.readline.side_effect = [b"ready\n"] + (replies or [b"ok\n"]*len(data))
         with patch.object(bridge, "live_route", return_value=(path, ("adb", "-t", "6"), True)), \
              patch.object(bridge, "live_helper", return_value=contextlib.nullcontext(["adb"])), \
              patch.object(bridge.subprocess, "Popen") as process, \
@@ -142,11 +142,16 @@ class Dashboard(unittest.TestCase):
             bridge.keypad_session("pad", io.BytesIO(data), self.replies.append, permitted)
             self.assertEqual(process.call_args.args, (["adb"],))
 
-    def test_manual_keys_sent_separately_and_enter_ends_session(self):
-        self.send(b"A7\x08!\rX", lambda: True)
+    def test_manual_keys_sent_separately_and_enter_waits_for_unlock(self):
+        self.send(b"A7\x08!\r", lambda: True)
         self.assertEqual(self.child.stdin.write.call_args_list,
                          [call(b"A"), call(b"7"), call(b"\x08"), call(b"!"), call(b"\r")])
-        self.assertEqual(self.replies, [{"ready": True}] + [{"sent": True}]*5)
+        self.assertEqual(self.replies, [{"ready": True, "monitor": True}] + [{"sent": True}]*5)
+
+    def test_unlock_stops_input_before_queued_keys(self):
+        self.send(b"\x7f1\x7f2", lambda: True, [b"locked\n", b"ok\n", b"unlocked\n"])
+        self.assertEqual(self.replies[-1], {"unlocked": True})
+        self.assertEqual(self.child.stdin.write.call_count, 3)
 
     def test_revocation_and_invalid_keys_stop_before_writing(self):
         with self.assertRaises(RuntimeError):

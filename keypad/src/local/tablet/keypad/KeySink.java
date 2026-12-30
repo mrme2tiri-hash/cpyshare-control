@@ -147,6 +147,9 @@ public final class KeySink {
         System.out.println("ready");
         int key;
         while ((key = System.in.read()) >= 0) {
+            if (!locked()) { System.out.println("unlocked"); return; }
+            // Status requests must never become keyboard events.
+            if (key == 127) { System.out.println("locked"); continue; }
             KeyEvent[] keys = events(key);
             if (keys == null || keys.length == 0 || !locked()) return;
             long now = SystemClock.uptimeMillis();
@@ -157,7 +160,7 @@ public final class KeySink {
                 if (!Boolean.TRUE.equals(inject.invoke(input, fresh, 2))) return;
             }
             System.out.println("ok");
-            if (key == 13) return;
+
         }
     }
 
