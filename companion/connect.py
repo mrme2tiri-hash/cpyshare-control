@@ -297,6 +297,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "6ce3e50197cbe69f633cd93e6b1758eade051691c092fd014471d9e166474908",
     "0108275918268b3c86b0ebe3ce3906cfa970ea1ed7e8515ad135722c92d2e259",
     "bf5502801385f8e43dfdb8147ba21e7edffff8ceefc41fa754cdc046af375e2b",
     "5d3ffa4344dd2e407964bc69d41b78da3dd9da4288e9b990c12204c56717be99",
@@ -809,10 +810,33 @@ def live_helper(adb, display=False):
                 run(*adb, "shell", "rm", "-f", *paths)
 
 
+def panel_power(dump):
+    # DisplayManager's logical ON may remain true after scrcpy powers off
+    # the physical panel. Only trust SurfaceFlinger's hardware power mode.
+    # Android 15 lists virtual mirrors after the physical display sections.
+    dump = re.split(r"(?im)^\s*Virtual Display \d+", dump, maxsplit=1)[0]
+    sections = re.split(r"(?im)(?=^\s*Display \d+ \(HWC display )", dump)
+    primary = [s for s in sections if re.match(r"\s*Display \d+ \(HWC display 0\)", s, re.I)]
+    if primary:
+        dump = primary[0]
+    elif len(sections) > 1:
+        return None
+    modes = re.findall(r"(?i)\b(?:m?power[ _]?mode)\s*[:=]\s*(\w+)", dump)
+    if len(modes) != 1:
+        return None
+    return {"OFF": False, "0": False, "ON": True, "2": True, "DOZE": True,
+            "DOZE_SUSPEND": True, "1": True, "3": True}.get(modes[0].upper())
+
+
 def live(device, action):
     path, adb, secure = live_route(device)
-    if action == "status":
+    if action in ("status", "panel"):
         result = {"liveVideo": True, "secure": secure}
+        with contextlib.suppress(*TRANSIENT):
+            result["screen"] = panel_power(run(*adb, "shell", "dumpsys", "SurfaceFlinger",
+                                               "--displays", timeout=2))
+        if action == "panel":
+            return result
         with contextlib.suppress(*TRANSIENT):
             value = run(*adb, "shell", "settings", "get", "global", "stay_on_while_plugged_in", timeout=2)
             if value.isdecimal() or value == "null":
@@ -1019,12 +1043,13 @@ def mirror_preview(server, client, reader, key, device):
     route = server.route
     if not dashboard_access(server, key, device, route):
         raise RuntimeError("Preview unavailable.")
-    path, _, host = preview_route(server, device, route)
+    path, adb, host = preview_route(server, device, route)
     client.settimeout(4)
     reply(client, {"ready": True, "host": host, "codec": "avc"})
     if reader.read(1) != b"\x01":
         return
     with preview_stream(path) as source:
+        server.preview_binding = (device, path, adb, route)
         check = 0
         while True:
             if time.monotonic() >= check:
@@ -1041,12 +1066,73 @@ def mirror_preview(server, client, reader, key, device):
                 client.sendall(data)
 
 
-def keypad_session(device, reader, respond, permitted):
+def valid_pointer(line):
+    if line in (b"cancel", b"Home", b"Back", b"Recents"):
+        return True
+    if not re.fullmatch(rb"[0-9]{1,5}(?: [0-9]{1,5}){5,17}", line):
+        return False
+    action, w, h, *points = map(int, line.split())
+    ids = points[::3]
+    kind = action & 255
+    return (len(points) % 3 == 0 and 0 < w <= 8192 and 0 < h <= 8192
+            and len(set(ids)) == len(ids) and max(ids) <= 31 and max(points) <= 10000
+            and ((action in (0, 1) and len(ids) == 1) or action == 2
+                 or (kind in (5, 6) and 1 < len(ids) and action >> 8 < len(ids))))
+
+
+def touch_session(server, client, key, device):
+    # Bind input to the exact preview, including its original ADB transport.
+    binding = server.preview_binding
+    if not binding or binding[0] != device:
+        raise RuntimeError("Open the mirror first.")
+    _, path, adb, route = binding
+
+    def active():
+        return (server.preview_binding is binding and path.exists()
+                and dashboard_access(server, key, device, route))
+
+    if not active():
+        return
+    with live_helper(adb) as command, subprocess.Popen(
+            [*command, "touch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, bufsize=0) as child:
+        try:
+            if not select.select([child.stdout], [], [], 5)[0] or child.stdout.readline(32).strip() != b"ready":
+                raise RuntimeError("Touch unavailable.")
+            reply(client, {"ready": True})
+            pending = b""
+            while active() and child.poll() is None:
+                if not client.pending() and not select.select([client], [], [], .25)[0]:
+                    continue
+                chunk = client.recv(1024)
+                if not chunk or not active():
+                    return
+                pending += chunk
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    if not valid_pointer(line):
+                        return
+                    child.stdin.write(line + b"\n")
+                if len(pending) > 128:
+                    return
+        finally:
+            child.stdin.close()
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                child.kill()
+
+
+def keypad_session(device, reader, respond, permitted, *, desktop=False):
     if not permitted():
         raise RuntimeError("Keypad permission is off.")
     path, adb, secure = live_route(device)
     if not secure:
-        raise RuntimeError("Use USB or verified Wireless debugging.")
+        if not desktop:
+            raise RuntimeError("Use USB or verified Wireless debugging.")
+        respond({"warning": True})
+        if reader.read(1) != b"!" or not permitted() or not path.exists():
+            return
     # Keep one transport open. Never replay a key or move to a new transport.
     with live_helper(adb) as command, subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -1122,7 +1208,16 @@ class Handler(socketserver.StreamRequestHandler):
                 try:
                     mirror_preview(srv, client, self.rfile, key, device)
                 finally:
+                    srv.preview_binding = None
                     srv.preview_lock.release()
+                return
+            if action == "touch":
+                if not srv.touch_lock.acquire(blocking=False):
+                    return
+                try:
+                    touch_session(srv, client, key, device)
+                finally:
+                    srv.touch_lock.release()
                 return
             if action == "keypad":
                 route = srv.route
@@ -1228,6 +1323,8 @@ class Bridge(socketserver.ThreadingTCPServer):
         self.tls, self.fingerprint, self.material = credentials(resume)
         self.auth = Pairing(minutes, resume)
         self.closed = threading.Event()
+        self.preview_binding = None
+        self.touch_lock = threading.Lock()
         self.preview_lock = threading.Lock()
         self.mixing = threading.Lock()
         self.listening = threading.Lock()
@@ -1768,7 +1865,7 @@ if __name__ == "__main__":
             print(json.dumps(live(sys.argv[2], sys.argv[3])))
         elif len(sys.argv) == 3 and sys.argv[1] == "keypad":
             keypad_session(sys.argv[2], sys.stdin.buffer, lambda msg: print(json.dumps(msg), flush=True),
-                           lambda: profile(sys.argv[2])[0] == sys.argv[2])
+                           lambda: profile(sys.argv[2])[0] == sys.argv[2], desktop=True)
         elif sys.argv[1:] == ["direct-audio"]:
             try:
                 direct_audio(sys.stdin.readline(192))

@@ -367,16 +367,11 @@ fn connection_tools(status: &gtk::Label) -> gtk::Box {
     body
 }
 
-fn diagnostics(status: &gtk::Label) -> gtk::Box {
+fn diagnostics() -> gtk::Box {
     let body = column(12);
 
     body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    let stop = gtk::Button::with_label("Stop all sessions");
-    stop.add_css_class("destructive-action");
-    let st = status.clone();
-    stop.connect_clicked(move |_| crate::stop_all_sessions(&st));
     body.append(&crate::log_box());
-    body.append(&stop);
     body.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let heading = label("Uninstall cpyshare control");
     heading.add_css_class("heading");
@@ -662,7 +657,7 @@ fn preferences(
     shared.append(&heading("Device → PC", "direct"));
     shared.append(&crate::direct_audio::receiver());
     general.add_titled(&page(&shared), Some("audio"), "Audio");
-    let tools = diagnostics(status);
+    let tools = diagnostics();
     let faq_link = gtk::Button::with_label("FAQ & Help");
     let target = scope.downgrade();
     faq_link.connect_clicked(move |_| {
@@ -1072,6 +1067,35 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
     footer.append(&crate::backup::button());
     footer.append(&help_link);
     body.append(&footer);
+    let stop_all = gtk::Button::with_label("Stop all sessions");
+    stop_all.add_css_class("cp-nav");
+    crate::appearance::session_action(&stop_all, true);
+    let feedback = status.clone();
+    stop_all.connect_clicked(move |button| {
+        let Some(window) = button.root().and_then(|r| r.downcast::<gtk::Window>().ok()) else {
+            return;
+        };
+        let dialog = gtk::MessageDialog::builder()
+            .transient_for(&window)
+            .modal(true)
+            .text("Stop all sessions?")
+            .secondary_text("This stops mirroring, playback, microphone, webcam and Audio Share sessions across all devices.")
+            .build();
+        dialog.add_css_class("cpyshare-dialog");
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        let confirm = dialog.add_button("Stop all", gtk::ResponseType::Accept);
+        confirm.add_css_class("cpyshare-stop");
+        dialog.set_default_response(gtk::ResponseType::Cancel);
+        let status = feedback.clone();
+        dialog.connect_response(move |dialog, response| {
+            dialog.close();
+            if response == gtk::ResponseType::Accept {
+                crate::stop_all_sessions(&status);
+            }
+        });
+        dialog.present();
+    });
+    body.append(&stop_all);
     for (link, page) in [
         (preferences_link, "device"),
         (audio_link, "general"),
@@ -1116,6 +1140,7 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
         button.set_tooltip_text(Some(if small { "Full view" } else { "Compact view" }));
         top.set_visible(!small);
         footer.set_visible(!small);
+        stop_all.set_visible(!small);
         image.set_visible(!small);
         video_row.set_visible(!small);
         preset_row.set_visible(!small);

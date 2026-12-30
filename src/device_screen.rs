@@ -140,7 +140,7 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
     }
     {
         let weak = action.downgrade();
-        glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        glib::timeout_add_local(std::time::Duration::from_millis(1500), move || {
             let Some(action) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
             };
@@ -149,7 +149,16 @@ pub fn row(status: &gtk::Label) -> gtk::Box {
             }
             let (busy, polling, target) = (busy.clone(), polling.clone(), target.clone());
             glib::spawn_future_local(async move {
-                let outcome = gio::spawn_blocking(snapshot).await;
+                let outcome = gio::spawn_blocking(|| {
+                    let mut state = snapshot()?;
+                    if state.connected && crate::sessions::is_running(&state.id).unwrap_or(false)
+                        && let Ok(info) = crate::companion::live(&state.id, "panel")
+                        && let Some(actual) = info["screen"].as_bool()
+                    {
+                        state.on = actual;
+                    }
+                    Ok::<_, io::Error>(state)
+                }).await;
                 if !busy.get() {
                     match outcome {
                         Ok(Ok(state)) => {

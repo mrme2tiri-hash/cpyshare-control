@@ -156,6 +156,15 @@ class Dashboard(unittest.TestCase):
             self.send(b"\x00", lambda: True)
         self.child.stdin.write.assert_not_called()
 
+    def test_physical_screen_power(self):
+        dump = "Display 982 (HWC display 0):\n powerMode=OFF\nDisplay 45 (HWC display 1):\n powerMode=ON"
+        self.assertIs(bridge.panel_power(dump), False)
+        self.assertIs(bridge.panel_power("Display 35\n powerMode=OFF\nVirtual Display 98\n powerMode=ON"), False)
+        self.assertIs(bridge.panel_power("mPowerMode=2"), True)
+        self.assertIs(bridge.panel_power("Power mode: DOZE"), True)
+        self.assertIsNone(bridge.panel_power("mScreenState=ON"))
+        self.assertIsNone(bridge.panel_power("powerMode=OFF powerMode=ON"))
+
     def test_live_display_and_power_do_not_restart_the_mirror(self):
         path = Mock()
         adb = ("adb", "-t", "6")
@@ -169,6 +178,29 @@ class Dashboard(unittest.TestCase):
                 call(*adb, "shell", "input", "keyevent", "KEYCODE_POWER"),
                 call(*adb, "shell", "svc", "power", "stayon", "true"),
                 call(*adb, "shell", "svc", "power", "stayon", "false")])
+
+    def test_touch_requires_live_preview_of_same_profile(self):
+        self.server.preview_binding = ("other", Mock(), (), "chosen")
+        with self.assertRaises(RuntimeError):
+            bridge.touch_session(self.server, Mock(), self.token, "tablet")
+        self.server.preview_binding = ("tablet", Mock(), (), "chosen")
+        with patch.object(bridge, "dashboard_access", return_value=False), patch.object(bridge, "live_helper") as helper:
+            bridge.touch_session(self.server, Mock(), self.token, "tablet")
+            helper.assert_not_called()
+
+    def test_touch_packets(self):
+        for line in (b"0 800 600 0 0 10000", b"261 800 600 0 1 2 1 3 4", b"Home", b"cancel"):
+            self.assertTrue(bridge.valid_pointer(line))
+        for line in (b"0 800 600 0 0 10001", b"261 800 600 1 1 2 1 3 4", b"shell", b"5 800 600 0 1 2"):
+            self.assertFalse(bridge.valid_pointer(line))
+
+    def test_desktop_unverified_requires_explicit_approval(self):
+        replies = []
+        with patch.object(bridge, "live_route", return_value=(Mock(), (), False)), \
+             patch.object(bridge, "live_helper") as helper:
+            bridge.keypad_session("pad", io.BytesIO(b"1"), replies.append, lambda: True, desktop=True)
+            helper.assert_not_called()
+            self.assertEqual(replies, [{"warning": True}])
 
     def test_legacy_is_not_a_keypad_transport(self):
         with patch.object(bridge, "live_route", return_value=(None, (), False)), \

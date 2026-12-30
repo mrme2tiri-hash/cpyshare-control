@@ -77,6 +77,8 @@ public final class MainActivity extends Activity {
     private boolean busy, polling, online;
     private String token, fingerprint;
     private MirrorPreview preview;
+    private FullPreview fullscreen;
+    private int videoWidth, videoHeight;
     private android.view.TextureView picture;
     private Button previewButton;
     private String previewId;
@@ -378,6 +380,28 @@ public final class MainActivity extends Activity {
         label(session, "Session controls", 19, ink, true);
         picture = new android.view.TextureView(this);
         picture.setOpaque(false);
+        picture.setOnClickListener(v -> {
+            if (preview == null || fullscreen != null || videoWidth <= 0) return;
+            fullscreen = new FullPreview(this, preview, port, fingerprint, token, previewId,
+                    () -> fullscreen = null, this::stopPreview);
+            fullscreen.resize(videoWidth, videoHeight);
+            fullscreen.show();
+        });
+        android.view.GestureDetector taps = new android.view.GestureDetector(this,
+                new android.view.GestureDetector.SimpleOnGestureListener() {
+                    @Override public boolean onDown(android.view.MotionEvent e) { return true; }
+                    @Override public boolean onDoubleTap(android.view.MotionEvent e) {
+                        return picture.performClick();
+                    }
+                });
+        taps.setIsLongpressEnabled(false);
+        picture.setOnTouchListener((v, event) -> {
+            taps.onTouchEvent(event);
+            return true;
+        });
+        picture.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            if (videoWidth > 0) FullPreview.fit(picture, videoWidth, videoHeight);
+        });
         picture.setVisibility(View.GONE);
         session.addView(picture, -1, dp(204));
         previewButton = button(session, "Show preview", v -> togglePreview());
@@ -683,6 +707,8 @@ public final class MainActivity extends Activity {
         if (preview == null) return;
         MirrorPreview old = preview;
         preview = null;
+        if (fullscreen != null) fullscreen.dismiss();
+        videoWidth = videoHeight = 0;
         old.close();
         picture.setSurfaceTextureListener(null);
         picture.setVisibility(View.GONE);
@@ -694,19 +720,17 @@ public final class MainActivity extends Activity {
         if (!resumed || !interactive || busy || !MirrorPreview.eligible(state)) return;
         MirrorPreview current = preview = new MirrorPreview();
         previewId = state.optString("profile");
-        picture.setContentDescription("Live preview of " + state.optString("name"));
+        picture.setContentDescription("Live preview of " + state.optString("name") + ". Double tap for fullscreen.");
         previewButton.setText("Cancel preview");
         picture.setVisibility(View.VISIBLE);
         current.start(port, fingerprint, token, previewId, picture, new MirrorPreview.Listener() {
             public void size(int width, int height) {
                 ui.post(() -> {
                     if (preview != current || !resumed) return;
-                    float w = picture.getWidth(), h = picture.getHeight();
-                    if (w <= 0 || h <= 0) return;
-                    float scale = Math.min(w / width, h / height);
-                    android.graphics.Matrix transform = new android.graphics.Matrix();
-                    transform.setScale(width * scale / w, height * scale / h, w / 2, h / 2);
-                    picture.setTransform(transform);
+                    videoWidth = width;
+                    videoHeight = height;
+                    FullPreview.fit(picture, width, height);
+                    if (fullscreen != null) fullscreen.resize(width, height);
                     previewButton.setText("Hide preview");
                 });
             }

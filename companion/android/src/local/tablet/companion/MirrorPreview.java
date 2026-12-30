@@ -22,6 +22,21 @@ final class MirrorPreview {
 
     private volatile Socket connection;
     private volatile boolean closed;
+    private MediaCodec decoder;
+    private Surface inline, expanded;
+
+    synchronized boolean expand(Surface next) {
+        if (closed || decoder == null) return false;
+        try {
+            decoder.setOutputSurface(next != null ? next : inline);
+            if (expanded != null) expanded.release();
+            expanded = next;
+            return true;
+        } catch (RuntimeException unavailable) {
+            close();
+            return false;
+        }
+    }
 
     static boolean eligible(JSONObject state) {
         return state != null && state.optBoolean("other") && state.optBoolean("video")
@@ -100,6 +115,7 @@ final class MirrorPreview {
         try {
             codec.configure(format, surface, null, 0);
             codec.start();
+            synchronized (this) { decoder = codec; inline = surface; }
             listener.size(width, height);
             // Drain independently so the last picture renders even on an idle screen.
             Thread output = new Thread(() -> {
@@ -134,13 +150,21 @@ final class MirrorPreview {
                 output.join();
             }
         } finally {
-            codec.release();
+            synchronized (this) {
+                decoder = null;
+                codec.release();
+                if (expanded != null) expanded.release();
+                expanded = null;
+            }
         }
     }
 
     void close() {
         closed = true;
         Socket socket = connection;
-        if (socket != null) try { socket.close(); } catch (IOException ignored) {}
+        // Conscrypt may write TLS close_notify. Never do network I/O on the UI thread.
+        if (socket != null) new Thread(() -> {
+            try { socket.close(); } catch (IOException ignored) {}
+        }, "preview-close").start();
     }
 }

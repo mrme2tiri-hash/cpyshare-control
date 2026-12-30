@@ -20,6 +20,42 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void previewDoubleTapAndHideKeepTarget() throws Exception {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            java.lang.reflect.Field picture = MainActivity.class.getDeclaredField("picture");
+            picture.setAccessible(true);
+            View view = (View) picture.get(activity);
+            view.setVisibility(View.VISIBLE);
+            view.setEnabled(true);
+            int[] clicks = {0};
+            view.setOnClickListener(v -> clicks[0]++);
+            for (int i = 0; i < 2; i++) {
+                long time = 1000 + i * 120;
+                for (int action : new int[]{0, 1}) {
+                    android.view.MotionEvent e = android.view.MotionEvent.obtain(time, time + action * 30, action, 10, 10, 0);
+                    view.dispatchTouchEvent(e);
+                    e.recycle();
+                }
+                assertEquals(i, clicks[0]);
+            }
+            org.json.JSONObject target = new org.json.JSONObject().put("profile", "tablet");
+            java.lang.reflect.Field state = MainActivity.class.getDeclaredField("state");
+            state.setAccessible(true);
+            state.set(activity, target);
+            java.lang.reflect.Field preview = MainActivity.class.getDeclaredField("preview");
+            preview.setAccessible(true);
+            preview.set(activity, new MirrorPreview());
+            java.lang.reflect.Method hide = MainActivity.class.getDeclaredMethod("stopPreview");
+            hide.setAccessible(true);
+            hide.invoke(activity);
+            assertFalse(activity.isFinishing());
+            assertSame(target, state.get(activity));
+            assertEquals(View.GONE, view.getVisibility());
+            assertNull(preview.get(activity));
+        }
+    }
+
     @Test public void mirrorPreviewNeedsAnotherLiveDevice() throws Exception {
         org.json.JSONObject state = new org.json.JSONObject().put("profile","tablet");
         for (String key : new String[]{"other","video","mirror","liveVideo","mirrorPreview"}) {

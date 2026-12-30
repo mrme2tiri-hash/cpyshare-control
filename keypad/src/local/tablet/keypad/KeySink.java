@@ -2,6 +2,7 @@ package local.tablet.keypad;
 
 import android.os.SystemClock;
 import android.view.InputEvent;
+import android.view.MotionEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import java.lang.reflect.Method;
@@ -26,7 +27,78 @@ public final class KeySink {
         return KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[]{(char)key});
     }
 
-    private static void run() throws Exception {
+    private static long down;
+    private static MotionEvent last;
+
+    private static void dispatch(InputEvent event) throws Exception {
+        if (!Boolean.TRUE.equals(inject.invoke(input, event, 0))) throw new IllegalStateException();
+    }
+
+    private static void cancel() throws Exception {
+        if (last == null) return;
+        last.setAction(MotionEvent.ACTION_CANCEL);
+        dispatch(last);
+        last.recycle();
+        last = null;
+    }
+
+    private static void touch() throws Exception {
+        Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
+        Object manager = displays.getMethod("getInstance").invoke(null);
+        Method info = displays.getMethod("getDisplayInfo", int.class);
+        java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(System.in));
+        System.out.println("ready");
+        String line;
+        int w = 0, h = 0;
+        try {
+            while ((line = reader.readLine()) != null) {
+                if (line.equals("cancel") || locked()) { cancel(); continue; }
+                int key = line.equals("Back") ? KeyEvent.KEYCODE_BACK :
+                        line.equals("Home") ? KeyEvent.KEYCODE_HOME :
+                        line.equals("Recents") ? KeyEvent.KEYCODE_APP_SWITCH : 0;
+                if (key != 0) {
+                    cancel();
+                    dispatch(new KeyEvent(KeyEvent.ACTION_DOWN, key));
+                    dispatch(new KeyEvent(KeyEvent.ACTION_UP, key));
+                    continue;
+                }
+                String[] fields = line.split(" ");
+                int count = fields.length / 3 - 1;
+                int action = Integer.parseInt(fields[0]);
+                int kind = action & 255;
+                if (count < 1 || count > 5 || (action >> 8) >= count) return;
+                if (kind == MotionEvent.ACTION_DOWN) {
+                    cancel();
+                    Object display = info.invoke(manager, 0);
+                    w = display.getClass().getField("logicalWidth").getInt(display);
+                    h = display.getClass().getField("logicalHeight").getInt(display);
+                    down = SystemClock.uptimeMillis();
+                } else if (last == null) continue;
+                float ratio = Float.parseFloat(fields[1]) / Float.parseFloat(fields[2]);
+                if (Math.abs(ratio * h / w - 1) > .05f) { cancel(); continue; }
+                MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[count];
+                MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[count];
+                for (int i = 0; i < count; i++) {
+                    int offset = 3 + i * 3;
+                    props[i] = new MotionEvent.PointerProperties();
+                    props[i].id = Integer.parseInt(fields[offset]);
+                    props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                    coords[i] = new MotionEvent.PointerCoords();
+                    coords[i].x = Float.parseFloat(fields[offset+1]) * (w-1) / 10000;
+                    coords[i].y = Float.parseFloat(fields[offset+2]) * (h-1) / 10000;
+                    coords[i].pressure = kind == MotionEvent.ACTION_UP ? 0 : 1;
+                    coords[i].size = 1;
+                }
+                if (last != null) last.recycle();
+                last = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, count,
+                        props, coords, 0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+                dispatch(last);
+                if (kind == MotionEvent.ACTION_UP) { last.recycle(); last = null; }
+            }
+        } finally { cancel(); }
+    }
+
+    private static void run(boolean touchscreen) throws Exception {
         windows = Class.forName("android.view.WindowManagerGlobal")
                 .getMethod("getWindowManagerService").invoke(null);
         locked = Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked");
@@ -35,6 +107,7 @@ public final class KeySink {
         catch (ClassNotFoundException older) { manager = Class.forName("android.hardware.input.InputManager"); }
         input = manager.getMethod("getInstance").invoke(null);
         inject = manager.getMethod("injectInputEvent", InputEvent.class, int.class);
+        if (touchscreen) { touch(); return; }
         if (!locked()) return;
         System.out.println("ready");
         int key;
@@ -44,7 +117,8 @@ public final class KeySink {
             long now = SystemClock.uptimeMillis();
             for (KeyEvent event : keys) {
                 KeyEvent fresh = new KeyEvent(now, now, event.getAction(), event.getKeyCode(), 0,
-                        event.getMetaState(), KeyCharacterMap.VIRTUAL_KEYBOARD, 0);
+                        event.getMetaState(), KeyCharacterMap.VIRTUAL_KEYBOARD, event.getScanCode(), KeyEvent.FLAG_FROM_SYSTEM,
+                        android.view.InputDevice.SOURCE_KEYBOARD);
                 if (!Boolean.TRUE.equals(inject.invoke(input, fresh, 2))) return;
             }
             System.out.println("ok");
@@ -60,7 +134,8 @@ public final class KeySink {
                         .getMethod("setDisplayPower", int.class, boolean.class);
                 if (Boolean.TRUE.equals(power.invoke(null, 0, args[0].equals("screen.on"))))
                     System.out.println("display-ok");
-            } else if (args.length == 0) run();
+            } else if (args.length == 0) run(false);
+            else if (args.length == 1 && args[0].equals("touch")) run(true);
         } catch (Exception unavailable) {
             // OEM restrictions, injection errors and disconnects all close the session.
         }

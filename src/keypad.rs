@@ -26,21 +26,34 @@ fn session(
         .ok()?;
     let result = (|| {
         let mut output = BufReader::new(child.stdout.take()?);
-        let mut reply = |key: &str| {
+        let mut reply = || {
             let mut line = String::new();
             output.read_line(&mut line).ok()?;
-            serde_json::from_str::<serde_json::Value>(&line).ok()?[key]
-                .as_bool()
-                .filter(|v| *v)
+            serde_json::from_str::<serde_json::Value>(&line).ok()
         };
-        reply("ready")?;
+        let mut status = reply()?;
+        if status["warning"] == true {
+            ack.send(3).ok()?;
+            if input.recv_timeout(Duration::from_secs(45)).ok()? != 0
+                || closed.load(Ordering::Acquire)
+            {
+                return None;
+            }
+            child.stdin.as_mut()?.write_all(b"!").ok()?;
+            status = reply()?;
+        }
+        if status["ready"] != true {
+            return None;
+        }
         ack.send(0).ok()?;
         while let Ok(key) = input.recv_timeout(Duration::from_secs(45)) {
             if closed.load(Ordering::Acquire) {
                 break;
             }
             child.stdin.as_mut()?.write_all(&[key]).ok()?;
-            reply("sent")?;
+            if reply()?["sent"] != true {
+                return None;
+            }
             ack.send(match key {
                 8 => -1,
                 13 => 2,
@@ -108,6 +121,14 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
     grid.set_sensitive(false);
     body.append(&grid);
     let (send, input) = mpsc::sync_channel(32);
+    let approve = gtk::Button::with_label("Continue on this trusted network");
+    approve.set_visible(false);
+    let approval = send.clone();
+    approve.connect_clicked(move |button| {
+        button.set_visible(false);
+        let _ = approval.try_send(0);
+    });
+    body.append(&approve);
     let (ack, replies) = mpsc::channel();
     let closed = Arc::new(AtomicBool::new(false));
     let id = id.to_owned();
@@ -183,8 +204,12 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
             return glib::ControlFlow::Break;
         };
         match replies.try_recv() {
+            Ok(3) => {
+                hint.set_text("ADB encryption is unverified. Anyone monitoring this network may see your PIN or password. USB or verified Wireless debugging is safer.");
+                approve.set_visible(true);
+            }
             Ok(0) => {
-                hint.set_text("Type a password or tap a PIN. Each key sends immediately.");
+                hint.set_text("Wake the device and open its PIN prompt first. Dots show keys sent, not whether Android accepted them.");
                 grid.set_sensitive(true);
             }
             Ok(2) => {
@@ -197,8 +222,8 @@ fn open(parent: &gtk::Window, id: &str, name: &str) {
             }
             Err(mpsc::TryRecvError::Disconnected) => {
                 grid.set_sensitive(false);
-                dots.set_text("");
-                hint.set_text("Input ended. Check the tablet lock screen and mirror over USB or encrypted Wireless debugging.");
+                approve.set_visible(false);
+                hint.set_text("Input ended. Check the lock screen and ADB connection.");
                 return glib::ControlFlow::Break;
             }
             _ => {}

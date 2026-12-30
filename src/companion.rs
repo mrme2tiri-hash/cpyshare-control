@@ -319,6 +319,9 @@ pub fn request(id: &str, binding: &str, raw: &str) -> io::Result<Value> {
             && let Ok(info) = live(&device.id, "status")
         {
             result["liveVideo"] = info["liveVideo"].clone();
+            if info["screen"].is_boolean() {
+                result["screen"] = info["screen"].clone();
+            }
             if info["stay"].is_boolean() {
                 result["stay"] = info["stay"].clone();
             }
@@ -400,14 +403,14 @@ fn apply(device: &profiles::DeviceProfile, raw: &str) -> io::Result<Value> {
     let screen = enabled(device, "DEVICE_SCREEN_ON");
 
     if let Some((key, value)) = preference(command) {
-        if (!external.video() || device.settings.contains_key(key))
-            && enabled(device, key) == command.ends_with(".on")
-        {
-            return status(id);
-        }
         if key == "DEVICE_SCREEN_ON" && running && video {
             live(id, command)?;
             profiles::update_device_settings(id, &[(key, value)])?;
+            return status(id);
+        }
+        if (!external.video() || device.settings.contains_key(key))
+            && enabled(device, key) == command.ends_with(".on")
+        {
             return status(id);
         }
         let relaunch = running
