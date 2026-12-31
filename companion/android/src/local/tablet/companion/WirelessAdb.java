@@ -104,6 +104,38 @@ final class WirelessAdb {
         } catch (GeneralSecurityException error) { throw new CertificateException(error); }
     }
 
+    enum Failure {
+        CHANGED("device key changed", "Device identity changed. Verify the device and address before pairing again."),
+        REJECTED("client certificate rejected", "Check that cpyshare is still listed in Wireless debugging on the device."),
+        CERTIFICATE("certificate verification failed", "Could not verify the device certificate. Check the device identity."),
+        INTERRUPTED("handshake interrupted", "Wireless debugging interrupted. Retry the connection."),
+        OTHER("TLS handshake failed", "Secure connection failed. Check the Wireless debugging port and retry.");
+
+        final String label, message;
+        Failure(String label, String message) { this.label = label; this.message = message; }
+    }
+
+    static final class ChangedKey extends CertificateException {}
+
+    // Do not log provider messages: they may contain addresses or certificate data.
+    static Failure classify(Throwable error) {
+        Failure result = Failure.OTHER;
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ChangedKey) return Failure.CHANGED;
+            if (cause instanceof CertificateException || cause instanceof SSLPeerUnverifiedException)
+                return Failure.CERTIFICATE;
+            String message = String.valueOf(cause.getMessage()).toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("alert bad certificate") || message.contains("alert unknown ca")
+                    || message.contains("alert certificate required") || message.contains("alert access denied"))
+                return Failure.REJECTED;
+            if (cause instanceof EOFException || cause instanceof SocketTimeoutException
+                    || message.contains("connection reset") || message.contains("unexpected eof")
+                    || message.contains("connection closed by peer") || message.contains("peer closed connection"))
+                result = Failure.INTERRUPTED;
+        }
+        return result;
+    }
+
     private static SSLSocket tls(Context c, Socket socket, boolean pairing, String expected) throws Exception {
         socket.setSoTimeout(12000);
         socket.setTcpNoDelay(true);
@@ -115,8 +147,11 @@ final class WirelessAdb {
                 throw new CertificateException("Client only");
             }
             public void checkServerTrusted(X509Certificate[] chain, String type) throws CertificateException {
-                if (chain == null || chain.length == 0 || (!pairing && !expected.isEmpty()
-                        && !expected.equals(pin(chain[0])))) throw new CertificateException("Pair again");
+                if (chain == null || chain.length == 0) throw new CertificateException("Missing certificate");
+                if (!pairing && !expected.isEmpty() && !expected.equals(pin(chain[0]))) {
+                    AppLog.event(c, "Wireless ADB · device key changed · blocked");
+                    throw new ChangedKey();
+                }
             }
         };
         SSLContext context = pairing ? SSLContext.getInstance("TLSv1.3", Conscrypt.newProvider())
@@ -144,16 +179,26 @@ final class WirelessAdb {
     static Socket upgrade(Context c, Socket socket) throws Exception {
         String address = socket.getInetAddress().getHostAddress();
         String expected = peers(c).getString(address, null);
+        AppLog.event(c, "Wireless ADB · " + (expected == null ? "no pairing record"
+                : expected.isEmpty() ? "paired · awaiting first connection" : "saved device key loaded"));
         if (expected == null) throw new IOException("Pair first");
         socket.setSoTimeout(12000);
         negotiate(socket);
-        SSLSocket tls = tls(c, socket, false, expected);
+        SSLSocket tls;
+        try {
+            tls = tls(c, socket, false, expected);
+        } catch (IOException failure) {
+            AppLog.event(c, "Wireless ADB · " + classify(failure).label);
+            throw failure;
+        }
+        AppLog.event(c, expected.isEmpty() ? "Wireless ADB · TLS established" : "Wireless ADB · saved device key verified");
         byte[] command = new byte[4];
         new DataInputStream(tls.getInputStream()).readFully(command);
         if (!Arrays.equals(command, new byte[]{'C','N','X','N'})) throw new IOException("ADB authorization failed");
         if (expected.isEmpty()) {
             String actual = pin((X509Certificate)tls.getSession().getPeerCertificates()[0]);
             peers(c).edit().putString(address, actual).apply();
+            AppLog.event(c, "Wireless ADB · device key saved");
         }
         return new LocalAdb.Transport(tls, command);
     }

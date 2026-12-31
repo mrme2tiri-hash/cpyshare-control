@@ -102,6 +102,16 @@ final class DirectVideo {
     private AdbConnection connectVideo(String host, int port, boolean wireless) throws Exception {
         try {
             return LocalAdb.connect(app, host, socket, port, wireless);
+        } catch (javax.net.ssl.SSLHandshakeException failed) {
+            if (closed || !wireless || WirelessAdb.classify(failed) != WirelessAdb.Failure.INTERRUPTED
+                    || !WirelessAdb.pinned(app, host)) throw failed;
+            disconnect();
+            Thread.sleep(700);
+            if (closed) throw failed;
+            socket = new Socket();
+            if (closed) throw failed;
+            AppLog.event(app, "Direct video · retry interrupted TLS with saved identity");
+            return LocalAdb.connect(app, host, socket, port, true);
         } catch (ConnectException | java.net.SocketTimeoutException failed) {
             if (!wireless || closed || socket.isConnected()) throw failed;
             int refreshed = SharingDevices.refresh(app, host, port);

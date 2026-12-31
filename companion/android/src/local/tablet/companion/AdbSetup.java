@@ -348,7 +348,8 @@ final class AdbSetup {
     }
 
     static String failureMessage(Throwable error, boolean secure) {
-        if (error instanceof javax.net.ssl.SSLException || "ADB authorization failed".equals(error.getMessage())
+        if (secure && error instanceof javax.net.ssl.SSLException) return WirelessAdb.classify(error).message;
+        if ("ADB authorization failed".equals(error.getMessage())
                 || "Authorization needed".equals(error.getMessage()))
             return secure ? "ADB authorization failed. Verify the sharing device and pair again."
                     : "ADB authorization failed. Unlock the sharing device and approve the connection.";

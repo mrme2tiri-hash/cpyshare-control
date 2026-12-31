@@ -24,6 +24,28 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
+    @Test public void wirelessIdentitySurvivesReload() throws Exception {
+        Context c = RuntimeEnvironment.getApplication();
+        byte[] first = LocalAdb.identity(c).getAdbPublicKeyPayload();
+        assertArrayEquals(first, LocalAdb.identity(c).getAdbPublicKeyPayload());
+        String host = "192.168.8.180";
+        c.getSharedPreferences("wirelessAdb", 0).edit().putString(host, "test-pin").commit();
+        assertTrue(WirelessAdb.pinned(c, host));
+        assertTrue(WirelessAdb.paired(c, host));
+    }
+
+    @Test public void tlsFailuresDoNotAllSuggestRepairing() {
+        javax.net.ssl.SSLHandshakeException error = new javax.net.ssl.SSLHandshakeException("connection reset");
+        assertEquals(WirelessAdb.Failure.INTERRUPTED, WirelessAdb.classify(error));
+        assertFalse(AdbSetup.failureMessage(error,true).contains("pair again"));
+        error.initCause(new WirelessAdb.ChangedKey());
+        assertEquals(WirelessAdb.Failure.CHANGED, WirelessAdb.classify(error));
+        assertTrue(AdbSetup.failureMessage(error,true).contains("identity changed"));
+        assertEquals(WirelessAdb.Failure.REJECTED, WirelessAdb.classify(
+                new javax.net.ssl.SSLHandshakeException("TLSV1_ALERT_UNKNOWN_CA: alert unknown ca")));
+        assertEquals(WirelessAdb.Failure.CERTIFICATE, WirelessAdb.classify(new java.security.cert.CertificateException()));
+        assertEquals(WirelessAdb.Failure.OTHER, WirelessAdb.classify(new javax.net.ssl.SSLHandshakeException("unknown")));
+    }
     @Test public void syncBatchesPreserveFileAndPacketLimits() throws Exception {
         byte[] file = new byte[733930];
         new java.util.Random(80).nextBytes(file);

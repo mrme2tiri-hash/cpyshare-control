@@ -24,13 +24,22 @@ final class LocalAdb {
         return ip;
     }
 
+    private static boolean reportedIdentity;
+
     static synchronized AdbCrypto identity(Context c) throws Exception {
         File priv = new File(c.getNoBackupFilesDir(), "tv-adb.key");
         File pub = new File(c.getNoBackupFilesDir(), "tv-adb.pub");
         AdbBase64 encoder = bytes -> Base64.encodeToString(bytes, Base64.NO_WRAP);
-        if (priv.exists() && pub.exists()) return AdbCrypto.loadAdbKeyPair(encoder, priv, pub);
+        if (priv.exists() && pub.exists()) {
+            AdbCrypto saved = AdbCrypto.loadAdbKeyPair(encoder, priv, pub);
+            if (!reportedIdentity) AppLog.event(c, "ADB client identity loaded from storage");
+            reportedIdentity = true;
+            return saved;
+        }
         AdbCrypto key = AdbCrypto.generateAdbKeyPair(encoder);
         key.saveAdbKeyPair(priv, pub);
+        AppLog.event(c, "ADB client identity generated");
+        reportedIdentity = true;
         return key;
     }
 
