@@ -98,21 +98,53 @@ public final class KeySink {
         } finally { cancel(); }
     }
 
-    // WAKEUP is idempotent, unlike POWER. Never swipe through an unlocked app.
+    // DisplayInfo alone can lag the power service, especially during doze.
+    private static Boolean interactive() {
+        try {
+            Object binder = Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class).invoke(null, "power");
+            Object power = Class.forName("android.os.IPowerManager$Stub")
+                    .getMethod("asInterface", android.os.IBinder.class).invoke(null, binder);
+            return (Boolean)Class.forName("android.os.IPowerManager")
+                    .getMethod("isInteractive").invoke(power);
+        } catch (Exception unavailable) { return null; }
+    }
+
+    private static int displayState(Object display) {
+        try { return display.getClass().getField("state").getInt(display); }
+        catch (ReflectiveOperationException ignored) { return android.view.Display.STATE_UNKNOWN; }
+    }
+
     private static boolean preparePrompt() throws Exception {
         if (!locked()) return false;
         Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object manager = displays.getMethod("getInstance").invoke(null);
         Method read = displays.getMethod("getDisplayInfo", int.class);
         Object display = read.invoke(manager, 0);
-        int state = android.view.Display.STATE_UNKNOWN;
-        try { state = display.getClass().getField("state").getInt(display); }
-        catch (ReflectiveOperationException ignored) { /* Wake is safe even if already on. */ }
-        if (state != android.view.Display.STATE_ON) {
+        Boolean awake = interactive();
+        if (Boolean.FALSE.equals(awake) || displayState(display) != android.view.Display.STATE_ON) {
             if (!locked()) return false;
-            dispatch(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP));
-            dispatch(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP));
-            SystemClock.sleep(600);
+            // Only toggle power when the device is still asleep. A second press
+            // during a wake transition can put the screen back to sleep.
+            int key = Boolean.FALSE.equals(awake) && Boolean.FALSE.equals(interactive())
+                    ? KeyEvent.KEYCODE_POWER : KeyEvent.KEYCODE_WAKEUP;
+            long downTime = SystemClock.uptimeMillis();
+            dispatch(new KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, key, 0));
+            SystemClock.sleep(65);
+            dispatch(new KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, key, 0));
+            long deadline = SystemClock.uptimeMillis() + 2500;
+            do {
+                SystemClock.sleep(80);
+                if (!locked()) return false;
+                display = read.invoke(manager, 0);
+                awake = interactive();
+                int state = displayState(display);
+                if (!Boolean.FALSE.equals(awake) && (state == android.view.Display.STATE_ON
+                        || state == android.view.Display.STATE_UNKNOWN)) break;
+                if (SystemClock.uptimeMillis() >= deadline) throw new IllegalStateException("Wake timed out");
+            } while (true);
+            // Allow the keyguard animation to finish before sending touch events.
+            SystemClock.sleep(450);
             display = read.invoke(manager, 0);
         }
         if (!locked()) return false;

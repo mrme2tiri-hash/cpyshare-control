@@ -20,6 +20,31 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void onlyManualPipReturnsToControlsOnce() throws Exception {
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity activity = controller.get();
+            android.content.res.Configuration config = activity.getResources().getConfiguration();
+            org.robolectric.shadows.ShadowActivity shadow = org.robolectric.Shadows.shadowOf(activity);
+            activity.onPictureInPictureModeChanged(true, config);
+            assertNull(shadow.getNextStartedActivity());
+            activity.onPictureInPictureModeChanged(false, config);
+            java.lang.reflect.Field pending = VideoActivity.class.getDeclaredField("returnToControls");
+            pending.setAccessible(true);
+            pending.setBoolean(activity, true);
+            activity.onPictureInPictureModeChanged(true, config);
+            Intent controls = shadow.getNextStartedActivity();
+            assertNotNull(controls);
+            assertEquals(MainActivity.class.getName(), controls.getComponent().getClassName());
+            assertTrue(controls.getBooleanExtra("pcControls", false));
+            assertTrue((controls.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK) != 0);
+            activity.onPictureInPictureModeChanged(true, config);
+            assertNull(shadow.getNextStartedActivity());
+        }
+    }
     @Test public void pipHoldDoesNotSendRemoteInput() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
                 .putExtra("tvAddress", "127.0.0.1");

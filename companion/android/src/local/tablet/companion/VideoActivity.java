@@ -12,7 +12,7 @@ import android.widget.Toast;
 /** Separate task so returning to audio controls doesn't replace the viewer. */
 public final class VideoActivity extends Activity {
     private FullPreview preview;
-    private boolean pip;
+    private boolean pip, returnToControls;
     private final Runnable stop = () -> { if (!isFinishing() && !isDestroyed()) finishAndRemoveTask(); };
 
     @Override public void onCreate(Bundle state) {
@@ -58,9 +58,12 @@ public final class VideoActivity extends Activity {
 
     void enterPreview(boolean manual) {
         if (preview == null || !pip || isFinishing() || isInPictureInPictureMode()) return;
+        if (returnToControls) return;
+        returnToControls = manual;
         preview.background(true);
         try { if (enterPictureInPictureMode(new PictureInPictureParams.Builder().build())) return; }
         catch (RuntimeException ignored) { /* Notification still returns to the viewer. */ }
+        returnToControls = false;
         if (manual) {
             preview.background(false);
             Toast.makeText(this, "Allow picture-in-picture in Android settings.", Toast.LENGTH_SHORT).show();
@@ -80,6 +83,15 @@ public final class VideoActivity extends Activity {
     @Override public void onPictureInPictureModeChanged(boolean small, Configuration config) {
         super.onPictureInPictureModeChanged(small, config);
         if (preview != null) preview.background(small || !hasWindowFocus());
+        boolean restore = small && returnToControls;
+        returnToControls = false;
+        if (restore && !isFinishing()) {
+            // The viewer has a separate task. Manual PiP should reveal the
+            // controls task, whereas Home must leave the launcher visible.
+            startActivity(new Intent(this, MainActivity.class)
+                    .putExtra("pcControls", true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
