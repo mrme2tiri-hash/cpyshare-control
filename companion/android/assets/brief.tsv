@@ -34,3 +34,9 @@ periodicSync	Checks for sustained extra delay during stable playback. It may bri
 mediaTcp	Read artwork and playback progress from the source and send media commands over ADB. Reconnect after changing this setting.
 audioTcp	Direct TCP uses ADB to start a dedicated encrypted TCP audio connection. It may improve stability and reduce delay. Choose Via ADB to stream through ADB itself.
 adbFallback	Automatically streams audio through ADB if Direct TCP fails. Off by default.
+advanced	Control another Android device directly over ADB. No PC needed.
+screenview	Scan or paste the sender’s screen invite for a view-only connection without ADB.
+screenshare	Show your screen to one trusted viewer. Android asks what to share.
+pcdashboard	Pair with Linux to manage PC mirroring sessions. Direct viewing and sharing work without pairing.
+videomode	Choose Latency for quick responses, Adaptive for changing networks or Quality for detail.
+linuxview	Paste a screen invite from Android. No ADB profile or pairing is required.

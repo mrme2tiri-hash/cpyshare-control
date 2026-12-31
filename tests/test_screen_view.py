@@ -92,16 +92,17 @@ class VideoTests(unittest.TestCase):
                         with c.screen_connection(invite) as stream:
                             self.assertEqual(len(list(c.screen_frames(stream, lambda: "2"))), 2)
                     else:
-                        with self.assertRaises(ValueError), c.screen_connection(invite):
+                        with self.assertRaises(OSError), c.screen_connection(invite):
                             self.fail()
                 thread.join(5)
                 self.assertEqual(received, [b"cpy1 " + b"a"*32 + b"\n", b"\x08"] if valid else [b""])
 
     def test_explicit_stop_is_not_a_player_failure(self):
         from unittest.mock import MagicMock
-        stream = Reader(b"cpv1")
+        stream = Reader(b"cpv1" + dimension(720, 1280) + CONFIG + FRAME)
         proc = MagicMock()
         proc.poll.return_value = None
+        stream.settimeout = MagicMock()
         proc.returncode = 123  # ffplay handles SIGTERM with a nonzero exit.
         with patch.object(c.shutil, "which", return_value="ffplay"), \
                 patch.object(c, "screen_connection", return_value=stream), \
@@ -114,3 +115,18 @@ class VideoTests(unittest.TestCase):
                 control.flush()
                 self.assertEqual(c.view_screen(source), 0)
                 proc.terminate.assert_called_once()
+
+    def test_monitor_fit(self):
+        for w, h in ((576, 1280), (1280, 576)):
+            x, y = c.screen_size(w, h, "1366x768")
+            self.assertLessEqual(x, 1162)
+            self.assertLessEqual(y, 653)
+            self.assertAlmostEqual(x / y, w / h, delta=.01)
+
+    def test_screen_uses_system_routes(self):
+        with patch.object(c, "run", side_effect=AssertionError("unexpected network probe")):
+            for host in ("192.168.8.180", "100.113.185.123"):
+                value = f"cpy1/{host}/12345/" + "a"*64 + "/" + "b"*32
+                self.assertEqual(c.parse_invite(value, screen=True)[0], (host, 12345))
+            with self.assertRaises(ValueError):
+                c.parse_invite(value.replace(host, "127.0.0.1"), screen=True)

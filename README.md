@@ -177,7 +177,7 @@ Install FFmpeg with the `ffplay` command and H.264 support. On Android, open **M
 
 On the Linux welcome screen or Mirroring page, expand **View without ADB**, paste the one-time invite and click **View screen**. Press **F** for fullscreen or **Q** to exit. You can also use **Stop viewing** in cpyshare.
 
-Switch between **Latency** (4 Mbps), **Adaptive** (1–8 Mbps) and **Quality** (8 Mbps) during viewing. The sender’s encoder may limit live changes. This connection carries video only. Use audio streaming separately for sound. Remote control still requires an authorized ADB connection.
+Switch between **Latency** (4 Mbps), **Adaptive** (1–8 Mbps) and **Quality** (8 Mbps) during viewing. The window fits the source aspect ratio within 85% of the current monitor. Rotation reopens the local player without consuming another invite. The sender’s encoder may limit live changes. This connection carries video only. Use audio streaming separately for sound. Remote control still requires an authorized ADB connection.
 
 ## Audio streaming, device names and pairing duration
 

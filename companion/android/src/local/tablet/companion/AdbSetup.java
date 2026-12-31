@@ -65,7 +65,10 @@ final class AdbSetup {
         action("Test connection", v -> testConnection());
         VideoPicker presets = video ? new VideoPicker(a, VideoMode.saved(prefs, prefix), null) : null;
         if (video) {
-            label(form, "Video mode");
+            LinearLayout heading = new LinearLayout(a);
+            form.addView(heading);
+            label(heading, "Video mode").setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            Help.question(a, heading, "videomode", new Palette(a, Palette.dark(a)).accent);
             form.addView(presets);
             host.addTextChangedListener(new TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -124,7 +127,7 @@ final class AdbSetup {
             status.setText(discoveredPort < 0 ? "Advertised legacy port. Verify before connecting." : "Port 5555 is reachable. Test connection to verify ADB authorization.");
         }
         AlertDialog.Builder builder = new AppDialog(a)
-                .setTitle(local ? "ADB on this sharing device" : video ? "Direct video" : "Connect to sharing device")
+                .setTitle(local ? "ADB on this sharing device" : video ? "Advanced direct video" : "Connect to sharing device")
                 .setView(scroll).setNegativeButton("Close", null);
         builder.setPositiveButton(local ? "Save port" : video ? "Show preview" : "Listen", null);
         if (saved && !local) builder.setNeutralButton("Forget", null);

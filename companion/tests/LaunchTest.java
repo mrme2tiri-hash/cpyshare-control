@@ -160,7 +160,7 @@ public class LaunchTest {
             find(root, "Share").performClick();
             assertTrue(find(root, "Share").isSelected());
             assertNull(find(root, "View screen"));
-            assertNull(find(root, "Direct video · No PC needed"));
+            assertNull(find(root, "Advanced direct video"));
             assertEquals(Palette.Action.START.ink(Palette.dark(activity)),
                     ((TextView)find(root, "Start sharing")).getCurrentTextColor());
             assertNull(find(root, "Stop sharing"));
@@ -178,7 +178,7 @@ public class LaunchTest {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a = controller.get();
             View root = a.findViewById(android.R.id.content);
-            View direct = find(root, "Direct video · No PC needed");
+            View direct = find(root, "Advanced direct video");
             assertTrue(direct.isEnabled());
             direct.performClick();
             android.app.AlertDialog setup = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
@@ -416,7 +416,7 @@ public class LaunchTest {
 
     private static void checkScreen(MainActivity activity, String route, String theme) throws Exception {
         View root = activity.findViewById(android.R.id.content);
-        String status = route != null ? route + " link ready to pair" : "Screen mirroring can work without companion controls.";
+        String status = route != null ? route + " link ready to pair" : "Pair to manage mirroring sessions on Linux.";
         // SessionStore reads on a worker thread and posts its result to the UI.
         long deadline = System.nanoTime() + 2_000_000_000L;
         while (find(root, status) == null && System.nanoTime() < deadline) {
@@ -429,6 +429,8 @@ public class LaunchTest {
         assertTrue(find(root, "Backup and restore").isEnabled());
         assertNotNull(find(root, "Audio streaming"));
         assertNotNull(find(root, "Pairing required"));
+        assertNotNull(find(root, "PC dashboard"));
+        assertFalse(find(root, "Not paired").isEnabled());
         if (route == null) assertNull(find(root, "Pair"));
         else assertTrue(find(root, "Pair").isEnabled());
         ArrayList<View> warnings = new ArrayList<>();
@@ -609,6 +611,8 @@ public class LaunchTest {
             assertFalse(find(root, "Edit video settings").isEnabled());
             assertTrue(find(root, "Audio streaming").isEnabled());
             assertNotNull(find(root, "Pairing required"));
+            assertNotNull(find(root, "PC dashboard"));
+            assertFalse(find(root, "Not paired").isEnabled());
             assertNull(find(root, "Pair"));
             controller.newIntent(new Intent(c, MainActivity.class)
                     .putExtra("port", 40555).putExtra("fingerprint", "a".repeat(64)));
@@ -671,7 +675,7 @@ public class LaunchTest {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class, intent).setup()) {
             checkScreen(controller.get(), null, "Follow system");
             View root = controller.get().findViewById(android.R.id.content);
-            View summary = find(root, "Screen mirroring can work without companion controls.");
+            View summary = find(root, "Pair to manage mirroring sessions on Linux.");
             assertFalse(summary.isFocusable());
             for (String action : new String[]{"Audio streaming", "FAQ & Help"}) {
                 View button = find(root, action);

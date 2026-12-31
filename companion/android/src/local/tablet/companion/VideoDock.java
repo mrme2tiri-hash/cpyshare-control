@@ -41,6 +41,7 @@ final class VideoDock extends LinearLayout {
         title.setTextColor(c.ink);
         title.setTextSize(17);
         header.addView(title, new LayoutParams(0, -2, 1));
+        Help.question(owner, header, "videomode", c.accent);
         Button close = FullPreview.nav(owner, "×", c);
         close.setContentDescription("Close video settings");
         close.setOnClickListener(v -> expand(false));

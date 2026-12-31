@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import io
 import ipaddress
+import errno
 import json
 import math
 import os
@@ -297,6 +298,7 @@ def eligible(target):
 # the desktop bundle byte for byte. Only lease continuity uses signer identity.
 RELEASE_KEY = "422c3fd1a7bdac9240e03f8f65a475c7b14cf8d9b1f23b741056f7ab7c8fbab7"
 RELEASE_APKS = {
+    "88024c1a27492f352ad866a072ce11fb38a0325ada7fb00a4bd3aaf183b7f40c",
     "d44ff3a61c54cf3b31d91a9ad9481ab84d14527994317a0e6b71aa73a1ab7119",
     "0ca66d652a87f0ac792a52fe52201308101d43deded54aaff0dc267d37e3c5a2",
     "e8231d167c73762e247dbabba177193630597b752952b89b1d729011061714cb",
@@ -1827,13 +1829,15 @@ def control(action, device, selected="", minutes=0, *, from_android=False):
     return inspect(device)
 
 
-def parse_invite(value):
+def parse_invite(value, *, screen=False):
     match = re.fullmatch(r"cpy1/([0-9.]{7,15})/([1-9][0-9]{3,4})/([a-f0-9]{64})/([a-f0-9]{32})", value.strip())
     if not match:
         raise ValueError("Paste a complete cpyshare audio invite.")
     host, port, pin, secret = match.groups()
     address = ipaddress.IPv4Address(host)
-    if not private_address(address) or not 1024 <= int(port) <= 65535:
+    # Screen sharing follows the same address rules as the Android viewer.
+    allowed = any(address in net for net in (*LAN, SHARED)) if screen else private_address(address)
+    if not allowed or not 1024 <= int(port) <= 65535:
         raise ValueError("Use a private network address.")
     return (host, int(port)), pin, secret
 
@@ -1907,7 +1911,7 @@ def screen_frames(stream, mode):
 def screen_connection(value):
     if not value.startswith("cpyv/"):
         raise ValueError("Expected a screen invite")
-    endpoint, pin, secret = parse_invite("cpy1/" + value[5:])
+    endpoint, pin, secret = parse_invite("cpy1/" + value[5:], screen=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     # The invite pins the sender's one-time self-signed certificate.
@@ -1916,11 +1920,20 @@ def screen_connection(value):
     with socket.create_connection(endpoint, timeout=5) as raw, context.wrap_socket(raw) as stream:
         actual = hashlib.sha256(stream.getpeercert(binary_form=True)).hexdigest()
         if not hmac.compare_digest(actual, pin):
-            raise ValueError("Sender certificate mismatch")
+            raise ssl.SSLError("Sender certificate mismatch")
         stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         stream.sendall(f"cpy1 {secret}\n".encode("ascii"))
         stream.settimeout(10)
         yield stream
+
+
+def screen_size(width, height, bounds):
+    match = re.fullmatch(r"([0-9]{2,5})x([0-9]{2,5})", bounds)
+    if not match:
+        return width, height
+    w, h = map(int, match.groups())
+    scale = min(w * .85 / width, h * .85 / height)
+    return max(1, round(width * scale)), max(1, round(height * scale))
 
 
 def view_screen(commands):
@@ -1944,48 +1957,64 @@ def view_screen(commands):
     with screen_connection(invite) as stream:
         if done.is_set():
             return 0
-        proc = subprocess.Popen([player, "-hide_banner", "-loglevel", "error", "-autoexit",
-                                 "-window_title", "cpyshare · View only", "-an", "-sn",
-                                 "-f", "h264", "-probesize", "32", "-analyzeduration", "1",
-                                 "-threads", "1", "-flags", "low_delay", "-framedrop",
-                                 "-vf", "setpts=(RTCTIME-RTCSTART)/(TB*1000000)", "-i", "pipe:0"],
-                                stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        proc = None
+        dimensions = None
+        bounds = os.environ.get("CPYSHARE_VIEW_BOUNDS", "")
 
-        terminated = threading.Event()
+        def stop_player(child):
+            if child.poll() is None:
+                child.terminate()
+            try:
+                child.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+            with contextlib.suppress(OSError):
+                child.stdin.close()
 
         def monitor():
-            while not done.wait(.2) and proc.poll() is None:
-                pass
+            while not done.wait(.2):
+                current = proc
+                if current is not None and current.poll() is not None and current is proc:
+                    break
             with contextlib.suppress(OSError):
                 stream.shutdown(socket.SHUT_RDWR)
-            if proc.poll() is None:
-                terminated.set()
-                proc.terminate()
 
         watcher = threading.Thread(target=monitor, daemon=True)
         watcher.start()
         try:
-            for _, _, pts, packet in screen_frames(stream, lambda: mode):
-                stream.settimeout(None)  # Static screens may be silent indefinitely.
+            for w, h, pts, packet in screen_frames(stream, lambda: mode):
+                if done.is_set() or (proc and proc.poll() is not None):
+                    break
+                if dimensions != (w, h):
+                    # Only the local player changes on rotation. Keep the authenticated stream.
+                    if proc is not None:
+                        previous, proc = proc, None
+                        stop_player(previous)
+                    dimensions = w, h
+                    width, height = screen_size(w, h, bounds)
+                    proc = subprocess.Popen([player, "-hide_banner", "-loglevel", "error", "-autoexit",
+                                             "-window_title", "cpyshare · View only", "-an", "-sn",
+                                             "-x", str(width), "-y", str(height),
+                                             "-f", "h264", "-probesize", "32", "-analyzeduration", "1",
+                                             "-threads", "1", "-flags", "low_delay", "-framedrop",
+                                             "-vf", "setpts=(RTCTIME-RTCSTART)/(TB*1000000)", "-i", "pipe:0"],
+                                            stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                    stream.settimeout(None)
                 proc.stdin.write(packet)
                 if pts is not None:
-                    # Delimit the access unit even when no further frame arrives.
                     proc.stdin.write(b"\x00\x00\x00\x01\x09\xf0")
                 proc.stdin.flush()
         except OSError:
-            if not done.is_set() and proc.poll() is None:
+            if not done.is_set() and (proc is None or proc.poll() is None):
                 raise
         finally:
             done.set()
             watcher.join(1)
-            with contextlib.suppress(OSError):
-                proc.stdin.close()
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        return 3 if proc.returncode > 0 and not terminated.is_set() else 0
+            if proc is not None:
+                exit_code = proc.poll()
+                stop_player(proc)
+        return 3 if proc is not None and exit_code else 0
 
 
 def direct_audio(value):
@@ -2052,7 +2081,15 @@ if __name__ == "__main__":
         elif sys.argv[1:] == ["view-screen"]:
             try:
                 sys.exit(view_screen(io.TextIOWrapper(io.FileIO(0, "r", closefd=False), encoding="ascii")))
-            except (OSError, ValueError):
+            except ConnectionRefusedError:
+                sys.exit(5)
+            except ssl.SSLError:
+                sys.exit(6)
+            except TimeoutError:
+                sys.exit(7)
+            except OSError as error:
+                sys.exit(4 if error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.EACCES) else 1)
+            except ValueError:
                 sys.exit("Screen unavailable. Check your network and request a new invite.")
         elif sys.argv[1:] == ["direct-audio"]:
             try:

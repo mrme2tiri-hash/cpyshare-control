@@ -60,6 +60,18 @@ final class ScreenPanel {
         return t;
     }
 
+    private void heading(String caption, String topic) {
+        LinearLayout row = new LinearLayout(owner);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(owner);
+        title.setText(caption);
+        title.setTextSize(18);
+        title.setTextColor(palette.ink);
+        row.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Help.question(owner, row, topic, palette.accent);
+        body.addView(row);
+    }
+
     ScreenPanel(MainActivity owner, LinearLayout sender, LinearLayout viewer, LinearLayout receive,
                 Button viewTab, Button shareTab) {
         this.owner = owner;
@@ -71,7 +83,7 @@ final class ScreenPanel {
         shareTab.setOnClickListener(v -> select(true));
         palette = new Palette(owner, Palette.dark(owner));
         body = sender;
-        text("Screen sharing · No ADB needed", 18);
+        heading("Screen sharing", "screenshare");
         status = text("", 16);
         qr = new ImageView(owner);
         qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -95,7 +107,7 @@ final class ScreenPanel {
             } catch (RuntimeException unavailable) { toast("Screen capture is unavailable on this device."); }
         });
         body = receive;
-        text("View a shared screen", 18);
+        heading("View a shared screen", "screenview");
         text("Scan or paste an invite. No ADB needed.", 14);
         if (owner.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
             action("Scan screen QR", v -> {

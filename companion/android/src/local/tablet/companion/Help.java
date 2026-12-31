@@ -30,6 +30,7 @@ final class Help {
 
     static void question(Activity a, LinearLayout row, String key, int color) {
         Button b = new Button(a);
+        b.setTag(Help.class);
         b.setText("?");
         // Keep the 48 dp touch target, but draw a compact ring inside it.
         float density = a.getResources().getDisplayMetrics().density;

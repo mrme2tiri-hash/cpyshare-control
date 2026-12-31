@@ -11,7 +11,7 @@ Use the **same APK on both devices**. TVs open **Audio streaming → Share** by 
 
 Tap a QR code to enlarge it and temporarily raise brightness.
 
-For **Direct video** and **Listen → ADB capture** enter the device’s private IP address and current ADB connection port. Android handles routing. If Wireless debugging refuses a connection, check **IP address & port** on the target device. The connection port can change. Direct video retries up to three times after a network change interrupts the stream. For audio, enable **Restore interrupted playback** to reconnect.
+For **Advanced direct video** and **Listen → ADB capture** enter the device’s private IP address and current ADB connection port. Android handles routing. If Wireless debugging refuses a connection, check **IP address & port** on the target device. The connection port can change. Advanced direct video retries up to three times after a network change interrupts the stream. For audio, enable **Restore interrupted playback** to reconnect.
 
 Direct TCP audio needs a return connection from the source to the listener. If the tablet cannot route back, the log can show ADB authorization followed by a callback timeout. Test the saved device with **Test connection**, then start audio and export **FAQ & Help → Save log** to distinguish those stages.
 
@@ -25,11 +25,11 @@ Install the companion on both Android devices. Connect to the same trusted priva
 2. On the viewer, choose **View → Scan screen QR** or paste the sender’s invite and tap **View screen**. The private invite is for one viewer and expires after two minutes.
 3. On the sender, open the content you want to show. Stop from the sharing screen, the notification or Android’s capture indicator. Exiting the viewer ends the session too.
 
-This mode sends video only over encrypted TCP. It does not grant remote control or require pairing. Protected content can appear black. Android may end an existing MediaProjection capture when a new one starts. Use Direct video for remote control.
+This mode sends video only over encrypted TCP. It does not grant remote control or require pairing. Protected content can appear black. Android may end an existing MediaProjection capture when a new one starts. Use Advanced direct video for remote control.
 
-## Direct video
+## Advanced direct video
 
-On the viewing device, open **Mirroring controls → View → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
+On the viewing device, open **Mirroring controls → View → Advanced direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
 
 Choose **Adaptive** (default for new devices), **Latency** or **Quality** before connecting or tap the mode above the fullscreen controls to change it during playback. The app remembers your choice per device. On TV, hold OK to reveal controls. The panel shows actual video dimensions, displayed FPS and incoming H.264 bitrate. A still screen can produce very few frames.
 
@@ -39,13 +39,13 @@ For Wireless debugging, enter the device IP and use **Pair with code** as usual.
 
 Touch fullscreen video to control the device. **Unlock** appears when Android reports a locked screen. Unlock checks the lock and screen state, wakes a sleeping device and swipes up if still locked. Each key is sent immediately. Prefer encrypted Wireless debugging.
 
-On supported devices, tap the picture-in-picture icon or hold the top edge of the video for 1.5 seconds, then swipe down at least 80 dp. Release without swiping to cancel. Pressing Home still enters picture-in-picture. Return through the Direct video notification. **Exit** or **Stop video** closes only video. Android may restrict background activity or hide protected content.
+On supported devices, tap the picture-in-picture icon or hold the top edge of the video for 1.5 seconds, then swipe down at least 80 dp. Release without swiping to cancel. Pressing Home still enters picture-in-picture. Return through the Advanced direct video notification. **Exit** or **Stop video** closes only video. Android may restrict background activity or hide protected content.
 
 ### Android TV and Fire TV remotes
 
-In Direct video, use the arrows to move and OK to select on the mirrored device. Press Back to go back there. Play and Pause work when the TV passes those keys to cpyshare.
+In Advanced direct video, use the arrows to move and OK to select on the mirrored device. Press Back to go back there. Play and Pause work when the TV passes those keys to cpyshare.
 
-Hold OK and release to open the control bar. Use left and right to focus a button and OK to activate it. Choose **Unlock** when available and use the arrows and OK on the keypad. Press Back to close the keypad or bar. Hold Back and release to exit Direct video.
+Hold OK and release to open the control bar. Use left and right to focus a button and OK to activate it. Choose **Unlock** when available and use the arrows and OK on the keypad. Press Back to close the keypad or bar. Hold Back and release to exit Advanced direct video.
 
 ## PC dashboard
 

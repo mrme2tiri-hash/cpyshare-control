@@ -338,15 +338,18 @@ public final class MainActivity extends Activity {
         LinearLayout receive = box(viewer, true);
         screens = new ScreenPanel(this, sender, viewer, receive, viewTab, shareTab);
         screens.select(bundle != null ? bundle.getBoolean("shareScreen") : getIntent().getBooleanExtra("shareScreen", false));
-        Button direct = button(viewer, "Direct video · No PC needed", v -> directVideo());
+        LinearLayout advanced = line(viewer);
+        advanced.setGravity(Gravity.CENTER_VERTICAL);
+        Button direct = half(advanced, "Advanced direct video", v -> directVideo());
+        Help.question(this, advanced, "advanced", accent);
         direct.setTextColor(ink);
         direct.setBackground(shape(soft, 24));
 
         LinearLayout header = line(viewer);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        transport = label(header, "PAIRING", 14, accent, true);
+        transport = label(header, "PC dashboard", 17, accent, true);
         transport.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
-        Help.question(this, header, "pair", accent);
+        Help.question(this, header, "pcdashboard", accent);
         picker = button(viewer, "", v -> pickDevice());
         picker.setVisibility(View.GONE);
         title = label(viewer, "", 20, ink, true);
@@ -707,7 +710,7 @@ public final class MainActivity extends Activity {
                     }
                     summary.setText(launch ? launchTransport + " link ready to pair"
                             : updated ? "Companion updated. Pair again to restore controls."
-                            : "Screen mirroring can work without companion controls.");
+                            : "Pair to manage mirroring sessions on Linux.");
                 }
                 render();
             });
@@ -925,14 +928,17 @@ public final class MainActivity extends Activity {
         code.setEnabled(!busy && port != 0);
         pair.setText(busy && port != 0 ? "Pairing…" : "Pair");
         boolean dashboard = paired && state != null && state.optJSONArray("devices") != null;
-        picker.setText(dashboard ? state.optString("name") + "   ▾" : "PC dashboard");
-        picker.setEnabled(dashboard && online && !busy);
-        picker.setAlpha(picker.isEnabled() ? 1f : .5f);
-        picker.setVisibility(dashboard || !interactive ? View.VISIBLE : View.GONE);
-        appearance.setEnabled(!busy);
         String route = paired && state != null ? state.optString("transport") : launchTransport;
-        transport.setText(!paired ? (port != 0 ? launchTransport : busy ? "Checking…" : "Not paired") : online && state != null
-                ? "cpyshare control  ·  " + route : offline ? "Controls offline" : "Reconnecting…");
+        String device = state == null ? "" : state.optString("name");
+        picker.setText(!paired ? (busy ? "Checking…" : "Not paired")
+                : offline ? "Controls offline" : !online ? "Reconnecting…"
+                : (device.isEmpty() ? "Paired" : device) + (dashboard ? "   ▾" : ""));
+        picker.setEnabled(dashboard && online && !busy);
+        picker.setAlpha(picker.isEnabled() ? 1f : .75f);
+        picker.setVisibility(View.VISIBLE);
+        appearance.setEnabled(!busy);
+        transport.setText(paired && online && route != null && !route.isEmpty()
+                ? "PC dashboard  ·  " + route : "PC dashboard");
         boolean legacy = "Legacy 5555".equals(route);
         boolean warn = legacy || "Unverified Wi-Fi".equals(route);
         networkWarning.setVisibility(warn ? View.VISIBLE : View.GONE);
@@ -942,7 +948,7 @@ public final class MainActivity extends Activity {
                     + "Use only a secure network you control. Avoid public, shared or someone else’s Wi-Fi.");
         }
         if (state != null) {
-            if (otherDevice() && online) transport.setText("PC dashboard  ·  " + route);
+
             boolean live = interactive && state.optBoolean("liveVideo");
             pairedAudio.setVisibility(interactive && otherDevice() ? View.GONE : View.VISIBLE);
             power.setEnabled(live && !busy);
@@ -956,7 +962,7 @@ public final class MainActivity extends Activity {
             inputHint.setVisibility(usable ? View.GONE : View.VISIBLE);
             if (!usable) closeKeys();
             title.setText(state.optString("name"));
-            title.setVisibility(dashboard || title.length() == 0 ? View.GONE : View.VISIBLE);
+            title.setVisibility(View.GONE);
             if (online) {
                 long expiry = state.optLong("leaseExpires") * 1000L;
                 summary.setText(state.optString("status") + (expiry == 0 ? "" : expiry == 253402300799000L ? "\nPaired until revoked" : "\nPaired until "
