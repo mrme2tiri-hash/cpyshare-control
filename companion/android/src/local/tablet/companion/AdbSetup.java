@@ -63,6 +63,32 @@ final class AdbSetup {
         qr = local ? null : action("Pair with QR code", v -> qrPairing());
         port = input(form, "Connection port", InputType.TYPE_CLASS_NUMBER);
         action("Test connection", v -> testConnection());
+        RadioGroup presets = new RadioGroup(a);
+        RadioButton latency = option(presets, "Latency");
+        RadioButton quality = option(presets, "Quality");
+        if (video) {
+            label(form, "Video preset");
+            presets.setOrientation(LinearLayout.HORIZONTAL);
+            for (RadioButton button : new RadioButton[]{latency, quality})
+                button.setLayoutParams(new RadioGroup.LayoutParams(0, -2, 1));
+            form.addView(presets);
+            TextView detail = new TextView(a);
+            form.addView(detail);
+            presets.setOnCheckedChangeListener((g, id) ->
+                    detail.setText(DirectVideo.presetDetails(id == quality.getId())));
+            presets.check(prefs.getBoolean(prefix + "VideoQuality", false)
+                    ? quality.getId() : latency.getId());
+            host.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                public void afterTextChanged(Editable s) {
+                    String ip = s.toString().trim();
+                    try { LocalAdb.address(ip); } catch (IOException incomplete) { return; }
+                    presets.check(prefs.getBoolean(SharingDevices.key(ip) + "VideoQuality", false)
+                            ? quality.getId() : latency.getId());
+                }
+            });
+        }
         RadioGroup codecs = new RadioGroup(a);
         if (!local && !video) label(form, "Audio codec");
         RadioButton opus = option(codecs, "Opus · 192 kbps solo · 128 kbps dual");
@@ -139,6 +165,7 @@ final class AdbSetup {
             String dest = local ? prefix : SharingDevices.key(target);
             SharedPreferences.Editor edit = prefs.edit().putBoolean(dest + "Wireless", secure)
                     .putInt(dest + (secure ? "TlsPort" : "LegacyPort"), number);
+            if (video) edit.putBoolean(dest + "VideoQuality", quality.isChecked());
             if (!local) {
                 java.util.Set<String> addresses = SharingDevices.saved(prefs);
                 addresses.add(target);
@@ -147,7 +174,7 @@ final class AdbSetup {
             }
             edit.apply();
             dialog.dismiss();
-            if (!local && start != null) start.run((video ? new Intent() : new Intent(a, DirectAudioService.class).setAction("receive"))
+            if (!local && start != null) start.run((video ? new Intent().putExtra("videoQuality", quality.isChecked()) : new Intent(a, DirectAudioService.class).setAction("receive"))
                     .putExtra("tvAddress", target).putExtra("adbPort", number).putExtra("adbWireless", secure)
                     .putExtra("adbOpus", opus.isChecked()).putExtra("tvSpeakers", duplicate.isChecked()));
         });

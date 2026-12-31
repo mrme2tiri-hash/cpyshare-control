@@ -18,6 +18,16 @@ import java.util.concurrent.BlockingQueue;
 final class DirectVideo {
     private final Context app;
     private final Intent target;
+    private final boolean quality;
+
+    static String videoOptions(boolean quality) {
+        return quality ? "max_size=1280 max_fps=30 video_bit_rate=8000000"
+                : "max_size=800 max_fps=30 video_bit_rate=4000000";
+    }
+
+    static String presetDetails(boolean quality) {
+        return quality ? "1280 px · 30 FPS · 8 Mbps" : "800 px · 30 FPS · 4 Mbps";
+    }
     private volatile Socket socket = new Socket();
     private volatile boolean closed;
     private Thread worker;
@@ -48,13 +58,14 @@ final class DirectVideo {
     DirectVideo(Context app, Intent target) {
         this.app = app;
         this.target = target;
+        quality = target.getBooleanExtra("videoQuality", false);
     }
 
     void start(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) {
         if (closed || worker != null) { surface.release(); return; }
         worker = new Thread(() -> {
             String reason = "Video disconnected.";
-            AppLog.event(app, "Direct video requested");
+            AppLog.event(app, "Direct video requested · " + (quality ? "Quality" : "Latency") + " · " + presetDetails(quality));
             try {
                 for (int attempt = 0; !closed; attempt++) {
                     if (attempt > 0) {
@@ -144,7 +155,7 @@ final class DirectVideo {
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                    + " tunnel_forward=true audio=false video_codec=h264 max_size=1280 max_fps=30 video_bit_rate=4000000"
+                    + " tunnel_forward=true audio=false video_codec=h264 " + videoOptions(quality)
                     + " control=true clipboard_autosync=false send_device_meta=false send_dummy_byte=false"
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             String address = "localabstract:scrcpy_" + id;
@@ -186,6 +197,7 @@ final class DirectVideo {
     private void decode(DataInputStream data, Surface surface, MirrorPreview.Listener listener) throws Exception {
         MediaCodec codec = null;
         Thread drain = null;
+        byte[] bytes = new byte[0];
         try {
             while (!closed) {
                 long flags = data.readLong();
@@ -199,6 +211,19 @@ final class DirectVideo {
                     codec = MediaCodec.createDecoderByType("video/avc");
                     codec.configure(MediaFormat.createVideoFormat("video/avc", dim[0], dim[1]), surface, null, 0);
                     codec.start();
+                    if (!quality && android.os.Build.VERSION.SDK_INT >= 30) {
+                        try {
+                            if (codec.getCodecInfo().getCapabilitiesForType("video/avc")
+                                    .isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)) {
+                                android.os.Bundle params = new android.os.Bundle();
+                                params.putInt(MediaCodec.PARAMETER_KEY_LOW_LATENCY, 1);
+                                codec.setParameters(params);
+                                AppLog.event(app, "Direct video · low latency decoder enabled");
+                            }
+                        } catch (RuntimeException unsupported) {
+                            AppLog.event(app, "Direct video · standard decoder fallback");
+                        }
+                    }
                     MediaCodec decoder = codec;
                     drain = new Thread(() -> render(decoder), "direct-video-render");
                     drain.start();
@@ -207,14 +232,14 @@ final class DirectVideo {
                     continue;
                 }
                 if (codec == null || size < 1 || size > 8388608) throw new IOException("Invalid video packet");
-                byte[] bytes = new byte[size];
-                data.readFully(bytes);
+                if (bytes.length < size) bytes = new byte[Math.max(size, 65536)];
+                data.readFully(bytes, 0, size);
                 int index;
                 do {
                     if (closed || !drain.isAlive()) return;
                     index = codec.dequeueInputBuffer(20000);
                 } while (index < 0);
-                codec.getInputBuffer(index).put(bytes);
+                codec.getInputBuffer(index).put(bytes, 0, size);
                 boolean config = (flags & (1L << 62)) != 0;
                 codec.queueInputBuffer(index, 0, size, flags & ((1L << 61) - 1),
                         config ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0);
@@ -239,6 +264,16 @@ final class DirectVideo {
             while (!closed && !Thread.currentThread().isInterrupted()) {
                 int index = codec.dequeueOutputBuffer(info, 20000);
                 if (index >= 0) {
+                    // Skip stale decoded frames only. Keep all encoded references
+                    // and never wait for another frame on a static screen.
+                    if (!quality) {
+                        for (int skipped = 0; skipped < 4; skipped++) {
+                            int newer = codec.dequeueOutputBuffer(info, 0);
+                            if (newer < 0) break;
+                            codec.releaseOutputBuffer(index, false);
+                            index = newer;
+                        }
+                    }
                     codec.releaseOutputBuffer(index, true);
                     if (first) AppLog.event(app, "Direct video · first frame submitted");
                     first = false;

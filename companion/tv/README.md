@@ -21,6 +21,8 @@ If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterwar
 
 On the viewing device, open **Mirroring controls → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
 
+Choose **Latency** (default, 800 px, 4 Mbps) for responsive controls or **Quality** (1280 px, 8 Mbps) for finer detail. Both cap video at 30 FPS. The app remembers your choice per device when you tap **Show preview**. Close and reopen the preview to change presets. Audio settings are independent.
+
 For Wireless debugging, enter the device IP and use **Pair with code** as usual. Alternatively, choose **Pair with QR code** here or in Linux device settings. On the target, open **Wireless debugging → Pair device with QR code** and scan within two minutes. Use the six-digit method on networks that block local discovery, including most routed VPNs. The regular connection port is separate from the pairing port.
 
 Touch fullscreen video to control the device. **Unlock** appears when Android reports a locked screen. Unlock checks the lock and screen state, wakes a sleeping device and swipes up if still locked. Each key is sent immediately. Prefer encrypted Wireless debugging.

@@ -161,6 +161,13 @@ public class LaunchTest {
             assertTrue(setup.isShowing());
             assertEquals("Show preview", setup.getButton(-1).getText().toString());
             assertNull(find(setup.getWindow().getDecorView(), "Audio codec"));
+            View form = setup.getWindow().getDecorView();
+            assertTrue(((android.widget.RadioButton)find(form,"Latency")).isChecked());
+            assertNotNull(find(form, "800 px · 30 FPS · 4 Mbps"));
+            find(form,"Quality").performClick();
+            assertNotNull(find(form,"1280 px · 30 FPS · 8 Mbps"));
+            assertEquals("max_size=800 max_fps=30 video_bit_rate=4000000", DirectVideo.videoOptions(false));
+            assertEquals("max_size=1280 max_fps=30 video_bit_rate=8000000", DirectVideo.videoOptions(true));
             assertNotNull(find(setup.getWindow().getDecorView(), "Pair with code"));
             assertNotNull(find(setup.getWindow().getDecorView(), "Pair with QR code"));
             assertEquals("WIFI:T:ADB;S:studio-test;P:secret;;", AdbSetup.qrPayload("studio-test","secret"));
