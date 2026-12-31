@@ -24,6 +24,56 @@ import org.robolectric.shadow.api.Shadow;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35}, shadows = SpeakerServiceTest.Session.class)
 public class SpeakerServiceTest {
+    @Test public void partialTimingIsBoundedAndLocalToOneSource() throws Exception {
+        NowPlaying.Timeline first = new NowPlaying.Timeline();
+        NowPlaying.Timeline second = new NowPlaying.Timeline();
+        org.json.JSONObject value = new org.json.JSONObject().put("title", "Clip")
+                .put("app", "player").put("artist", "Artist").put("state", 2);
+        NowPlaying partial = NowPlaying.parse(value, null);
+        NowPlaying complete = NowPlaying.parse(value.put("duration", 90000).put("position", 12000), null);
+        first.merge(complete);
+        NowPlaying held = first.merge(partial);
+        assertEquals(90000, held.duration);
+        assertEquals(12000, held.position);
+        assertEquals(-1, second.merge(partial).duration);
+        android.os.SystemClock.sleep(6000);
+        held = first.merge(partial);
+        assertEquals(-1, held.position);
+        assertEquals(90000, held.duration);
+        android.os.SystemClock.sleep(25000);
+        assertEquals(-1, first.merge(partial).duration);
+        first.merge(complete);
+        value.remove("position");
+        value.remove("duration");
+        assertEquals(-1, first.merge(NowPlaying.parse(value.put("title", "Next"), null)).duration);
+        first.merge(complete);
+        assertEquals(-1, first.merge(NowPlaying.parse(value.put("title", "Clip").put("app", "other"), null)).duration);
+        first.merge(complete);
+        assertEquals(-1, first.merge(NowPlaying.parse(value.put("app", "player").put("duration", 5000), null)).position);
+    }
+
+    @Test public void switchingAndSeekingPublishSelectedTiming() throws Exception {
+        DirectAudioService owner = Robolectric.buildService(DirectAudioService.class).create().get();
+        DirectPlayer player = new DirectPlayer(owner);
+        DirectAudioService.Mix a = new DirectAudioService.Mix(), b = new DirectAudioService.Mix();
+        b.slot = 1;
+        org.json.JSONObject data = new org.json.JSONObject().put("state", 2).put("title", "Same title");
+        a.info = NowPlaying.parse(data.put("position", 23000).put("duration", 64000), null);
+        b.info = NowPlaying.parse(data.put("position", 4000).put("duration", 18000), null);
+        player.publish(a, false, b);
+        player.publish(b, false, a);
+        assertEquals(4000, Session.latest.state.getPosition());
+        assertEquals(18000, Session.latest.metadata.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        b.info = NowPlaying.parse(data.put("position", 9000), null);
+        player.publish(b, false, a);
+        assertEquals(9000, Session.latest.state.getPosition());
+        player.publish(a, false, b);
+        assertEquals(23000, Session.latest.state.getPosition());
+        assertEquals(64000, Session.latest.metadata.getLong(MediaMetadata.METADATA_KEY_DURATION));
+        player.release();
+        owner.onDestroy();
+    }
+
     // Robolectric has no system media service. Capture what the app registers
     // with Android and drive its real callbacks without starting the network.
     @Implements(MediaSession.class)

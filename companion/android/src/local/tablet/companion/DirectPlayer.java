@@ -71,6 +71,7 @@ final class DirectPlayer {
     private int switchIcon() { return serverIcon("switch", android.R.drawable.ic_menu_rotate); }
 
     void publish(DirectAudioService.Mix mix, boolean paused, DirectAudioService.Mix alternate) {
+        boolean switched = source != mix;
         source = mix;
         other = alternate;
         NowPlaying info = mix == null ? null : mix.info;
@@ -92,6 +93,25 @@ final class DirectPlayer {
                 .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, info.art);
         session.setMetadata(metadata.build());
 
+        publishState(paused);
+        if (switched && mix != null) AppLog.event(owner, "Media source=" + (mix.slot + 1)
+                + " · " + (info == null ? "awaiting timing" : info.timing()));
+    }
+
+    // Re-anchor Android's progress clock without rebuilding artwork or the notification.
+    void refreshTiming(boolean paused) {
+        if (released || source == null || source.info == null) return;
+        MediaMetadata published = session.getController().getMetadata();
+        if (source.info.duration > 0 && (published == null
+                || published.getLong(MediaMetadata.METADATA_KEY_DURATION) != source.info.duration)) {
+            AppLog.event(owner, "Refreshing missing or stale session duration");
+            publish(source, paused, other);
+        } else publishState(paused);
+    }
+
+    private void publishState(boolean paused) {
+        DirectAudioService.Mix mix = source;
+        NowPlaying info = mix == null ? null : mix.info;
         long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
         if (mix != null) actions |= PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SKIP_TO_NEXT;
@@ -174,7 +194,11 @@ final class DirectPlayer {
 
     String diagnostics() {
         PlaybackState state = session.getController().getPlaybackState();
-        return "session active=" + session.isActive() + " · state=" + (state == null ? -1 : state.getState())
+        MediaMetadata metadata = session.getController().getMetadata();
+        return "controller positionMs=" + (state == null ? -1 : state.getPosition())
+                + " durationMs=" + (metadata == null || !metadata.containsKey(MediaMetadata.METADATA_KEY_DURATION)
+                    ? -1 : metadata.getLong(MediaMetadata.METADATA_KEY_DURATION))
+                + " · session active=" + session.isActive() + " · state=" + (state == null ? -1 : state.getState())
                 + " · selected=" + (source == null ? 0 : source.slot + 1);
     }
 

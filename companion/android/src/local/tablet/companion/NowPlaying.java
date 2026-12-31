@@ -42,11 +42,15 @@ final class NowPlaying {
     }
 
     private NowPlaying(NowPlaying sample, String player, Bitmap icon, String prefix) {
+        this(sample, player, icon, prefix, sample.duration, sample.currentPosition());
+    }
+
+    private NowPlaying(NowPlaying sample, String player, Bitmap icon, String prefix, long length, long offset) {
         title = sample.title;
         artist = sample.artist;
         app = sample.app;
-        duration = sample.duration;
-        position = sample.currentPosition();
+        duration = length;
+        position = offset;
         state = sample.state;
         speed = sample.speed;
         artwork = sample.artwork;
@@ -56,6 +60,40 @@ final class NowPlaying {
         diagnostic = !artwork && icon != null
                 ? origin + " · App icon"
                 : prefix + sample.diagnostic;
+    }
+
+    // One instance per connected peer. A partial update must never extend its own grace period.
+    static final class Timeline {
+        private NowPlaying prior;
+        private long durationAt, positionAt;
+        private int reported = -1;
+
+        NowPlaying merge(NowPlaying sample) {
+            long now = SystemClock.elapsedRealtime();
+            long length = sample.duration, offset = sample.currentPosition();
+            boolean same = prior != null && !sample.title.isEmpty() && sample.title.equals(prior.title)
+                    && sample.app.equals(prior.app) && sample.artist.equals(prior.artist)
+                    && (length < 0 || prior.duration < 0 || length == prior.duration)
+                    && (prior.duration < 0 || offset <= prior.duration);
+            if (same) {
+                if (length < 0 && now - durationAt <= 30000) length = prior.duration;
+                if (offset < 0 && now - positionAt <= 5000 && sample.state != PlaybackState.STATE_STOPPED)
+                    offset = prior.currentPosition();
+            }
+            if (sample.duration > 0) durationAt = now;
+            if (sample.position >= 0) positionAt = now;
+            reported = (sample.duration > 0 ? 2 : 0) | (sample.position >= 0 ? 1 : 0);
+            prior = length == sample.duration && (sample.position >= 0 || offset < 0) ? sample
+                    : new NowPlaying(sample, "", null, "", length, offset);
+            return prior;
+        }
+
+        int reported() { return reported; }
+    }
+
+    String timing() {
+        return "positionMs=" + currentPosition() + " durationMs=" + duration + " speed=" + speed
+                + " ageMs=" + (SystemClock.elapsedRealtime() - sampled);
     }
 
     NowPlaying transport(String prefix) {
