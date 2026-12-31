@@ -177,8 +177,10 @@ final class LocalAdb {
 
     interface Player { void play(DataInputStream audio, AdbConnection adb) throws Exception; }
 
+    static int opusBitrate(boolean dual) { return dual ? 128000 : 192000; }
+
     static void listen(Context c, String host, Socket socket, int port, boolean wireless,
-                       boolean duplicate, boolean opus, Traffic traffic, TcpAudio relay, Player player) throws Exception {
+                       boolean duplicate, boolean opus, int opusBitrate, Traffic traffic, TcpAudio relay, Player player) throws Exception {
         if (wireless) port = SharingDevices.refresh(c, host, port);
         try (AdbConnection adb = connect(c, host, socket, port, wireless)) {
             if (wireless && host != null) c.getSharedPreferences("direct", Context.MODE_PRIVATE)
@@ -199,7 +201,7 @@ final class LocalAdb {
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
                     + " tunnel_forward=true video=false control=false " + audioOptions(duplicate)
-                    + (opus ? " audio_codec=opus audio_bit_rate=192000 send_device_meta=false send_stream_meta=false send_dummy_byte=false send_frame_meta=true"
+                    + (opus ? " audio_codec=opus audio_bit_rate=" + opusBitrate + " send_device_meta=false send_stream_meta=false send_dummy_byte=false send_frame_meta=true"
                             : " audio_codec=raw raw_stream=true")
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             boolean direct = false;

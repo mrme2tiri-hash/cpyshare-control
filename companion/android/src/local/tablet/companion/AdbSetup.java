@@ -65,7 +65,7 @@ final class AdbSetup {
         action("Test connection", v -> testConnection());
         RadioGroup codecs = new RadioGroup(a);
         if (!local) label(form, "Audio codec");
-        RadioButton opus = option(codecs, "Opus · 192 kbps · Recommended for Wi-Fi");
+        RadioButton opus = option(codecs, "Opus · 192 kbps solo · 128 kbps dual");
         option(codecs, "PCM · Lossless");
         codecs.check(opus.getId());
         if (!local) form.addView(codecs);

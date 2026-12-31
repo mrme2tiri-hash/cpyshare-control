@@ -186,6 +186,7 @@ public final class DirectAudioService extends Service {
         volatile boolean stopping;
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
         boolean remotePaused, interrupted, opus;
+        int opusBitrate;
         AdbMedia readerInfo;
         String captureAddress;
         final java.util.concurrent.atomic.AtomicBoolean decoding = new java.util.concurrent.atomic.AtomicBoolean();
@@ -613,6 +614,7 @@ public final class DirectAudioService extends Service {
             peer.mix.name = name.isEmpty() ? tv : name + " · " + tv;
         }
         peer.opus = tv != null && intent.getBooleanExtra("adbOpus", false);
+        peer.opusBitrate = LocalAdb.opusBitrate(slots[1 - index] != null);
         boolean duplicate = intent.getBooleanExtra("tvSpeakers", false);
         int minutes = additional ? 0 : intent.getIntExtra("minutes", 0);
         new Thread(() -> {
@@ -631,7 +633,7 @@ public final class DirectAudioService extends Service {
                         peer.connection = socket;
                         if (!stopped && !peer.closed)
                             LocalAdb.listen(this, tv, socket, intent.getIntExtra("adbPort", 5555),
-                                    intent.getBooleanExtra("adbWireless", false), duplicate, peer.opus, peer.traffic, relay, (input, adb) -> {
+                                    intent.getBooleanExtra("adbWireless", false), duplicate, peer.opus, peer.opusBitrate, peer.traffic, relay, (input, adb) -> {
                                 authorized[0] = true;
                                 peer.adb = adb;
                                 playPcm(peer, input);
@@ -677,6 +679,22 @@ public final class DirectAudioService extends Service {
         return true;
     }
 
+    // scrcpy fixes the encoder rate at launch. Wait for a successful join
+    // and keep the lower rate through temporary reconnects in either slot.
+    private void adjustOpusRates() {
+        if (stopped || !receiving) return;
+        boolean dual = slots[0] != null && slots[1] != null;
+        if (dual && (!slots[0].connected || !slots[1].connected)) return;
+        for (Peer source : slots) {
+            if (source != null && source.connected && source.opus && source.retry != null
+                    && !source.closed && !source.stopping
+                    && source.opusBitrate != LocalAdb.opusBitrate(dual)) {
+                replace(source, 0);
+                return;
+            }
+        }
+    }
+
     private void finishPeer(Peer peer, String message) {
         // A replaced worker can return while its slot waits for the retry timer.
         if (stopped || slots[peer.index] != peer || (peer.closed && !message.isEmpty())) return;
@@ -702,6 +720,7 @@ public final class DirectAudioService extends Service {
             pauseAndClose(peer);
         else peer.close();
         refreshPeers();
+        adjustOpusRates();
         if (ready == 0 && (occupied == 0 || !receiving)) {
             status = message.isEmpty() ? "Stopped." : message;
             stopSelf();
@@ -761,6 +780,7 @@ public final class DirectAudioService extends Service {
             }
             invitation = "";
             refreshPeers();
+            adjustOpusRates();
             if (!receiving && !capturing) {
                 capturing = true;
                 new Thread(this::captureAudio, "direct-capture").start();

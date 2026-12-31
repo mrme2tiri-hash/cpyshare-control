@@ -24,6 +24,45 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
+    @Test public void opusRatesFollowConfirmedSources() throws Exception {
+        assertEquals(192000, LocalAdb.opusBitrate(false));
+        assertEquals(128000, LocalAdb.opusBitrate(true));
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        java.lang.reflect.Field field = DirectAudioService.class.getDeclaredField("slots");
+        field.setAccessible(true);
+        DirectAudioService.Peer[] slots = (DirectAudioService.Peer[]) field.get(service);
+        java.lang.reflect.Method adjust = DirectAudioService.class.getDeclaredMethod("adjustOpusRates");
+        adjust.setAccessible(true);
+        DirectAudioService.receiving = true;
+        try {
+            for (int i = 0; i < 2; i++) {
+                slots[i] = new DirectAudioService.Peer(i, true, false);
+                slots[i].opus = true;
+                slots[i].retry = new Intent();
+                slots[i].opusBitrate = LocalAdb.opusBitrate(i == 1);
+            }
+            slots[0].connected = true;
+            adjust.invoke(service);
+            assertFalse(slots[0].closed);
+            slots[1].connected = true;
+            adjust.invoke(service);
+            assertTrue(slots[0].closed);
+            assertFalse(slots[1].closed);
+            adjust.invoke(service);
+            assertFalse(slots[1].closed);
+            slots[0] = null;
+            slots[1].opus = false;
+            adjust.invoke(service);
+            assertFalse(slots[1].closed);
+            slots[1].opus = true;
+            adjust.invoke(service);
+            assertTrue(slots[1].closed);
+        } finally {
+            slots[0] = slots[1] = null;
+            service.onDestroy();
+        }
+    }
+
     @Test public void paletteFollowsPlatformAndPreservesExplicitThemes() {
         Context c = RuntimeEnvironment.getApplication();
         assertEquals(android.os.Build.VERSION.SDK_INT >= 31, Palette.dynamic(c));
@@ -600,7 +639,7 @@ public class UnifiedTest {
             ShadowLooper.idleMainLooper();
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             View form = dialog.getWindow().getDecorView();
-            assertTrue(((RadioButton)find(form, "Opus · 192 kbps · Recommended for Wi-Fi")).isChecked());
+            assertTrue(((RadioButton)find(form, "Opus · 192 kbps solo · 128 kbps dual")).isChecked());
             assertNotNull(find(form, "33334"));
             find(form, "Legacy ADB · unencrypted").performClick();
             find(form, "PCM · Lossless").performClick();
@@ -1049,7 +1088,7 @@ public class UnifiedTest {
             android.app.AlertDialog dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             View setup = dialog.getWindow().getDecorView();
             find(setup, "Legacy ADB · unencrypted").performClick();
-            assertTrue(((RadioButton)find(setup, "Opus · 192 kbps · Recommended for Wi-Fi")).isChecked());
+            assertTrue(((RadioButton)find(setup, "Opus · 192 kbps solo · 128 kbps dual")).isChecked());
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick();
             Intent add = Shadows.shadowOf(view).getNextStartedService();
             assertEquals("add", add.getAction());

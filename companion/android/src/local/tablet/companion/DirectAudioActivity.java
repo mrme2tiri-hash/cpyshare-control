@@ -412,7 +412,7 @@ public final class DirectAudioActivity extends Activity {
                 String next = opus ? "PCM" : "Opus";
                 new AppDialog(this).setTitle("Switch source " + (index + 1) + " to " + next + "?")
                         .setMessage("This source will reconnect briefly. "
-                                + (opus ? "PCM is lossless and uses more data." : "Opus uses less data at 192 kbps."))
+                                + (opus ? "PCM is lossless and uses more data." : "Opus uses 192 kbps for one source or 128 kbps per source for two."))
                         .setPositiveButton("Switch", (d, which) -> command(opus ? "pcm" : "opus", index))
                         .setNegativeButton("Cancel", null).show();
             });
