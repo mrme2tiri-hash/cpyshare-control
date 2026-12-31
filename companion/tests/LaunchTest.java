@@ -150,6 +150,20 @@ public class LaunchTest {
         }
     }
 
+    @Test public void screenSharingRequiresExplicitConsent() {
+        try (ActivityController<ScreenActivity> controller = Robolectric.buildActivity(ScreenActivity.class).setup()) {
+            ScreenActivity activity = controller.get();
+            View root = activity.findViewById(android.R.id.content);
+            assertTrue(find(root, "Share my screen").isShown());
+            assertTrue(find(root, "View screen").isShown());
+            assertNull(find(root, "Stop sharing"));
+            activity.onActivityResult(1, android.app.Activity.RESULT_CANCELED, null);
+            assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedService());
+            assertArrayEquals(new int[]{720,1280}, ScreenService.fit(1080,1920));
+            assertArrayEquals(new int[]{1280,720}, ScreenService.fit(1920,1080));
+        }
+    }
+
     @Test public void directVideoSetupNeedsNoPcOrAudio() {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a = controller.get();
@@ -163,6 +177,16 @@ public class LaunchTest {
             assertNull(find(setup.getWindow().getDecorView(), "Audio codec"));
             View form = setup.getWindow().getDecorView();
             assertTrue(find(form, "Adaptive").isSelected());
+            for (VideoMode mode : VideoMode.values()) {
+                View segment = find(form, mode.label);
+                segment.performClick();
+                assertTrue(segment.isSelected());
+                assertEquals(0, ((android.widget.LinearLayout.LayoutParams)segment.getLayoutParams()).topMargin);
+                android.graphics.drawable.RippleDrawable bg = (android.graphics.drawable.RippleDrawable)segment.getBackground();
+                assertEquals(1, bg.getNumberOfLayers());
+                assertNotNull(bg.findDrawableByLayerId(android.R.id.mask));
+                assertEquals(new Palette(a, Palette.dark(a)).onAccent, ((TextView)segment).getCurrentTextColor());
+            }
             find(form,"Quality").performClick();
             assertTrue(find(form, "Quality").isSelected());
             assertNotNull(find(form, VideoMode.QUALITY.description));

@@ -17,6 +17,16 @@ Direct TCP audio needs a return connection from the source to the listener. If t
 
 If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterward. The text file includes recent events from both sources, even after reopening the app.
 
+## Screen sharing without ADB
+
+Install the companion on both Android devices. Connect to the same trusted private network and open **Mirroring controls → Screen sharing · No ADB needed** on each.
+
+1. On the sender, tap **Share my screen** and approve Android’s capture prompt. Choose the app or screen you want to share if Android offers that choice.
+2. On the viewer, choose **Scan screen QR** or paste the sender’s invite and tap **View screen**. The private invite is for one viewer and expires after two minutes.
+3. On the sender, open the content you want to show. Stop from the sharing screen, the notification or Android’s capture indicator. Exiting the viewer ends the session too.
+
+This mode sends video only over encrypted TCP. It does not grant remote control or require pairing. Protected content can appear black. Android may end an existing MediaProjection capture when a new one starts. Use Direct video for remote control.
+
 ## Direct video
 
 On the viewing device, open **Mirroring controls → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.

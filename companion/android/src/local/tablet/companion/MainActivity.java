@@ -332,6 +332,10 @@ public final class MainActivity extends Activity {
         Button direct = button(body, "Direct video · No PC needed", v -> directVideo());
         direct.setTextColor(ink);
         direct.setBackground(shape(soft, 24));
+        Button shareScreen = button(body, "Screen sharing · No ADB needed", v ->
+                startActivity(new Intent(this, ScreenActivity.class)));
+        shareScreen.setTextColor(ink);
+        shareScreen.setBackground(shape(soft, 24));
 
         LinearLayout header = line(body);
         header.setGravity(Gravity.CENTER_VERTICAL);

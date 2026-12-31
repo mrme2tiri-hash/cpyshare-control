@@ -71,6 +71,10 @@ final class AudioServer implements Closeable {
         this(local, minutes, saved, minutes != 0 || saved != null ? ALIAS + ".saved" : ALIAS);
     }
 
+    static AudioServer screen(InetAddress local) throws Exception {
+        return new AudioServer(local, 0, null, "cpyshare.live.screen");
+    }
+
     static AudioServer relay(InetAddress local, int slot) throws Exception {
         if (slot < 0 || slot > 1 || !AudioInvite.allowed(local)) throw new IOException("Invalid relay");
         // Separate aliases keep simultaneous handshakes and saved pairings independent.

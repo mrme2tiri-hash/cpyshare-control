@@ -70,7 +70,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
             paint.setTypeface(Typeface.DEFAULT_BOLD);
             paint.setTextSize(34);
             canvas.drawText("Scan on",0,-6,paint);
-            canvas.drawText("the listener",0,30,paint);
+            canvas.drawText(text.startsWith("cpyv/") ? "the viewer" : "the listener",0,30,paint);
             return bitmap;
         } catch (WriterException error) { throw new IllegalArgumentException("Invalid invite", error); }
     }
@@ -97,6 +97,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
                 return result;
             }
             if (result.startsWith("cpyadb/")) LocalAdb.address(result.substring(7));
+            else if (result.startsWith("cpyv/")) ScreenActivity.parse(result);
             else new AudioInvite(result);
             return result.trim();
         } catch (ReaderException e) { return null; }
@@ -250,7 +251,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
                 String value = null;
                 try { value = decode(frame, w, h, pairFingerprint); }
                 catch (IOException | RuntimeException invalid) {
-                    runOnUiThread(() -> message.setText(pairFingerprint == null ? "Use a valid cpyshare audio invite" : "Scan the current QR for this device"));
+                    runOnUiThread(() -> message.setText(pairFingerprint == null ? "Use a valid cpyshare invite" : "Scan the current QR for this device"));
                 }
                 final String result = value;
                 runOnUiThread(() -> {

@@ -59,6 +59,7 @@ final class DirectVideo {
     private volatile boolean closed;
     private Thread worker;
     java.util.function.Consumer<DirectKeys> lockChanged;
+    boolean viewOnly() { return target.hasExtra("screenInvite"); }
     boolean encrypted() { return target.getBooleanExtra("adbWireless", true); }
 
     private void watchLock(AdbConnection adb, String id, Socket session) {
@@ -108,11 +109,19 @@ final class DirectVideo {
                     }
                     long started = android.os.SystemClock.elapsedRealtime();
                     try {
-                        reason = stream(surface, events, listener);
+                        if (viewOnly()) {
+                            stage = "screen sharing";
+                            receiveScreen(surface, listener);
+                            reason = "Screen sharing ended.";
+                        } else reason = stream(surface, events, listener);
                         break;
                     } catch (Exception error) {
                         if (closed) break;
                         AppLog.event(app, "Direct video " + stage + " · " + ShareNetwork.reason(error));
+                        if (viewOnly()) {
+                            reason = stage.equals("viewing") ? "Screen sharing ended." : "Check the network and scan a fresh screen invite.";
+                            break;
+                        }
                         reason = stage.equals("connection") ? AdbSetup.failureMessage(error, encrypted())
                                 : "Direct video " + stage + " ended. Check the device connection.";
                         // Allow the default-network callback to catch up with a broken socket.
@@ -165,6 +174,43 @@ final class DirectVideo {
             app.getSharedPreferences("direct", Context.MODE_PRIVATE).edit()
                     .putInt(SharingDevices.key(host) + "TlsPort", refreshed).apply();
             return adb;
+        }
+    }
+
+    private void receiveScreen(Surface surface, MirrorPreview.Listener listener) throws Exception {
+        AudioInvite invite = ScreenActivity.parse(target.getStringExtra("screenInvite"));
+        try (Socket client = Link.socket(invite.pin)) {
+            socket = client;
+            if (closed) return;
+            ShareNetwork.connect(app, client, invite.address, invite.port, 5000);
+            client.setTcpNoDelay(true);
+            client.setSoTimeout(10000);
+            ((javax.net.ssl.SSLSocket)client).startHandshake();
+            OutputStream out = client.getOutputStream();
+            out.write(invite.request());
+            DataInputStream data = new DataInputStream(new BufferedInputStream(client.getInputStream()));
+            if (data.readInt() != 0x63707631) throw new IOException("Unexpected video protocol");
+            client.setSoTimeout(0);
+            stage = "viewing";
+            // The sender accepts only rate requests, never device input.
+            Thread rates = new Thread(() -> {
+                try {
+                    int sent = 0;
+                    while (!closed && !Thread.interrupted()) {
+                        int rate = requested;
+                        if (rate != sent) {
+                            out.write(rate);
+                            sent = rate;
+                        }
+                        Thread.sleep(250);
+                    }
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                } catch (IOException ended) { disconnect(); }
+            }, "screen-rate");
+            rates.start();
+            try { decode(data, surface, listener); }
+            finally { rates.interrupt(); }
         }
     }
 

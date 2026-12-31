@@ -161,6 +161,7 @@ final class FullPreview extends Dialog {
         int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
         bar.setPadding(4*dp,4*dp,4*dp,4*dp);
         for (String name : new String[]{"Back","Home","Recents","Power","PiP","Unlock","Exit"}) {
+            if (direct != null && direct.viewOnly() && !name.equals("PiP") && !name.equals("Exit")) continue;
             if (name.equals("PiP") && (direct == null || !((VideoActivity)owner).supportsPip())) continue;
             if (direct == null && name.equals("Power")) continue;
             Button button = nav(owner, name, colors);
@@ -314,7 +315,8 @@ final class FullPreview extends Dialog {
                 else if (controls) {
                     controls = false;
                     hide.run();
-                } else send("Back");
+                } else if (direct != null && direct.viewOnly()) dismiss();
+                else send("Back");
             }
             return true;
         }
@@ -372,6 +374,7 @@ final class FullPreview extends Dialog {
     }
 
     private void send(String line) {
+        if (direct != null && direct.viewOnly()) return;
         if (ready && !closed && !events.offer(line)) dismiss();
     }
 
@@ -429,7 +432,7 @@ final class FullPreview extends Dialog {
     private boolean touch(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) reveal();
-        if (background || !ready || closed) return true;
+        if (background || !ready || closed || (direct != null && direct.viewOnly())) return true;
         StringBuilder data = new StringBuilder();
         float w = video.getWidth(), h = video.getHeight();
         float scale = Math.min(w / width, h / height);

@@ -124,7 +124,7 @@ final class AppDialog extends AlertDialog.Builder {
     }
 
     private void style(View view) {
-        if (view instanceof ListView) return; // Native adapter owns recycled rows.
+        if (view instanceof ListView || view instanceof VideoPicker) return; // Owns its selection styling.
         if (view instanceof ViewGroup) {
             ViewGroup group = (ViewGroup)view;
             for (int i = 0; i < group.getChildCount(); i++) style(group.getChildAt(i));

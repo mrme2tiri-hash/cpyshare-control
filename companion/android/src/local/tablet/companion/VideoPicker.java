@@ -46,6 +46,7 @@ final class VideoPicker extends LinearLayout {
             button.setSingleLine();
             button.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             button.setPadding(unit, 0, unit, 0);
+            button.setBackgroundTintList(null);
             button.setBackground(new android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(0x447f7f7f), null, round(0xffffffff, 12 * unit)));
             button.setStateListAnimator(null);
