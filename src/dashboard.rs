@@ -884,6 +884,7 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
         devices.add.set_halign(gtk::Align::Center);
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
+        body.append(&crate::screen_view::receiver());
         let audio = label("Audio streaming");
         audio.add_css_class("title-3");
         body.append(&audio);
@@ -989,6 +990,7 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
     audio_link.add_css_class("cp-nav");
     top.append(&audio_link);
     body.append(&top);
+    body.append(&crate::screen_view::receiver());
     let session_card = column(8);
     session_card.add_css_class("cp-panel");
     session_card.append(&hero);

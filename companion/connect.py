@@ -1838,6 +1838,156 @@ def parse_invite(value):
     return (host, int(port)), pin, secret
 
 
+class VideoRate:
+    """Compare arrival time with sender timestamps without synchronizing clocks."""
+    def __init__(self):
+        self.mode = None
+        self.last = None
+        self.rate = 4
+
+    def sample(self, mode, now, pts):
+        offset = now - pts
+        if mode != self.mode or self.last is None or now - self.last > 2 or offset < self.base - 1:
+            if mode != self.mode:
+                self.rate = 8 if mode == "2" else 4
+            self.mode, self.base, self.changed, self.slow = mode, offset, now, 0
+        self.last = now
+        if mode == "1":
+            self.base = min(self.base, offset)
+            delay = offset - self.base
+            self.slow = self.slow + 1 if delay > .1 else 0
+            if self.slow >= 3 and now - self.changed >= .75:
+                self.rate = max(1, self.rate // 2)
+                self.changed, self.slow, self.base = now, 0, offset
+            elif delay < .04 and now - self.changed >= 6:
+                self.rate = min(8, self.rate + 1)
+                self.changed = now
+        return self.rate
+
+
+def screen_frames(stream, mode):
+    """Yield (width, height, pts in microseconds or None for config, Annex B bytes)."""
+    if receive(stream, 4) != b"cpv1":
+        raise ValueError("Invalid screen protocol")
+    width = height = sent = 0
+    configured = False
+    rate = VideoRate()
+    while True:
+        first = stream.recv(12)
+        if not first:
+            return
+        flags, size = struct.unpack(">QI", first + receive(stream, 12 - len(first)))
+        if flags >> 63:
+            width, height = flags & ((1 << 63) - 1), size
+            if not (1 <= width <= 8192 and 1 <= height <= 8192):
+                raise ValueError("Invalid screen dimensions")
+            configured = False
+            rate = VideoRate()
+            continue
+        if not width or not 1 <= size <= 8388608:
+            raise ValueError("Invalid video packet")
+        packet = receive(stream, size)
+        if not packet.startswith((b"\x00\x00\x01", b"\x00\x00\x00\x01")):
+            raise ValueError("Expected H.264 Annex B")
+        pts = None
+        if flags & (1 << 62):
+            configured = True
+        else:
+            if not configured:
+                raise ValueError("Missing video configuration")
+            pts = flags & ((1 << 61) - 1)
+            target = rate.sample(mode(), time.monotonic(), pts / 1000000)
+            if target != sent:
+                stream.sendall(bytes([target]))
+                sent = target
+        yield width, height, pts, packet
+
+
+@contextlib.contextmanager
+def screen_connection(value):
+    if not value.startswith("cpyv/"):
+        raise ValueError("Expected a screen invite")
+    endpoint, pin, secret = parse_invite("cpy1/" + value[5:])
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    # The invite pins the sender's one-time self-signed certificate.
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection(endpoint, timeout=5) as raw, context.wrap_socket(raw) as stream:
+        actual = hashlib.sha256(stream.getpeercert(binary_form=True)).hexdigest()
+        if not hmac.compare_digest(actual, pin):
+            raise ValueError("Sender certificate mismatch")
+        stream.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        stream.sendall(f"cpy1 {secret}\n".encode("ascii"))
+        stream.settimeout(10)
+        yield stream
+
+
+def view_screen(commands):
+    invite = commands.readline(192).strip()
+    mode = commands.readline(8).strip()
+    if mode not in ("0", "1", "2"):
+        raise ValueError("Unknown mode")
+    player = shutil.which("ffplay")
+    if not player:
+        return 2
+    done = threading.Event()
+
+    def control():
+        nonlocal mode
+        for line in commands:
+            if line.strip() in ("0", "1", "2"):
+                mode = line.strip()
+        done.set()
+
+    threading.Thread(target=control, daemon=True).start()
+    with screen_connection(invite) as stream:
+        if done.is_set():
+            return 0
+        proc = subprocess.Popen([player, "-hide_banner", "-loglevel", "error", "-autoexit",
+                                 "-window_title", "cpyshare · View only", "-an", "-sn",
+                                 "-f", "h264", "-probesize", "32", "-analyzeduration", "1",
+                                 "-threads", "1", "-flags", "low_delay", "-framedrop",
+                                 "-vf", "setpts=(RTCTIME-RTCSTART)/(TB*1000000)", "-i", "pipe:0"],
+                                stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+        terminated = threading.Event()
+
+        def monitor():
+            while not done.wait(.2) and proc.poll() is None:
+                pass
+            with contextlib.suppress(OSError):
+                stream.shutdown(socket.SHUT_RDWR)
+            if proc.poll() is None:
+                terminated.set()
+                proc.terminate()
+
+        watcher = threading.Thread(target=monitor, daemon=True)
+        watcher.start()
+        try:
+            for _, _, pts, packet in screen_frames(stream, lambda: mode):
+                stream.settimeout(None)  # Static screens may be silent indefinitely.
+                proc.stdin.write(packet)
+                if pts is not None:
+                    # Delimit the access unit even when no further frame arrives.
+                    proc.stdin.write(b"\x00\x00\x00\x01\x09\xf0")
+                proc.stdin.flush()
+        except OSError:
+            if not done.is_set() and proc.poll() is None:
+                raise
+        finally:
+            done.set()
+            watcher.join(1)
+            with contextlib.suppress(OSError):
+                proc.stdin.close()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        return 3 if proc.returncode > 0 and not terminated.is_set() else 0
+
+
 def direct_audio(value):
     endpoint, pin, secret = parse_invite(value)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -1899,6 +2049,11 @@ if __name__ == "__main__":
         elif len(sys.argv) == 3 and sys.argv[1] == "keypad":
             keypad_session(sys.argv[2], sys.stdin.buffer, lambda msg: print(json.dumps(msg), flush=True),
                            lambda: profile(sys.argv[2])[0] == sys.argv[2], desktop=True)
+        elif sys.argv[1:] == ["view-screen"]:
+            try:
+                sys.exit(view_screen(io.TextIOWrapper(io.FileIO(0, "r", closefd=False), encoding="ascii")))
+            except (OSError, ValueError):
+                sys.exit("Screen unavailable. Check your network and request a new invite.")
         elif sys.argv[1:] == ["direct-audio"]:
             try:
                 direct_audio(sys.stdin.readline(192))

@@ -12,6 +12,7 @@ mod dashboard;
 mod desktop;
 mod device_screen;
 mod direct_audio;
+mod screen_view;
 mod discovery;
 mod engine;
 mod keypad;

@@ -171,6 +171,14 @@ If Spotify is silent on the PC with duplication enabled, try **Duplicate audio O
 - **Keep volume above 0** is an optional [workaround for devices that send silence at zero](docs/audio-dup-volume-zero.md). Set it per device in **Device settings → Audio** on Linux or **Audio** in the companion. It defaults to OFF. During duplication it sends one Volume Up press at zero, which can make the device audible. Leave it OFF if capture works at zero.
 - Linux can show **one volume reminder per device session**. It directs you to the muted PC control or suggests raising Android media volume if duplicated audio goes silent at zero. The reminder never changes your volume.
 
+## View without ADB on Linux
+
+Install FFmpeg with the `ffplay` command and H.264 support. On Android, open **Mirroring controls → Share → Start sharing** and approve capture. Copy the private invite to the PC within two minutes. Both devices need a route to each other on a trusted private network.
+
+On the Linux welcome screen or Mirroring page, expand **View without ADB**, paste the one-time invite and click **View screen**. Press **F** for fullscreen or **Q** to exit. You can also use **Stop viewing** in cpyshare.
+
+Switch between **Latency** (4 Mbps), **Adaptive** (1–8 Mbps) and **Quality** (8 Mbps) during viewing. The sender’s encoder may limit live changes. This connection carries video only. Use audio streaming separately for sound. Remote control still requires an authorized ADB connection.
+
 ## Audio streaming, device names and pairing duration
 
 Install [the same APK on compatible Android devices](companion/tv/README.md). A TV opens **Audio streaming**, and phones and tablets open **Mirroring**. Change the launch screen from Audio streaming. Scan a one-use QR code with camera zoom, or [remember one Android receiver](companion/tv/README.md#remember-the-listening-device-for-later) for up to seven days. Android can [mix two sources or share with two listeners](companion/tv/README.md#use-two-devices). Play and pause in the Android media panel. Choose [Standard, Native mono, Compatibility or Cinema capture](companion/tv/README.md#test-capture-on-the-sharing-device) before sharing. Switch playback presets, mix to mono or reduce isolated clicks while listening. [PC audio bridge](companion/tv/README.md#pc-audio-bridge) routes authorized Android audio to Android, PC speakers or both. Choose **Remember one listening device until revoked** for repeat listening. For a compatible Android 11+ sharing device, connect directly via [Wireless debugging or legacy ADB](companion/tv/README.md#set-up-adb-on-the-sharing-device).
