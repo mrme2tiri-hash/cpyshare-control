@@ -77,16 +77,19 @@ public final class MainActivity extends Activity {
     private boolean busy, polling, online;
     private String token, fingerprint;
     private MirrorPreview preview;
-    private FullPreview fullscreen, directScreen;
+    private FullPreview fullscreen;
     private void directVideo() {
+        if (VideoService.stopViewer != null) {
+            startActivity(new Intent(this, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return;
+        }
         AdbSetup.Start show = new AdbSetup.Start() {
             public boolean video() { return true; }
             public void run(Intent target) {
-                if (!resumed || directScreen != null) return;
+                if (!resumed) return;
                 stopPreview();
-                directScreen = new FullPreview(MainActivity.this, new DirectVideo(getApplicationContext(), target),
-                        () -> directScreen = null);
-                directScreen.show();
+                startActivity(target.setClass(MainActivity.this, VideoActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             }
         };
         SharingDevices.show(this, getSharedPreferences("direct", MODE_PRIVATE),
@@ -1138,7 +1141,7 @@ public final class MainActivity extends Activity {
         }
         SettingsBackup.result(this, request, result, data);
     }
-    @Override protected void onPause() { if (directScreen != null) directScreen.dismiss(); stopPreview(); closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onPause() { stopPreview(); closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
         generation++;
         if (dialog != null) dialog.dismiss();

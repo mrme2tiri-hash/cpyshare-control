@@ -17,7 +17,9 @@ If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterwar
 
 On the viewing device, open **Mirroring controls → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
 
-Touch the fullscreen video to control the device. Tap **Exit** or leave the app to close video. Audio streaming runs separately. Protected content may appear black.
+Touch fullscreen video to control the device. **Unlock** appears when Android reports a locked screen. Each key is sent immediately. Prefer encrypted Wireless debugging.
+
+Press Home for picture-in-picture on supported devices. Return through the Direct video notification. **Exit** or **Stop video** closes only video. Android may restrict background activity or hide protected content.
 
 ## PC dashboard
 

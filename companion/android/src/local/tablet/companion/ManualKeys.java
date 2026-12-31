@@ -25,9 +25,19 @@ final class ManualKeys {
     private volatile Socket connection;
     private volatile boolean closed;
     private boolean ready;
+    private final DirectKeys direct;
     private int count;
 
     ManualKeys(Activity activity, String name, String id, int port, String pin, String token) {
+        this(activity, name, id, port, pin, token, null);
+    }
+
+    ManualKeys(Activity activity, DirectKeys channel) {
+        this(activity, "Unlock device", null, 0, null, null, channel);
+    }
+
+    private ManualKeys(Activity activity, String name, String id, int port, String pin, String token, DirectKeys channel) {
+        direct = channel;
         owner = activity;
         LinearLayout body = column();
         message = new TextView(owner);
@@ -55,17 +65,24 @@ final class ManualKeys {
         dialog.show();
         sender.execute(() -> {
             try {
-                Socket socket = Link.socket(pin);
-                connection = socket;
-                if (closed) { socket.close(); return; }
-                org.json.JSONObject hello = Link.send(socket, port, token + " target." + id + ".keypad");
-                if (!hello.optBoolean("ready"))
-                    throw new IOException();
-                socket.setSoTimeout(6000);
+                boolean watch;
+                if (direct != null) {
+                    if (!direct.request(1).equals("ready")) { owner.runOnUiThread(this::close); return; }
+                    watch = true;
+                } else {
+                    Socket socket = Link.socket(pin);
+                    connection = socket;
+                    if (closed) { socket.close(); return; }
+                    org.json.JSONObject hello = Link.send(socket, port, token + " target." + id + ".keypad");
+                    if (!hello.optBoolean("ready"))
+                        throw new IOException();
+                    socket.setSoTimeout(6000);
+                    watch = hello.optBoolean("monitor");
+                }
                 owner.runOnUiThread(() -> {
                     if (closed) return;
                     message.setText("Enter your PIN or password. Each key sends immediately.");
-                    monitor = hello.optBoolean("monitor");
+                    monitor = watch;
                     ready = true;
                     if (monitor) poll();
                     layout(0);
@@ -149,15 +166,25 @@ final class ManualKeys {
         sender.execute(() -> {
             if (closed) return;
             try {
-                Socket socket = connection;
-                socket.getOutputStream().write(key);
-                socket.getOutputStream().flush();
-                org.json.JSONObject reply = Link.readReply(socket);
-                if (reply.optBoolean("unlocked")) {
+                boolean unlocked, accepted;
+                if (direct != null) {
+                    String result = direct.request(key);
+                    unlocked = result.equals("unlocked");
+                    accepted = result.equals(key == 127 ? "locked" : "ok");
+                } else {
+                    Socket socket = connection;
+                    socket.getOutputStream().write(key);
+                    socket.getOutputStream().flush();
+                    org.json.JSONObject reply = Link.readReply(socket);
+                    unlocked = reply.optBoolean("unlocked");
+                    accepted = reply.optBoolean(key == 127 ? "locked" : "sent");
+                }
+                if (unlocked) {
+                    stop();
                     owner.runOnUiThread(this::close);
                     return;
                 }
-                if (!reply.optBoolean(key == 127 ? "locked" : "sent")) throw new IOException();
+                if (!accepted) throw new IOException();
                 owner.runOnUiThread(() -> {
                     if (closed) return;
                     if (key == 127) { poll(); return; }
@@ -185,7 +212,7 @@ final class ManualKeys {
 
     private void stop() {
         closed = true;
-        sender.shutdownNow();
+        if (direct == null) sender.shutdownNow(); else sender.shutdown();
         Socket socket = connection;
         if (socket != null) new Thread(() -> { try { socket.close(); } catch (IOException ignored) {} }, "keypad-close").start();
     }

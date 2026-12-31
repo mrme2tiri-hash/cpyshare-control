@@ -27,6 +27,9 @@ mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/classes" "$work/dex" "$work/media" "$work/assets"
+mkdir "$work/keypad"
+javac -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/keypad" ../keypad/src/local/tablet/keypad/KeySink.java
+"$tools/d8" --min-api 26 --lib "$platform" --output "$work/assets/keys.jar" "$work/keypad/local/tablet/keypad/KeySink.class"
 javac -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/media" android/media/MediaSnapshot.java android/src/local/tablet/companion/MediaReader.java android/src/local/tablet/companion/{MediaLink,TcpAudioRelay,AudioInvite,Link}.java
 "$tools/d8" --min-api 29 --lib "$platform" --output "$work/media" "$work/media"/*.class "$work/media/local/tablet/companion"/*.class
 (cd "$work/media" && zip -q ../assets/media.jar classes.dex)

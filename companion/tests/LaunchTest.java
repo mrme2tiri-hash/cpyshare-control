@@ -20,6 +20,40 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void directVideoBackgroundAndLockControls() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity activity = controller.get();
+            java.lang.reflect.Field field = VideoActivity.class.getDeclaredField("preview");
+            field.setAccessible(true);
+            FullPreview viewer = (FullPreview)field.get(activity);
+            field = FullPreview.class.getDeclaredField("bar");
+            field.setAccessible(true);
+            android.widget.LinearLayout bar = (android.widget.LinearLayout)field.get(viewer);
+            assertEquals(5, bar.getChildCount());
+            for (int i = 0; i < 3; i++) {
+                TextView icon = (TextView)bar.getChildAt(i);
+                assertEquals("", icon.getText().toString());
+                assertEquals(new String[]{"Back","Home","Recents"}[i], icon.getContentDescription());
+            }
+            assertEquals("Exit", ((TextView)bar.getChildAt(4)).getText().toString());
+            assertEquals(View.GONE, bar.getChildAt(3).getVisibility());
+            field = FullPreview.class.getDeclaredField("direct");
+            field.setAccessible(true);
+            DirectVideo stream = (DirectVideo)field.get(viewer);
+            stream.lockChanged.accept(new DirectKeys(null));
+            assertEquals(View.VISIBLE, bar.getChildAt(3).getVisibility());
+            controller.pause();
+            assertEquals(View.GONE, bar.getVisibility());
+            assertFalse(activity.isFinishing());
+            controller.resume();
+            stream.lockChanged.accept(null);
+            assertEquals(View.GONE, bar.getChildAt(3).getVisibility());
+            assertEquals(View.VISIBLE, bar.getVisibility());
+        }
+    }
+
     @Test public void directVideoSetupNeedsNoPcOrAudio() {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity a = controller.get();

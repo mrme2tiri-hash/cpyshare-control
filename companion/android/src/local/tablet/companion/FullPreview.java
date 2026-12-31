@@ -28,6 +28,87 @@ final class FullPreview extends Dialog {
     private boolean touching;
     private final LinearLayout bar;
     private final Runnable hide;
+    private Runnable exit;
+    private DirectKeys channel;
+    private ManualKeys keypad;
+    private android.app.AlertDialog warning;
+    private boolean background;
+    private SurfaceTexture retained;
+
+    void background(boolean value) {
+        background = value;
+        if (value) {
+            if (touching) send("cancel");
+            touching = false;
+            closeKeys();
+            bar.setVisibility(View.GONE);
+        } else reveal();
+    }
+
+    private void closeKeys() {
+        if (warning != null) warning.dismiss();
+        if (keypad != null) keypad.close();
+        warning = null;
+        keypad = null;
+    }
+
+    private void unlock(Activity owner) {
+        if (background || closed || channel == null) return;
+        closeKeys();
+        if (direct.encrypted()) keypad = new ManualKeys(owner, channel);
+        else warning = new AppDialog(owner).setTitle("Unencrypted ADB")
+                .setMessage("Keys travel unencrypted. Continue only on a trusted private network.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Continue", (d, i) -> {
+                    if (!closed && !background && channel != null) keypad = new ManualKeys(owner, channel);
+                }).show();
+    }
+
+    private static Button nav(Activity owner, String name, Palette c) {
+        boolean icon = !name.equals("Unlock") && !name.equals("Exit");
+        Button button = icon ? new Button(owner) {
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                super.onDraw(canvas);
+                float unit = Math.min(getWidth(), getHeight()) / 48f;
+                canvas.save();
+                canvas.translate(getWidth()/2f, getHeight()/2f);
+                canvas.scale(unit, unit);
+                android.graphics.Paint pen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                pen.setColor(c.ink);
+                pen.setStyle(android.graphics.Paint.Style.STROKE);
+                pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+                pen.setStrokeWidth(2);
+                if (name.equals("Home")) canvas.drawCircle(0,0,9,pen);
+                else if (name.equals("Recents")) canvas.drawRoundRect(-8,-8,8,8,3,3,pen);
+                else {
+                    if (getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) canvas.scale(-1,1);
+                    android.graphics.Path path = new android.graphics.Path();
+                    path.moveTo(-9,0); path.lineTo(7,-9); path.lineTo(7,9); path.close();
+                    canvas.drawPath(path,pen);
+                }
+                canvas.restore();
+            }
+        } : new Button(owner);
+        button.setContentDescription(name);
+        button.setTooltipText(name);
+        button.setAllCaps(false);
+        button.setStateListAnimator(null);
+        button.setPadding(0,0,0,0);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        if (!icon) {
+            button.setText(name);
+            button.setSingleLine();
+            button.setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        }
+        boolean highlight = name.equals("Unlock");
+        button.setTextColor(highlight ? c.onAccent : c.ink);
+        android.graphics.drawable.GradientDrawable pill = new android.graphics.drawable.GradientDrawable();
+        pill.setCornerRadius(1000);
+        pill.setColor(highlight ? c.accent : c.fill);
+        button.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x447f7f7f), pill, null));
+        return button;
+    }
 
     FullPreview(Activity owner, MirrorPreview preview, int port, String pin, String token,
                 String id, Runnable done, Runnable failed) {
@@ -55,24 +136,53 @@ final class FullPreview extends Dialog {
         }
         bar = new LinearLayout(owner);
         hide = () -> bar.setVisibility(View.GONE);
-        String[] names = {"Back", "Home", "Recents", "Exit"};
-        for (String name : names) {
-            Button button = new Button(owner);
-            button.setText(name);
-            button.setAllCaps(false);
+        Palette colors = new Palette(owner, Palette.dark(owner));
+        int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
+        bar.setPadding(4*dp,4*dp,4*dp,4*dp);
+        for (String name : new String[]{"Back","Home","Recents","Unlock","Exit"}) {
+            Button button = nav(owner, name, colors);
+            if (name.equals("Unlock")) {
+                button.setVisibility(View.GONE);
+                if (direct != null) direct.lockChanged = keys -> owner.runOnUiThread(() -> {
+                    if (closed) return;
+                    channel = keys;
+                    button.setVisibility(keys == null ? View.GONE : View.VISIBLE);
+                    if (keys == null) closeKeys();
+                    reveal();
+                });
+            }
             button.setOnClickListener(v -> {
                 if (name.equals("Exit")) dismiss();
+                else if (name.equals("Unlock")) unlock(owner);
                 else { send(name); reveal(); }
             });
-            bar.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+            float weight = name.equals("Unlock") ? 1.5f : name.equals("Exit") ? 1.15f : 1f;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,48*dp,weight);
+            lp.setMargins(2*dp,0,2*dp,0);
+            bar.addView(button, lp);
         }
         root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        setContentView(root);
-        getWindow().getDecorView().setSystemUiVisibility(5894);
+        if (direct == null) {
+            setContentView(root);
+            getWindow().getDecorView().setSystemUiVisibility(5894);
+        } else {
+            exit = done;
+            owner.setContentView(root);
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                bar.setPadding(4*dp + insets.getSystemWindowInsetLeft(),4*dp,
+                        4*dp + insets.getSystemWindowInsetRight(),4*dp + insets.getSystemWindowInsetBottom());
+                return insets;
+            });
+        }
         video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> resize(width, height));
         video.setOnTouchListener((v,e) -> touch(e));
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
+                if (retained != null) {
+                    video.setSurfaceTexture(retained);
+                    retained = null;
+                    return;
+                }
                 Surface surface = new Surface(texture);
                 if (direct != null) {
                     direct.start(surface, events, new MirrorPreview.Listener() {
@@ -80,6 +190,7 @@ final class FullPreview extends Dialog {
                             owner.runOnUiThread(() -> {
                                 if (closed) return;
                                 resize(x, y);
+                                ((VideoActivity)owner).aspect(x, y);
                                 ready = true;
                                 status.setVisibility(View.GONE);
                                 reveal();
@@ -105,13 +216,14 @@ final class FullPreview extends Dialog {
                 new Thread(() -> controls(port, pin, token, id), "fullscreen-input").start();
             }
             public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                if (direct != null && !closed) { retained = texture; return false; }
                 if (!closed) dismiss();
                 return true;
             }
             public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) {}
             public void onSurfaceTextureUpdated(SurfaceTexture t) {}
         });
-        setOnDismissListener(d -> done.run());
+        if (direct == null) setOnDismissListener(d -> done.run());
         restore = direct != null ? direct::close : () -> { if (!preview.expand(null)) failed.run(); };
     }
 
@@ -123,19 +235,23 @@ final class FullPreview extends Dialog {
             bar.removeCallbacks(hide);
             events.clear();
             events.offer("end");
+            closeKeys();
             restore.run();
+            if (retained != null) retained.release();
+            if (exit != null) exit.run();
             Socket socket = connection;
             if (socket != null) new Thread(() -> {
                 try { socket.close(); } catch (Exception ignored) {}
             }, "touch-close").start();
         }
-        super.dismiss();
+        if (direct == null) super.dismiss();
     }
 
     private void reveal() {
+        if (closed || background) return;
         bar.setVisibility(View.VISIBLE);
         bar.removeCallbacks(hide);
-        bar.postDelayed(hide, 3500);
+        if (channel == null) bar.postDelayed(hide, 3500);
     }
 
     static void fit(TextureView view, int width, int height) {
@@ -160,7 +276,7 @@ final class FullPreview extends Dialog {
     private boolean touch(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) reveal();
-        if (!ready || closed) return true;
+        if (background || !ready || closed) return true;
         StringBuilder data = new StringBuilder();
         float w = video.getWidth(), h = video.getHeight();
         float scale = Math.min(w / width, h / height);

@@ -128,7 +128,7 @@ public final class KeySink {
         return locked();
     }
 
-    private static void run(boolean touchscreen) throws Exception {
+    private static void run(boolean touchscreen, boolean direct) throws Exception {
         // app_process lacks ApplicationSharedMemory on newer Android versions.
         // Look up the window binder directly, retaining the keyguard check.
         Object binder = Class.forName("android.os.ServiceManager")
@@ -143,13 +143,27 @@ public final class KeySink {
         input = manager.getMethod("getInstance").invoke(null);
         inject = manager.getMethod("injectInputEvent", InputEvent.class, int.class);
         if (touchscreen) { touch(); return; }
-        if (!preparePrompt()) return;
-        System.out.println("ready");
+        boolean active = !direct;
+        if (!direct) {
+            if (!preparePrompt()) return;
+            System.out.println("ready");
+        }
         int key;
         while ((key = System.in.read()) >= 0) {
-            if (!locked()) { System.out.println("unlocked"); return; }
+            if (direct && key == 1) {
+                active = locked() && preparePrompt();
+                System.out.println(active ? "ready" : "unlocked");
+                continue;
+            }
+            if (!locked()) {
+                active = false;
+                System.out.println("unlocked");
+                if (direct) continue;
+                return;
+            }
             // Status requests must never become keyboard events.
             if (key == 127) { System.out.println("locked"); continue; }
+            if (!active) return;
             KeyEvent[] keys = events(key);
             if (keys == null || keys.length == 0 || !locked()) return;
             long now = SystemClock.uptimeMillis();
@@ -172,8 +186,9 @@ public final class KeySink {
                         .getMethod("setDisplayPower", int.class, boolean.class);
                 if (Boolean.TRUE.equals(power.invoke(null, 0, args[0].equals("screen.on"))))
                     System.out.println("display-ok");
-            } else if (args.length == 0) run(false);
-            else if (args.length == 1 && args[0].equals("touch")) run(true);
+            } else if (args.length == 0) run(false, false);
+            else if (args.length == 1 && args[0].equals("direct")) run(false, true);
+            else if (args.length == 1 && args[0].equals("touch")) run(true, false);
         } catch (Exception unavailable) {
             // OEM restrictions, injection errors and disconnects all close the session.
         }

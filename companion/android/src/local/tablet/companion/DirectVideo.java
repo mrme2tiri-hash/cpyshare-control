@@ -21,6 +21,28 @@ final class DirectVideo {
     private final Socket socket = new Socket();
     private volatile boolean closed;
     private Thread worker;
+    java.util.function.Consumer<DirectKeys> lockChanged;
+    boolean encrypted() { return target.getBooleanExtra("adbWireless", true); }
+
+    private void watchLock(AdbConnection adb, String id) {
+        String path = "/data/local/tmp/cpyshare-keys-" + id + ".jar";
+        try {
+            LocalAdb.upload(app, adb, path, "keys.jar");
+            try (AdbStream stream = adb.open("exec:trap 'rm -f " + path + "' EXIT; chmod 444 " + path
+                    + " && CLASSPATH=" + path + " app_process / local.tablet.keypad.KeySink direct 2>/dev/null")) {
+                DirectKeys keys = new DirectKeys(stream);
+                boolean locked = false;
+                while (!closed) {
+                    boolean next = keys.request(127).equals("locked");
+                    if (next != locked) lockChanged.accept(next ? keys : null);
+                    locked = next;
+                    Thread.sleep(1200);
+                }
+            }
+        } catch (Exception unavailable) {
+            if (!closed && !(unavailable instanceof InterruptedException)) AppLog.event(app, "Lock status unavailable");
+        } finally { lockChanged.accept(null); }
+    }
 
     DirectVideo(Context app, Intent target) {
         this.app = app;
@@ -59,9 +81,11 @@ final class DirectVideo {
                         stage = "playback";
                         socket.setSoTimeout(0); // An idle screen may produce no video frames.
                         Thread controls = new Thread(() -> control(input, events), "direct-video-input");
+                        Thread lock = new Thread(() -> watchLock(adb, id), "direct-lock");
+                        lock.start();
                         controls.start();
                         try { decode(data, surface, listener); }
-                        finally { controls.interrupt(); }
+                        finally { lock.interrupt(); controls.interrupt(); }
                     }
                 }
             } catch (Exception error) {
