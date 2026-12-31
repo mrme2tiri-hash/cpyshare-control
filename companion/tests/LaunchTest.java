@@ -31,25 +31,26 @@ public class LaunchTest {
             field = FullPreview.class.getDeclaredField("bar");
             field.setAccessible(true);
             android.widget.LinearLayout bar = (android.widget.LinearLayout)field.get(viewer);
-            assertEquals(5, bar.getChildCount());
+            assertEquals(6, bar.getChildCount());
+            assertEquals("Press power button", bar.getChildAt(3).getContentDescription());
             for (int i = 0; i < 3; i++) {
                 TextView icon = (TextView)bar.getChildAt(i);
                 assertEquals("", icon.getText().toString());
                 assertEquals(new String[]{"Back","Home","Recents"}[i], icon.getContentDescription());
             }
-            assertEquals("Exit", ((TextView)bar.getChildAt(4)).getText().toString());
-            assertEquals(View.GONE, bar.getChildAt(3).getVisibility());
+            assertEquals("Exit", ((TextView)bar.getChildAt(5)).getText().toString());
+            assertEquals(View.GONE, bar.getChildAt(4).getVisibility());
             field = FullPreview.class.getDeclaredField("direct");
             field.setAccessible(true);
             DirectVideo stream = (DirectVideo)field.get(viewer);
             stream.lockChanged.accept(new DirectKeys(null));
-            assertEquals(View.VISIBLE, bar.getChildAt(3).getVisibility());
+            assertEquals(View.VISIBLE, bar.getChildAt(4).getVisibility());
             controller.pause();
             assertEquals(View.GONE, bar.getVisibility());
             assertFalse(activity.isFinishing());
             controller.resume();
             stream.lockChanged.accept(null);
-            assertEquals(View.GONE, bar.getChildAt(3).getVisibility());
+            assertEquals(View.GONE, bar.getChildAt(4).getVisibility());
             assertEquals(View.VISIBLE, bar.getVisibility());
         }
     }
@@ -75,6 +76,14 @@ public class LaunchTest {
         assertArrayEquals(new int[]{720,1280}, DirectVideo.dimensions(0x8000000100000000L | 720,1280));
         try { DirectVideo.dimensions(0,720); fail(); } catch (java.io.IOException expected) {}
         DirectVideo.Touch touch = new DirectVideo.Touch();
+        java.nio.ByteBuffer power = java.nio.ByteBuffer.wrap(touch.encode("Power"));
+        assertEquals(28, power.remaining());
+        for (int action = 0; action < 2; action++) {
+            assertEquals(0, power.get());
+            assertEquals(action, power.get());
+            assertEquals(26, power.getInt());
+            assertEquals(0L, power.getLong());
+        }
         java.nio.ByteBuffer down = java.nio.ByteBuffer.wrap(touch.encode("0 1280 720 3 5000 10000"));
         assertEquals(32, down.remaining());
         assertEquals(2, down.get());

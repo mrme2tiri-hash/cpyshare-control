@@ -78,6 +78,11 @@ final class FullPreview extends Dialog {
                 pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
                 pen.setStrokeWidth(2);
                 if (name.equals("Home")) canvas.drawCircle(0,0,9,pen);
+                else if (name.equals("Power")) {
+                    pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                    canvas.drawArc(-9,-8,9,10,-55,290,false,pen);
+                    canvas.drawLine(0,-10,0,0,pen);
+                }
                 else if (name.equals("Recents")) canvas.drawRoundRect(-8,-8,8,8,3,3,pen);
                 else {
                     if (getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) canvas.scale(-1,1);
@@ -88,8 +93,9 @@ final class FullPreview extends Dialog {
                 canvas.restore();
             }
         } : new Button(owner);
-        button.setContentDescription(name);
-        button.setTooltipText(name);
+        String description = name.equals("Power") ? "Press power button" : name;
+        button.setContentDescription(description);
+        button.setTooltipText(description);
         button.setAllCaps(false);
         button.setStateListAnimator(null);
         button.setPadding(0,0,0,0);
@@ -139,7 +145,8 @@ final class FullPreview extends Dialog {
         Palette colors = new Palette(owner, Palette.dark(owner));
         int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
         bar.setPadding(4*dp,4*dp,4*dp,4*dp);
-        for (String name : new String[]{"Back","Home","Recents","Unlock","Exit"}) {
+        for (String name : new String[]{"Back","Home","Recents","Power","Unlock","Exit"}) {
+            if (direct == null && name.equals("Power")) continue;
             Button button = nav(owner, name, colors);
             if (name.equals("Unlock")) {
                 button.setVisibility(View.GONE);

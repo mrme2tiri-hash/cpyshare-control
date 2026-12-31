@@ -108,14 +108,19 @@ final class ManualKeys {
         Button b = new Button(owner);
         b.setAllCaps(false);
         b.setText(label);
-        b.setTextSize(label.length() == 1 ? 22 : 14);
+        b.setSingleLine();
+        b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
+        b.setAutoSizeTextTypeUniformWithConfiguration(10, label.length() == 1 ? 19 : 14,
+                1, android.util.TypedValue.COMPLEX_UNIT_SP);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
         b.setFilterTouchesWhenObscured(true);
         b.setOnClickListener(click);
-        int gap = Math.round(3 * owner.getResources().getDisplayMetrics().density);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
-        lp.setMargins(gap, 0, gap, 0);
+        float density = owner.getResources().getDisplayMetrics().density;
+        int gap = Math.round(3 * density);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Math.round(48 * density), 1);
+        lp.setMargins(gap, gap, gap, gap);
         line.addView(b, lp);
         Palette c = new Palette(owner, Palette.dark(owner));
         android.graphics.drawable.GradientDrawable surface = new android.graphics.drawable.GradientDrawable();
@@ -125,7 +130,8 @@ final class ManualKeys {
         b.setBackground(new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(0x447f7f7f), surface, null));
         b.setPadding(0,0,0,0);
-        b.setMinHeight(Math.round(50 * owner.getResources().getDisplayMetrics().density));
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
         b.setStateListAnimator(null);
         AppDialog.navigation(b, Palette.dark(owner));
     }

@@ -199,7 +199,8 @@ final class DirectVideo {
         private final java.util.Map<Integer, byte[]> releases = new java.util.LinkedHashMap<>();
 
         byte[] encode(String event) {
-            int key = "Home".equals(event) ? 3 : "Back".equals(event) ? 4 : "Recents".equals(event) ? 187 : 0;
+            int key = "Home".equals(event) ? 3 : "Back".equals(event) ? 4 : "Recents".equals(event) ? 187 :
+                    "Power".equals(event) ? android.view.KeyEvent.KEYCODE_POWER : 0;
             if (key != 0) {
                 ByteBuffer b = ByteBuffer.allocate(28);
                 for (int action = 0; action < 2; action++)
