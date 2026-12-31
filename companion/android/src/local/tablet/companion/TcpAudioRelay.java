@@ -20,7 +20,7 @@ public final class TcpAudioRelay {
         throw new IOException("Incomplete TCP audio invitation");
     }
 
-    private static LocalSocket capture(String id) throws Exception {
+    static LocalSocket capture(String id) throws Exception {
         LocalSocketAddress endpoint = new LocalSocketAddress("scrcpy_" + id,
                 LocalSocketAddress.Namespace.ABSTRACT);
         for (int attempt = 0; attempt < 60; attempt++) {

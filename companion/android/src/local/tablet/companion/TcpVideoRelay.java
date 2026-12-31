@@ -1,0 +1,40 @@
+package local.tablet.companion;
+
+import android.net.LocalSocket;
+import java.io.*;
+import java.net.*;
+import javax.net.ssl.SSLSocket;
+
+/** Runs under app_process. TCP goes toward the source, but the viewer owns
+ * the Android Keystore certificate, so the source initiates TLS. */
+public final class TcpVideoRelay {
+    public static void main(String[] args) throws Exception {
+        if (args.length != 1 || !args[0].matches("[0-9a-f]{8}")) return;
+        DataInputStream adb = new DataInputStream(new FileInputStream(FileDescriptor.in));
+        String pin = TcpAudioRelay.readInvite(adb);
+        byte[] ticket = new byte[32];
+        adb.readFully(ticket);
+        try (ServerSocket listener = new ServerSocket(0, 1)) {
+            DataOutputStream reply = new DataOutputStream(new FileOutputStream(FileDescriptor.out));
+            reply.writeInt(listener.getLocalPort());
+            reply.flush();
+            listener.setSoTimeout(5000);
+            try (Socket raw = listener.accept();
+                 SSLSocket tls = (SSLSocket)Link.pinnedFactory(pin).createSocket(raw,
+                         raw.getInetAddress().getHostAddress(), raw.getPort(), true)) {
+                listener.close();
+                tls.setUseClientMode(true);
+                tls.setTcpNoDelay(true);
+                tls.setSoTimeout(5000);
+                tls.startHandshake();
+                OutputStream out = tls.getOutputStream();
+                out.write(ticket);
+                if (tls.getInputStream().read() != 1) return;
+                try (LocalSocket video = TcpAudioRelay.capture(args[0])) {
+                    out.write(1); // Only now may ADB take the second (control) socket.
+                    TcpAudioRelay.copy(video.getInputStream(), out);
+                }
+            }
+        }
+    }
+}

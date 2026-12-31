@@ -215,7 +215,29 @@ final class DirectVideo {
     }
 
     private String stage;
+    private volatile TcpVideo channel;
+    private boolean fallback;
+
     private String stream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
+        try {
+            return runStream(surface, events, listener);
+        } catch (IOException failure) {
+            if (closed || channel == null || Thread.currentThread().isInterrupted()) throw failure;
+            fallback = true;
+            AppLog.event(app, "Direct video · TCP " + stage + " failed · "
+                    + failure.getClass().getSimpleName() + " · falling back to ADB");
+            disconnect();
+            channel = null;
+            lockChanged.accept(null);
+            listener.reconnecting();
+            events.clear();
+            socket = new Socket();
+            if (closed) return "";
+            return runStream(surface, events, listener);
+        } finally { channel = null; }
+    }
+
+    private String runStream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
         stage = "connection";
         String host = target.getStringExtra("tvAddress");
         if (closed || host == null || host.isEmpty() || !MirrorPreview.remote(host)) return "Choose another device.";
@@ -235,22 +257,52 @@ final class DirectVideo {
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             String address = "localabstract:scrcpy_" + id;
             try (AdbStream shell = adb.open(command);
-                 AdbStream video = awaitVideo(adb, shell, address);
-                 AdbStream input = adb.open(address)) {
-                DataInputStream data = new DataInputStream(LocalAdb.reader(video, null));
-                if (data.readInt() != 0x68323634) throw new IOException("H264 unavailable");
-                stage = "playback";
-                socket.setSoTimeout(0); // An idle screen may produce no video frames.
+                 TcpVideo direct = wireless && !fallback ? new TcpVideo() : null;
+                 AdbStream video = direct == null ? awaitVideo(adb, shell, address) : null) {
+                channel = direct;
+                stage = "relay setup";
                 Socket session = socket;
-                Thread controls = new Thread(() -> control(input, events, session), "direct-video-input");
-                Thread lock = new Thread(() -> watchLock(adb, id, session), "direct-lock");
-                lock.start();
-                controls.start();
-                try { decode(data, surface, listener); }
-                finally { lock.interrupt(); controls.interrupt(); }
+                // Bound the ADB helper startup too, including a stalled port reply.
+                Thread timeout = new Thread(() -> {
+                    try {
+                        Thread.sleep(8000);
+                        direct.cancel();
+                        session.close();
+                    } catch (InterruptedException | IOException ignored) {}
+                }, "video-setup-timeout");
+                if (direct != null) timeout.start();
+                try {
+                    DataInputStream data = direct == null
+                            ? new DataInputStream(LocalAdb.reader(video, null))
+                            : direct.open(app, adb, session, id);
+                    try (AdbStream input = adb.open(address)) {
+                        if (data.readInt() != 0x68323634) throw new IOException("H264 unavailable");
+                        timeout.interrupt();
+                        if (direct != null) direct.ready();
+                        AppLog.event(app, "Direct video · " + (direct == null ? "ADB" : "TCP · TLS"));
+                        play(surface, events, listener, adb, id, input, data, session);
+                    }
+                } catch (InterruptedException e) {
+                    throw e;
+                } catch (Exception e) {
+                    if (direct == null || e instanceof IOException) throw e;
+                    throw new IOException("Video relay failed", e);
+                } finally { timeout.interrupt(); }
             }
         }
         return "Video ended.";
+    }
+
+    private void play(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener,
+                      AdbConnection adb, String id, AdbStream input, DataInputStream data, Socket session) throws Exception {
+        stage = "playback";
+        socket.setSoTimeout(0); // An idle screen may produce no video frames.
+        Thread controls = new Thread(() -> control(input, events, session), "direct-video-input");
+        Thread lock = new Thread(() -> watchLock(adb, id, session), "direct-lock");
+        lock.start();
+        controls.start();
+        try { decode(data, surface, listener); }
+        finally { lock.interrupt(); controls.interrupt(); }
     }
 
     private AdbStream awaitVideo(AdbConnection adb, AdbStream shell, String address) throws Exception {
@@ -272,6 +324,7 @@ final class DirectVideo {
     private void decode(DataInputStream data, Surface surface, MirrorPreview.Listener listener) throws Exception {
         MediaCodec codec = null;
         Thread drain = null;
+        boolean firstPacket = true;
         byte[] bytes = new byte[0];
         try {
             while (!closed) {
@@ -322,6 +375,10 @@ final class DirectVideo {
                 } while (index < 0);
                 codec.getInputBuffer(index).put(bytes, 0, size);
                 boolean config = (flags & (1L << 62)) != 0;
+                if (!config && firstPacket) {
+                    AppLog.event(app, "Direct video · first encoded frame bytes=" + size);
+                    firstPacket = false;
+                }
                 if (!config) received(size, flags & ((1L << 61) - 1));
                 codec.queueInputBuffer(index, 0, size, flags & ((1L << 61) - 1),
                         config ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0);
@@ -387,6 +444,7 @@ final class DirectVideo {
         } catch (Exception error) {
             if (!closed && !(error instanceof InterruptedException)) {
                 AppLog.event(app, "Direct video input · " + error.getClass().getSimpleName());
+                if (session == socket) disconnect();
                 try { session.close(); } catch (IOException ignored) {}
             }
         }
@@ -449,7 +507,10 @@ final class DirectVideo {
         }
     }
 
-    private void disconnect() { try { socket.close(); } catch (IOException ignored) {} }
+    private void disconnect() {
+        TcpVideo direct = channel;
+        if (direct != null) direct.cancel();
+        try { socket.close(); } catch (IOException ignored) {} }
 
     void close() {
         closed = true;

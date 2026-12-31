@@ -30,6 +30,10 @@ final class Link {
     // Only the PC certificate from the explicit ADB launch may receive the
     // pairing code, session token or audio request, even if a port is reused.
     static Socket socket(final String pin) throws GeneralSecurityException, IOException {
+        return pinnedFactory(pin).createSocket();
+    }
+
+    static javax.net.ssl.SSLSocketFactory pinnedFactory(final String pin) throws GeneralSecurityException, IOException {
         if (pin == null || !pin.matches("[0-9a-f]{64}")) throw new IOException("Pair with the PC first.");
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(null, new TrustManager[]{new X509TrustManager() {
@@ -50,7 +54,7 @@ final class Link {
                 }
             }
         }}, null);
-        return context.getSocketFactory().createSocket();
+        return context.getSocketFactory();
     }
 
     static JSONObject send(Socket socket, int port, String request) throws IOException, JSONException {

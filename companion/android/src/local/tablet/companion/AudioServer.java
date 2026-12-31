@@ -29,7 +29,7 @@ final class AudioServer implements Closeable {
         return text.toString();
     }
 
-    private static final class ServerKey extends X509ExtendedKeyManager {
+    static final class ServerKey extends X509ExtendedKeyManager {
         final PrivateKey key;
         final X509Certificate certificate;
         ServerKey(String name, boolean remember, boolean reconnect) throws Exception {
