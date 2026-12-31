@@ -116,7 +116,7 @@ final class Help {
         });
         AlertDialog dialog = new AppDialog(a).setTitle("Frequently asked questions")
                 .setView(body).setNegativeButton("Save log", (d,i) -> AppLog.save(a)).setPositiveButton("Close",null).setNeutralButton("About",(d,i) ->
-                    new AppDialog(a).setTitle("cpyshare control · 0.13.4")
+                    new AppDialog(a).setTitle("cpyshare control · 0.13.5")
                     .setNeutralButton("Save log", (dialogButton,which) -> AppLog.save(a))
                     .setMessage("Save log exports recent app diagnostics as a text file.\n\nBuilt with scrcpy, Android Debug Bridge, adblib, libadb-android, Conscrypt, Bouncy Castle, spake2-android (LGPL v3), ZXing and Audio Share.\n\ngithub.com/mrme2tiri-hash/cpyshare-control")
                     .setPositiveButton("OK",null).show()).show();

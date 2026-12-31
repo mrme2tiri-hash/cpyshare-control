@@ -1,4 +1,4 @@
-# cpyshare control 0.13.4 · Android audio streaming
+# cpyshare control 0.13.5 · Android audio streaming
 
 [Update the Android APK](../../docs/updating.md#android)
 
@@ -26,7 +26,7 @@ The APK requires Android 10 (API 29) or later. Check [Amazon’s device table](h
 
 1. Stop the previous stream. On Android, install the new APK over cpyshare control. Keep the existing app data.
 2. Install the same APK on the other device. The old **cpyshare TV** prototype has a different package ID. Once **cpyshare control** opens, uninstall only **cpyshare TV** under **Settings → Applications → Manage Installed Applications**. Its preferences do not migrate.
-3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.13.4 source. Open **Device settings → Companion**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
+3. If using the Linux app for pairing, close it and run `./install.sh` from the extracted 0.13.5 source. Open **Device settings → Companion**, update the companion if needed and choose **Reconnect** for a valid same-signer lease. Use **Pause link** before upgrading to keep the lease. Direct streaming needs no Linux installation.
 
 ### Optional install from Fedora
 
@@ -42,7 +42,7 @@ adb -s "$sharing:5555" shell getprop ro.build.version.sdk
 For API 29 or above, run the following. The filename matches the downloaded APK. The copy in the source archive is `companion/cpyshare-companion.apk`.
 
 ```bash
-adb -s "$sharing:5555" install -r cpyshare-control-0.13.4.apk
+adb -s "$sharing:5555" install -r cpyshare-control-0.13.5.apk
 adb -s "$sharing:5555" shell am start -n local.tablet.companion/.MainActivity
 adb disconnect "$sharing:5555"
 ```

@@ -49,7 +49,7 @@ dependencies = [
 
 [[package]]
 name = "cpyshare-control"
-version = "0.13.4"
+version = "0.13.5"
 dependencies = [
  "gtk4",
  "libadwaita",
