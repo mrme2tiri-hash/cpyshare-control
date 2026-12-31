@@ -1,0 +1,62 @@
+package local.tablet.companion;
+
+import android.content.SharedPreferences;
+
+enum VideoMode {
+    LATENCY("Latency", 4, "Prioritizes fast responses to taps and swipes."),
+    ADAPTIVE("Adaptive", 4, "Adjusts video quality as your connection changes."),
+    QUALITY("Quality", 8, "Keeps fine details sharp. Uses more data.");
+
+    final String label, description;
+    final int mbps;
+
+    VideoMode(String label, int mbps, String description) {
+        this.label = label;
+        this.mbps = mbps;
+        this.description = description;
+    }
+
+    static VideoMode saved(SharedPreferences prefs, String prefix) {
+        String name = prefs.getString(prefix + "VideoMode", null);
+        for (VideoMode mode : values()) if (mode.name().equals(name)) return mode;
+        if (prefs.contains(prefix + "VideoQuality"))
+            return prefs.getBoolean(prefix + "VideoQuality", false) ? QUALITY : LATENCY;
+        return ADAPTIVE;
+    }
+
+    String options() {
+        return "max_size=1280 max_fps=30 video_bit_rate=" + mbps * 1000000;
+    }
+
+    // Relative delay cancels out clock differences between the two devices.
+    static final class Rate {
+        private long baseline, previous, changed;
+        private int slow;
+        private boolean initialized;
+        private int rate = 4;
+
+        int sample(long now, long pts) {
+            long offset = now - pts;
+            if (!initialized || now - previous > 2000 || offset < baseline - 1000) {
+                initialized = true;
+                baseline = offset;
+                changed = now;
+                slow = 0;
+            }
+            previous = now;
+            baseline = Math.min(baseline, offset);
+            long backlog = offset - baseline;
+            slow = backlog > 100 ? slow + 1 : 0;
+            if (slow >= 3 && now - changed >= 750) {
+                rate = Math.max(1, rate / 2);
+                baseline = offset;
+                changed = now;
+                slow = 0;
+            } else if (backlog < 40 && now - changed >= 6000) {
+                rate = Math.min(8, rate + 1);
+                changed = now;
+            }
+            return rate;
+        }
+    }
+}

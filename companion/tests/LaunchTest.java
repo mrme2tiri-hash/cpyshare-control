@@ -162,18 +162,52 @@ public class LaunchTest {
             assertEquals("Show preview", setup.getButton(-1).getText().toString());
             assertNull(find(setup.getWindow().getDecorView(), "Audio codec"));
             View form = setup.getWindow().getDecorView();
-            assertTrue(((android.widget.RadioButton)find(form,"Latency")).isChecked());
-            assertNotNull(find(form, "800 px · 30 FPS · 4 Mbps"));
+            assertTrue(find(form, "Adaptive").isSelected());
             find(form,"Quality").performClick();
-            assertNotNull(find(form,"1280 px · 30 FPS · 8 Mbps"));
-            assertEquals("max_size=800 max_fps=30 video_bit_rate=4000000", DirectVideo.videoOptions(false));
-            assertEquals("max_size=1280 max_fps=30 video_bit_rate=8000000", DirectVideo.videoOptions(true));
+            assertTrue(find(form, "Quality").isSelected());
+            assertNotNull(find(form, VideoMode.QUALITY.description));
+            assertEquals("max_size=1280 max_fps=30 video_bit_rate=4000000", VideoMode.LATENCY.options());
+            assertEquals("max_size=1280 max_fps=30 video_bit_rate=8000000", VideoMode.QUALITY.options());
             assertNotNull(find(setup.getWindow().getDecorView(), "Pair with code"));
             assertNotNull(find(setup.getWindow().getDecorView(), "Pair with QR code"));
             assertEquals("WIFI:T:ADB;S:studio-test;P:secret;;", AdbSetup.qrPayload("studio-test","secret"));
             assertNull(org.robolectric.Shadows.shadowOf(a).getNextStartedService());
             setup.dismiss();
         }
+    }
+
+    @Test public void directModeDockAndSavedChoice() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            String ip = "192.168.1.13";
+            String key = SharingDevices.key(ip);
+            android.content.SharedPreferences prefs = a.getSharedPreferences("direct", Context.MODE_PRIVATE);
+            prefs.edit().putBoolean(key + "VideoQuality", false).apply();
+            DirectVideo stream = new DirectVideo(a, new Intent().putExtra("tvAddress", ip));
+            assertEquals(VideoMode.LATENCY, stream.mode());
+            VideoDock dock = new VideoDock(a, stream, () -> {});
+            a.setContentView(dock);
+            dock.expand(true);
+            find(dock, "Adaptive").performClick();
+            assertEquals(VideoMode.ADAPTIVE, stream.mode());
+            assertEquals(VideoMode.ADAPTIVE, VideoMode.saved(prefs, key));
+            find(dock, "Quality").performClick();
+            assertEquals(VideoMode.QUALITY, stream.mode());
+            assertEquals(VideoMode.QUALITY, VideoMode.saved(prefs, key));
+            find(dock, "×").performClick();
+            assertFalse(dock.expanded());
+        }
+    }
+
+    @Test public void adaptationHandlesBacklogRecoveryAndIdle() {
+        VideoMode.Rate rate = new VideoMode.Rate();
+        assertEquals(4, rate.sample(5000, 0));
+        assertEquals(4, rate.sample(6000, 850));
+        assertEquals(4, rate.sample(6040, 890));
+        assertEquals(2, rate.sample(6080, 930));
+        for (int i = 1; i <= 5; i++) assertEquals(2, rate.sample(6080+i*1000, 1080+i*1000));
+        assertEquals(3, rate.sample(12080, 7080));
+        assertEquals(3, rate.sample(30000, 25000));
     }
 
     @Test public void directVideoRotationAndTouchPackets() throws Exception {

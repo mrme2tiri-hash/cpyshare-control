@@ -21,7 +21,9 @@ If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterwar
 
 On the viewing device, open **Mirroring controls → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
 
-Choose **Latency** (default, 800 px, 4 Mbps) for responsive controls or **Quality** (1280 px, 8 Mbps) for finer detail. Both cap video at 30 FPS. The app remembers your choice per device when you tap **Show preview**. Close and reopen the preview to change presets. Audio settings are independent.
+Choose **Adaptive** (default for new devices), **Latency** or **Quality** before connecting or tap the mode above the fullscreen controls to change it during playback. The app remembers your choice per device. On TV, hold OK to reveal controls. The panel shows actual video dimensions, displayed FPS and incoming H.264 bitrate. A still screen can produce very few frames.
+
+All modes cap the longer edge at 1280 px and video at 30 FPS to avoid restarting the encoder. Latency targets 4 Mbps and skips stale decoded frames. Quality targets 8 Mbps and renders all decoded frames. Adaptive starts at 4 Mbps, lowers the target when frames fall behind, and raises it gradually during recovery (1–8 Mbps). Some encoders may ignore bitrate changes. Audio is independent.
 
 For Wireless debugging, enter the device IP and use **Pair with code** as usual. Alternatively, choose **Pair with QR code** here or in Linux device settings. On the target, open **Wireless debugging → Pair device with QR code** and scan within two minutes. Use the six-digit method on networks that block local discovery, including most routed VPNs. The regular connection port is separate from the pairing port.
 

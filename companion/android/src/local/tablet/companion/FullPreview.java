@@ -27,6 +27,7 @@ final class FullPreview extends Dialog {
     private volatile Socket connection;
     private int width, height;
     private boolean touching;
+    private VideoDock dock;
     private final LinearLayout bar;
     private final Runnable hide;
     private Runnable exit;
@@ -44,7 +45,7 @@ final class FullPreview extends Dialog {
             touching = false;
             controls = false;
             closeKeys();
-            bar.setVisibility(View.GONE);
+            hide.run();
         } else reveal();
     }
 
@@ -66,8 +67,8 @@ final class FullPreview extends Dialog {
                 }).show();
     }
 
-    private static Button nav(Activity owner, String name, Palette c) {
-        boolean icon = !name.equals("Unlock") && !name.equals("Exit");
+    static Button nav(Activity owner, String name, Palette c) {
+        boolean icon = !name.equals("Video mode") && !name.equals("×") && !name.equals("Unlock") && !name.equals("Exit");
         Button button = icon ? new Button(owner) {
             @Override protected void onDraw(android.graphics.Canvas canvas) {
                 super.onDraw(canvas);
@@ -149,7 +150,13 @@ final class FullPreview extends Dialog {
             root.addView(status, -1, -1);
         }
         bar = new LinearLayout(owner);
-        hide = () -> bar.setVisibility(View.GONE);
+        hide = () -> {
+            bar.setVisibility(View.GONE);
+            if (dock != null) {
+                dock.setVisibility(View.GONE);
+                if (dock.expanded()) dock.expand(false);
+            }
+        };
         Palette colors = new Palette(owner, Palette.dark(owner));
         int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
         bar.setPadding(4*dp,4*dp,4*dp,4*dp);
@@ -190,8 +197,16 @@ final class FullPreview extends Dialog {
                 ((FrameLayout.LayoutParams)bar.getLayoutParams()).setMargins(inset,0,inset,inset);
                 bar.setVisibility(View.GONE);
             }
+            dock = new VideoDock(owner, direct, this::reveal);
+            FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            dock.setVisibility(bar.getVisibility());
+            root.addView(dock, placement);
             owner.setContentView(root);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
+                int pad = tv ? Math.round(24 * owner.getResources().getDisplayMetrics().density) : 6*dp;
+                placement.setMargins(insets.getSystemWindowInsetLeft() + pad, insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight() + pad, insets.getSystemWindowInsetBottom() + 56*dp + pad);
+                dock.setLayoutParams(placement);
                 bar.setPadding(4*dp + insets.getSystemWindowInsetLeft(),4*dp,
                         4*dp + insets.getSystemWindowInsetRight(),4*dp + insets.getSystemWindowInsetBottom());
                 return insets;
@@ -295,9 +310,10 @@ final class FullPreview extends Dialog {
         if (code == KeyEvent.KEYCODE_BACK) {
             if (up && !e.isCanceled()) {
                 if (held) dismiss();
+                else if (dock != null && dock.expanded()) dock.expand(false);
                 else if (controls) {
                     controls = false;
-                    bar.setVisibility(View.GONE);
+                    hide.run();
                 } else send("Back");
             }
             return true;
@@ -334,9 +350,10 @@ final class FullPreview extends Dialog {
 
     private void reveal() {
         if (closed || background || (tv && !controls)) return;
+        if (dock != null) dock.setVisibility(View.VISIBLE);
         bar.setVisibility(View.VISIBLE);
         bar.removeCallbacks(hide);
-        if (!tv && channel == null) bar.postDelayed(hide, 3500);
+        if (!tv && channel == null && (dock == null || !dock.expanded())) bar.postDelayed(hide, 3500);
     }
 
     static void fit(TextureView view, int width, int height) {

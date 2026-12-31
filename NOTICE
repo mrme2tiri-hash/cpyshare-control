@@ -13,6 +13,7 @@ https://github.com/zxing/zxing/tree/zxing-3.5.3/core
 The Android app includes adblib 1.3 by Cameron Gutman and contributors
 (BSD 3-Clause, see adblib-LICENSE) and scrcpy-server 5.0.1 by Genymobile,
 Romain Vimont and contributors (Apache 2.0, see scrcpy-LICENSE).
+Direct video includes a modified scrcpy server with live encoder bitrate control.
 https://github.com/tananaev/adblib
 https://github.com/Genymobile/scrcpy/releases/tag/v5.0.1
 

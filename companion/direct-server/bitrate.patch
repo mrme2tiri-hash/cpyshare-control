@@ -1,0 +1,37 @@
+--- a/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
++++ b/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
+@@ -26,2 +26,7 @@
+         int type = dis.readUnsignedByte();
++        // cpyshare direct video: one byte encodes 1..8 Mbps.
++        while (type >= 101 && type <= 108) {
++            com.genymobile.scrcpy.video.SurfaceEncoder.requestMbps(type - 100);
++            type = dis.readUnsignedByte();
++        }
+         switch (type) {
+--- a/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -252,2 +252,10 @@
++    // One video encoder per server process. Apply changes on its owner thread.
++    private static volatile int requestedRate;
++
++    public static void requestMbps(int mbps) {
++        requestedRate = mbps * 1000000;
++    }
++
+     private void encode(MediaCodec codec, Streamer streamer) throws IOException {
++        int lastRequest = videoBitRate;
+         MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+@@ -256,2 +264,13 @@
+         do {
++            int rate = requestedRate;
++            if (rate != 0 && rate != lastRequest) {
++                lastRequest = rate;
++                android.os.Bundle params = new android.os.Bundle();
++                params.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, rate);
++                try {
++                    codec.setParameters(params);
++                } catch (RuntimeException unsupported) {
++                    Ln.w("Live bitrate change unavailable");
++                }
++            }
+             int outputBufferId = codec.dequeueOutputBuffer(bufferInfo, -1);

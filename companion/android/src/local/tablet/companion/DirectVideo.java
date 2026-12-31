@@ -18,16 +18,43 @@ import java.util.concurrent.BlockingQueue;
 final class DirectVideo {
     private final Context app;
     private final Intent target;
-    private final boolean quality;
+    private volatile VideoMode mode;
+    private volatile int requested;
+    private VideoMode.Rate adaptive = new VideoMode.Rate();
+    private volatile String dimensions = "";
+    private long started, receivedBytes, frames;
 
-    static String videoOptions(boolean quality) {
-        return quality ? "max_size=1280 max_fps=30 video_bit_rate=8000000"
-                : "max_size=800 max_fps=30 video_bit_rate=4000000";
+    VideoMode mode() { return mode; }
+
+    synchronized void select(VideoMode choice) {
+        if (choice == mode) return;
+        adaptive = new VideoMode.Rate();
+        requested = choice.mbps;
+        mode = choice;
+        String prefix = SharingDevices.key(target.getStringExtra("tvAddress"));
+        app.getSharedPreferences("direct", Context.MODE_PRIVATE).edit()
+                .putString(prefix + "VideoMode", choice.name()).apply();
+        AppLog.event(app, "Direct video · " + choice.label);
     }
 
-    static String presetDetails(boolean quality) {
-        return quality ? "1280 px · 30 FPS · 8 Mbps" : "800 px · 30 FPS · 4 Mbps";
+    private synchronized void received(int size, long pts) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (mode == VideoMode.ADAPTIVE) requested = adaptive.sample(now, pts / 1000);
+        receivedBytes += size;
     }
+
+    synchronized String statistics() {
+        if (dimensions.isEmpty()) return "Waiting for video…";
+        long now = android.os.SystemClock.elapsedRealtime();
+        long elapsed = now - started;
+        if (elapsed < 500) return dimensions;
+        String result = String.format(Locale.ROOT, "%s · %.0f FPS · %.1f Mbps",
+                dimensions, frames * 1000.0 / elapsed, receivedBytes * .008 / elapsed);
+        started = now;
+        receivedBytes = frames = 0;
+        return result;
+    }
+
     private volatile Socket socket = new Socket();
     private volatile boolean closed;
     private Thread worker;
@@ -58,14 +85,16 @@ final class DirectVideo {
     DirectVideo(Context app, Intent target) {
         this.app = app;
         this.target = target;
-        quality = target.getBooleanExtra("videoQuality", false);
+        mode = VideoMode.saved(app.getSharedPreferences("direct", Context.MODE_PRIVATE),
+                SharingDevices.key(target.getStringExtra("tvAddress")));
+        requested = mode.mbps;
     }
 
     void start(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) {
         if (closed || worker != null) { surface.release(); return; }
         worker = new Thread(() -> {
             String reason = "Video disconnected.";
-            AppLog.event(app, "Direct video requested · " + (quality ? "Quality" : "Latency") + " · " + presetDetails(quality));
+            AppLog.event(app, "Direct video requested · " + mode.label);
             try {
                 for (int attempt = 0; !closed; attempt++) {
                     if (attempt > 0) {
@@ -151,11 +180,11 @@ final class DirectVideo {
             stage = "server startup";
             String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
             String path = "/data/local/tmp/cpyshare-video-" + id + ".jar";
-            LocalAdb.upload(app, adb, path, "scrcpy-server.jar");
+            LocalAdb.upload(app, adb, path, "direct-server.jar");
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                    + " tunnel_forward=true audio=false video_codec=h264 " + videoOptions(quality)
+                    + " tunnel_forward=true audio=false video_codec=h264 " + mode.options()
                     + " control=true clipboard_autosync=false send_device_meta=false send_dummy_byte=false"
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             String address = "localabstract:scrcpy_" + id;
@@ -205,13 +234,19 @@ final class DirectVideo {
                 // scrcpy 5 sends a new 12-byte session header on rotation.
                 if (flags < 0) {
                     int[] dim = dimensions(flags, size);
+                    synchronized (this) {
+                        dimensions = dim[0] + " × " + dim[1];
+                        started = android.os.SystemClock.elapsedRealtime();
+                        receivedBytes = frames = 0;
+                        adaptive = new VideoMode.Rate();
+                    }
                     release(drain, codec);
                     codec = null;
                     drain = null;
                     codec = MediaCodec.createDecoderByType("video/avc");
                     codec.configure(MediaFormat.createVideoFormat("video/avc", dim[0], dim[1]), surface, null, 0);
                     codec.start();
-                    if (!quality && android.os.Build.VERSION.SDK_INT >= 30) {
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
                         try {
                             if (codec.getCodecInfo().getCapabilitiesForType("video/avc")
                                     .isFeatureSupported(android.media.MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)) {
@@ -241,6 +276,7 @@ final class DirectVideo {
                 } while (index < 0);
                 codec.getInputBuffer(index).put(bytes, 0, size);
                 boolean config = (flags & (1L << 62)) != 0;
+                if (!config) received(size, flags & ((1L << 61) - 1));
                 codec.queueInputBuffer(index, 0, size, flags & ((1L << 61) - 1),
                         config ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0);
             }
@@ -266,7 +302,7 @@ final class DirectVideo {
                 if (index >= 0) {
                     // Skip stale decoded frames only. Keep all encoded references
                     // and never wait for another frame on a static screen.
-                    if (!quality) {
+                    if (mode != VideoMode.QUALITY) {
                         for (int skipped = 0; skipped < 4; skipped++) {
                             int newer = codec.dequeueOutputBuffer(info, 0);
                             if (newer < 0) break;
@@ -275,6 +311,7 @@ final class DirectVideo {
                         }
                     }
                     codec.releaseOutputBuffer(index, true);
+                    synchronized (this) { frames++; }
                     if (first) AppLog.event(app, "Direct video · first frame submitted");
                     first = false;
                 }
@@ -287,9 +324,16 @@ final class DirectVideo {
 
     private void control(AdbStream input, BlockingQueue<String> events, Socket session) {
         Touch touch = new Touch();
+        int sent = 0;
         try {
             while (!closed) {
-                String event = events.take();
+                int rate = requested;
+                if (rate != sent) {
+                    input.write(new byte[]{(byte)(100 + rate)});
+                    sent = rate;
+                }
+                String event = events.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+                if (event == null) continue;
                 if ("end".equals(event)) return;
                 byte[] packet = touch.encode(event);
                 if (packet.length > 0) input.write(packet);

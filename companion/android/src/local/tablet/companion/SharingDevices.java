@@ -32,7 +32,7 @@ final class SharingDevices {
         SharedPreferences.Editor edit = prefs.edit().putStringSet("sharingDevices", addresses);
         if (ip.equals(prefs.getString("lastTv", ""))) edit.remove("lastTv")
                 .remove("remoteWireless").remove("remoteTlsPort").remove("remoteLegacyPort");
-        for (String suffix : new String[]{"Name", "Wireless", "TlsPort", "LegacyPort", "VideoQuality"})
+        for (String suffix : new String[]{"Name", "Wireless", "TlsPort", "LegacyPort", "VideoQuality", "VideoMode"})
             edit.remove(key(ip) + suffix);
         edit.apply();
     }
