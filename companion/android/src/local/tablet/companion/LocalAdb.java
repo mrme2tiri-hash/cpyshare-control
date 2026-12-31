@@ -39,22 +39,51 @@ final class LocalAdb {
                 .put(tag.getBytes(StandardCharsets.US_ASCII)).putInt(value).array();
     }
 
+    interface SyncWriter { void write(byte[] packet) throws Exception; }
+
+    // ADB acknowledges each WRTE. Pack several sync records per WRTE while
+    // respecting both the peer's negotiated limit and sync's 64 KiB DATA cap.
+    static int sendFile(InputStream jar, String path, int maxData, int modified, SyncWriter out) throws Exception {
+        byte[] name = (path + ",33152").getBytes(StandardCharsets.US_ASCII);
+        if (maxData < name.length + 8) throw new IOException("Invalid ADB packet limit");
+        ByteBuffer packet = ByteBuffer.allocate(Math.min(maxData, 256 * 1024));
+        packet.put(header("SEND", name.length)).put(name);
+        int writes = 0;
+        while (true) {
+            if (packet.remaining() <= 8) {
+                out.write(Arrays.copyOf(packet.array(), packet.position()));
+                writes++;
+                packet.clear();
+            }
+            int start = packet.position();
+            int capacity = Math.min(65536, packet.remaining() - 8);
+            int length = 0;
+            while (length < capacity) {
+                int n = jar.read(packet.array(), start + 8 + length, capacity - length);
+                if (n < 0) break;
+                if (n == 0) throw new IOException("Empty asset read");
+                length += n;
+            }
+            if (length == 0) break;
+            packet.put(header("DATA", length));
+            packet.position(start + 8 + length);
+        }
+        packet.put(header("DONE", modified));
+        out.write(Arrays.copyOf(packet.array(), packet.position()));
+        return writes + 1;
+    }
+
     static void upload(Context c, AdbConnection adb, String path, String asset) throws Exception {
+        long start = android.os.SystemClock.elapsedRealtime();
         try (AdbStream sync = adb.open("sync:");
              InputStream jar = c.getAssets().open(asset)) {
-            byte[] name = (path + ",33152").getBytes(StandardCharsets.US_ASCII);
-            sync.write(header("SEND", name.length));
-            sync.write(name);
-            byte[] data = new byte[4088];
-            int count;
-            while ((count = jar.read(data)) > 0) {
-                sync.write(ByteBuffer.allocate(count + 8).put(header("DATA", count)).put(data, 0, count).array());
-            }
-            sync.write(header("DONE", (int)(System.currentTimeMillis() / 1000)));
+            int writes = sendFile(jar, path, adb.getMaxData(), (int)(System.currentTimeMillis() / 1000), sync::write);
             byte[] response = new byte[4];
             new DataInputStream(reader(sync, null)).readFully(response);
             if (!"OKAY".equals(new String(response, StandardCharsets.US_ASCII))) throw new IOException("Upload failed");
             sync.write(header("QUIT", 0));
+            AppLog.event(c, "ADB upload " + asset + " · writes=" + writes + " · "
+                    + (android.os.SystemClock.elapsedRealtime() - start) + " ms");
         }
     }
 

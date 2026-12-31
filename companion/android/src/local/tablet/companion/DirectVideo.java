@@ -97,6 +97,27 @@ final class DirectVideo {
                 && !ShareNetwork.reason(cause).equals("ADB authorization required");
     }
 
+    // On routed networks mDNS may never answer. Only wait for discovery
+    // when the saved TCP endpoint actually fails, never after a TLS failure.
+    private AdbConnection connectVideo(String host, int port, boolean wireless) throws Exception {
+        try {
+            return LocalAdb.connect(app, host, socket, port, wireless);
+        } catch (ConnectException | java.net.SocketTimeoutException failed) {
+            if (!wireless || closed || socket.isConnected()) throw failed;
+            int refreshed = SharingDevices.refresh(app, host, port);
+            if (closed || refreshed == port) throw failed;
+            disconnect();
+            socket = new Socket();
+            if (closed) throw failed;
+            AppLog.event(app, "Direct video · retry discovered connection port");
+            AdbConnection adb = LocalAdb.connect(app, host, socket, refreshed, true);
+            target.putExtra("adbPort", refreshed);
+            app.getSharedPreferences("direct", Context.MODE_PRIVATE).edit()
+                    .putInt(SharingDevices.key(host) + "TlsPort", refreshed).apply();
+            return adb;
+        }
+    }
+
     private String stage;
     private String stream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
         stage = "connection";
@@ -104,8 +125,7 @@ final class DirectVideo {
         if (closed || host == null || host.isEmpty() || !MirrorPreview.remote(host)) return "Choose another device.";
         int port = target.getIntExtra("adbPort", 0);
         boolean wireless = target.getBooleanExtra("adbWireless", true);
-        if (wireless) port = SharingDevices.refresh(app, host, port);
-        try (AdbConnection adb = LocalAdb.connect(app, host, socket, port, wireless)) {
+        try (AdbConnection adb = connectVideo(host, port, wireless)) {
             if (closed) return "";
             stage = "server startup";
             String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
@@ -205,9 +225,14 @@ final class DirectVideo {
     private void render(MediaCodec codec) {
         try {
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean first = true;
             while (!closed && !Thread.currentThread().isInterrupted()) {
                 int index = codec.dequeueOutputBuffer(info, 20000);
-                if (index >= 0) codec.releaseOutputBuffer(index, true);
+                if (index >= 0) {
+                    codec.releaseOutputBuffer(index, true);
+                    if (first) AppLog.event(app, "Direct video · first frame submitted");
+                    first = false;
+                }
             }
         } catch (RuntimeException error) {
             if (!closed) AppLog.event(app, "Direct video decoder · " + error.getClass().getSimpleName());

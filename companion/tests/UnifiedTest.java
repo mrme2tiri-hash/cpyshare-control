@@ -24,6 +24,44 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
+    @Test public void syncBatchesPreserveFileAndPacketLimits() throws Exception {
+        byte[] file = new byte[733930];
+        new java.util.Random(80).nextBytes(file);
+        for (int limit : new int[]{4096, 65536, 1048576}) {
+            java.io.ByteArrayOutputStream wire = new java.io.ByteArrayOutputStream();
+            int writes = LocalAdb.sendFile(new java.io.ByteArrayInputStream(file) {
+                @Override public int read(byte[] b, int off, int len) {
+                    return super.read(b, off, Math.min(997, len));
+                }
+            }, "/data/local/tmp/test.jar", limit, 123, packet -> {
+                assertTrue(packet.length <= limit);
+                wire.write(packet);
+            });
+            if (limit == 1048576) assertEquals(3, writes);
+            java.nio.ByteBuffer data = java.nio.ByteBuffer.wrap(wire.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+            java.io.ByteArrayOutputStream result = new java.io.ByteArrayOutputStream();
+            byte[] tag = new byte[4];
+            data.get(tag);
+            assertEquals("SEND", new String(tag, "US-ASCII"));
+            byte[] name = new byte[data.getInt()];
+            data.get(name);
+            assertEquals("/data/local/tmp/test.jar,33152", new String(name, "US-ASCII"));
+            while (true) {
+                data.get(tag);
+                String kind = new String(tag, "US-ASCII");
+                int length = data.getInt();
+                if (kind.equals("DONE")) { assertEquals(123, length); break; }
+                assertEquals("DATA", kind);
+                assertTrue(length > 0 && length <= 65536);
+                byte[] chunk = new byte[length];
+                data.get(chunk);
+                result.write(chunk);
+            }
+            assertFalse(data.hasRemaining());
+            assertArrayEquals(file, result.toByteArray());
+        }
+    }
+
     @Test public void outgoingConnectionsUseAndroidRouting() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         for (String host : new String[]{"192.168.8.180", "100.85.5.8", "127.0.0.1"}) {
