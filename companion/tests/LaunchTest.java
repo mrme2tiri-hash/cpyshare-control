@@ -20,6 +20,44 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void directVideoSetupNeedsNoPcOrAudio() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity a = controller.get();
+            View root = a.findViewById(android.R.id.content);
+            View direct = find(root, "Direct video · No PC needed");
+            assertTrue(direct.isEnabled());
+            direct.performClick();
+            android.app.AlertDialog setup = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertTrue(setup.isShowing());
+            assertEquals("Show preview", setup.getButton(-1).getText().toString());
+            assertNull(find(setup.getWindow().getDecorView(), "Audio codec"));
+            assertNull(org.robolectric.Shadows.shadowOf(a).getNextStartedService());
+            setup.dismiss();
+        }
+    }
+
+    @Test public void directVideoRotationAndTouchPackets() throws Exception {
+        assertArrayEquals(new int[]{1280,720}, DirectVideo.dimensions(Long.MIN_VALUE | 1280,720));
+        assertArrayEquals(new int[]{720,1280}, DirectVideo.dimensions(0x8000000100000000L | 720,1280));
+        try { DirectVideo.dimensions(0,720); fail(); } catch (java.io.IOException expected) {}
+        DirectVideo.Touch touch = new DirectVideo.Touch();
+        java.nio.ByteBuffer down = java.nio.ByteBuffer.wrap(touch.encode("0 1280 720 3 5000 10000"));
+        assertEquals(32, down.remaining());
+        assertEquals(2, down.get());
+        assertEquals(0, down.get());
+        assertEquals(3L, down.getLong());
+        assertEquals(640, down.getInt());
+        assertEquals(719, down.getInt());
+        assertEquals(1280, down.getShort());
+        assertEquals(720, down.getShort());
+        assertEquals(-1, down.getShort());
+        assertEquals(32, touch.encode("261 1280 720 3 5000 10000 4 200 200").length);
+        assertEquals(64, touch.encode("2 1280 720 3 2000 2000 4 300 300").length);
+        assertEquals(64, touch.encode("cancel").length);
+        assertEquals(0, touch.encode("cancel").length);
+        assertEquals(28, touch.encode("Back").length);
+    }
+
     @Test public void saveLogUsesTextDocumentPicker() {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity screen = controller.get();

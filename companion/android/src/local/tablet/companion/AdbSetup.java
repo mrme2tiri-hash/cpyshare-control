@@ -10,7 +10,7 @@ import java.nio.charset.StandardCharsets;
 
 /** One connection form for listening, local relay and user-confirmed ADB configuration. */
 final class AdbSetup {
-    interface Start { void run(Intent intent); }
+    interface Start { void run(Intent intent); default boolean video() { return false; } }
     private final Activity activity;
     private final SharedPreferences prefs;
     private final boolean local;
@@ -32,6 +32,7 @@ final class AdbSetup {
     }
 
     AdbSetup(Activity a, String address, int discoveredPort, boolean tryLegacy, Start start) {
+        boolean video = start != null && start.video();
         activity = a;
         local = address == null;
         prefs = a.getSharedPreferences("direct", Context.MODE_PRIVATE);
@@ -64,14 +65,14 @@ final class AdbSetup {
         port = input(form, "Connection port", InputType.TYPE_CLASS_NUMBER);
         action("Test connection", v -> testConnection());
         RadioGroup codecs = new RadioGroup(a);
-        if (!local) label(form, "Audio codec");
+        if (!local && !video) label(form, "Audio codec");
         RadioButton opus = option(codecs, "Opus · 192 kbps solo · 128 kbps dual");
         option(codecs, "PCM · Lossless");
         codecs.check(opus.getId());
-        if (!local) form.addView(codecs);
+        if (!local && !video) form.addView(codecs);
         duplicate = new CheckBox(a);
         duplicate.setText("Keep sharing device speakers on (Android 13+)");
-        if (!local) {
+        if (!local && !video) {
             form.addView(duplicate);
             TextView warning = new TextView(a);
             warning.setText("Some apps restrict audio duplication. If sound is missing, turn this option off.");
@@ -106,12 +107,12 @@ final class AdbSetup {
         group.check((!tryLegacy && (discoveredPort > 0 || !old || prefs.getBoolean(prefix + "Wireless", false)) ? wireless : legacy).getId());
         if (tryLegacy) {
             port.setText(Integer.toString(discoveredPort < 0 ? -discoveredPort : 5555));
-            status.setText(discoveredPort < 0 ? "Advertised legacy port. Verify before listening." : "Port 5555 is reachable. Test connection to verify ADB authorization.");
+            status.setText(discoveredPort < 0 ? "Advertised legacy port. Verify before connecting." : "Port 5555 is reachable. Test connection to verify ADB authorization.");
         }
         AlertDialog.Builder builder = new AppDialog(a)
-                .setTitle(local ? "ADB on this sharing device" : "Connect to sharing device")
+                .setTitle(local ? "ADB on this sharing device" : video ? "Direct video" : "Connect to sharing device")
                 .setView(scroll).setNegativeButton("Close", null);
-        builder.setPositiveButton(local ? "Save port" : "Listen", null);
+        builder.setPositiveButton(local ? "Save port" : video ? "Show preview" : "Listen", null);
         if (saved && !local) builder.setNeutralButton("Forget", null);
         dialog = builder.show();
         if (!local && saved && wireless.isChecked() && discoveredPort == 0) detect(address, dialog, port, false);
@@ -130,18 +131,23 @@ final class AdbSetup {
             int number = connectionPort(target);
             if (number < 0) return;
             boolean secure = wireless.isChecked();
+            if (video) {
+                try {
+                    if (!MirrorPreview.remote(target)) { host.setError("Choose another device."); return; }
+                } catch (IOException | SecurityException error) { host.setError("Check the device address."); return; }
+            }
             String dest = local ? prefix : SharingDevices.key(target);
             SharedPreferences.Editor edit = prefs.edit().putBoolean(dest + "Wireless", secure)
                     .putInt(dest + (secure ? "TlsPort" : "LegacyPort"), number);
             if (!local) {
                 java.util.Set<String> addresses = SharingDevices.saved(prefs);
                 addresses.add(target);
-                edit.putStringSet("sharingDevices", addresses).putString("lastTv", target)
+                edit.putStringSet("sharingDevices", addresses).putString(video ? "lastVideo" : "lastTv", target)
                         .putString(dest + "Name", name.getText().toString().trim());
             }
             edit.apply();
             dialog.dismiss();
-            if (!local) start.run(new Intent(a, DirectAudioService.class).setAction("receive")
+            if (!local && start != null) start.run((video ? new Intent() : new Intent(a, DirectAudioService.class).setAction("receive"))
                     .putExtra("tvAddress", target).putExtra("adbPort", number).putExtra("adbWireless", secure)
                     .putExtra("adbOpus", opus.isChecked()).putExtra("tvSpeakers", duplicate.isChecked()));
         });

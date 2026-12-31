@@ -13,6 +13,12 @@ For Tailscale over 5G, choose **Share → Android capture → Network → VPN on
 
 If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterward. The text file includes recent events from both sources, even after reopening the app.
 
+## Direct video
+
+On the viewing device, open **Mirroring controls → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
+
+Touch the fullscreen video to control the device. Tap **Exit** or leave the app to close video. Audio streaming runs separately. Protected content may appear black.
+
 ## PC dashboard
 
 1. Pair the phone in **Preferences → Device settings → Companion** on Linux. Enable **Allow control and preview of all PC profiles**.

@@ -20,6 +20,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 /** Only the fullscreen surface has a remote input listener. */
 final class FullPreview extends Dialog {
     private final TextureView video;
+    private final DirectVideo direct;
     private final ArrayBlockingQueue<String> events = new ArrayBlockingQueue<>(64);
     private volatile boolean closed, ready;
     private volatile Socket connection;
@@ -30,11 +31,28 @@ final class FullPreview extends Dialog {
 
     FullPreview(Activity owner, MirrorPreview preview, int port, String pin, String token,
                 String id, Runnable done, Runnable failed) {
+        this(owner, preview, port, pin, token, id, done, failed, null);
+    }
+
+    FullPreview(Activity owner, DirectVideo stream, Runnable done) {
+        this(owner, null, 0, null, null, null, done, null, stream);
+    }
+
+    private FullPreview(Activity owner, MirrorPreview preview, int port, String pin, String token,
+                        String id, Runnable done, Runnable failed, DirectVideo stream) {
         super(owner, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        direct = stream;
         FrameLayout root = new FrameLayout(owner);
         video = new TextureView(owner);
         video.setOpaque(false);
+        video.setKeepScreenOn(true);
         root.addView(video, -1, -1);
+        android.widget.TextView status = new android.widget.TextView(owner);
+        if (direct != null) {
+            status.setText("Connecting to device…");
+            status.setGravity(Gravity.CENTER);
+            root.addView(status, -1, -1);
+        }
         bar = new LinearLayout(owner);
         hide = () -> bar.setVisibility(View.GONE);
         String[] names = {"Back", "Home", "Recents", "Exit"};
@@ -56,6 +74,27 @@ final class FullPreview extends Dialog {
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
                 Surface surface = new Surface(texture);
+                if (direct != null) {
+                    direct.start(surface, events, new MirrorPreview.Listener() {
+                        public void size(int x, int y) {
+                            owner.runOnUiThread(() -> {
+                                if (closed) return;
+                                resize(x, y);
+                                ready = true;
+                                status.setVisibility(View.GONE);
+                                reveal();
+                            });
+                        }
+                        public void ended(String reason) {
+                            owner.runOnUiThread(() -> {
+                                if (closed) return;
+                                dismiss();
+                                Toast.makeText(owner, reason, Toast.LENGTH_LONG).show();
+                            });
+                        }
+                    });
+                    return;
+                }
                 if (!preview.expand(surface)) {
                     surface.release();
                     dismiss();
@@ -73,7 +112,7 @@ final class FullPreview extends Dialog {
             public void onSurfaceTextureUpdated(SurfaceTexture t) {}
         });
         setOnDismissListener(d -> done.run());
-        restore = () -> { if (!preview.expand(null)) failed.run(); };
+        restore = direct != null ? direct::close : () -> { if (!preview.expand(null)) failed.run(); };
     }
 
     private final Runnable restore;
