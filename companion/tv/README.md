@@ -11,6 +11,10 @@ Use the **same APK on both devices**. TVs open **Audio streaming → Share** by 
 
 For Tailscale over 5G, choose **Share → Android capture → Network → VPN only**. If discovery misses a peer, enter its private VPN address. Tap a QR code to enlarge it and temporarily raise brightness.
 
+For **Direct video** and **Listen → ADB capture** through a Tailscale subnet router, enter the target’s usual LAN address and current ADB connection port. When the destination is off the local LAN and the VPN advertises a matching route, cpyshare tries to bind the connection to the VPN. Direct video retries up to three times after a network change interrupts the stream. For audio, enable **Restore interrupted playback** to reconnect.
+
+Direct TCP audio needs a return connection from the source to the listener. If the tablet cannot route back, the log can show ADB authorization followed by a callback timeout. Test the saved device with **Test connection**, then start audio and export **FAQ & Help → Save log** to distinguish those stages.
+
 If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterward. The text file includes recent events from both sources, even after reopening the app.
 
 ## Direct video

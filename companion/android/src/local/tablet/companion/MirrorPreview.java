@@ -17,6 +17,7 @@ import org.json.JSONObject;
 final class MirrorPreview {
     interface Listener {
         void size(int width, int height);
+        default void reconnecting() {}
         void ended(String reason);
     }
 

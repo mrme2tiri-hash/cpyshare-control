@@ -111,6 +111,8 @@ final class AudioServer implements Closeable {
         return accept(remote, null, deadline);
     }
 
+    String relayStage = "waiting for callback";
+
     Socket acceptRelay(InetAddress expectedHost) throws IOException {
         return accept(false, expectedHost, System.nanoTime() + TimeUnit.SECONDS.toNanos(7));
     }
@@ -123,13 +125,16 @@ final class AudioServer implements Closeable {
             try {
                 if (expectedHost == null) AudioControl.offer((SSLSocket)socket, remote, false);
                 else if (!expectedHost.equals(socket.getInetAddress())) {
+                    relayStage = "unexpected source address";
                     socket.close();
                     continue;
                 }
+                if (expectedHost != null) relayStage = "callback TLS";
                 socket.setSoTimeout(3500);
                 socket.setTcpNoDelay(true);
                 byte[] answer = new byte[expected.length];
                 new DataInputStream(socket.getInputStream()).readFully(answer);
+                if (expectedHost != null) relayStage = "callback ticket";
                 if (MessageDigest.isEqual(answer, expected) && System.nanoTime() < deadline) {
                     listener.close();
                     return socket;

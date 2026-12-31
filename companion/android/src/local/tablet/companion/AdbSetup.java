@@ -382,6 +382,10 @@ final class AdbSetup {
                     : "ADB authorization failed. Unlock the sharing device and approve the connection.";
         if ("Sharing device audio unavailable".equals(error.getMessage()) || "Upload failed".equals(error.getMessage()))
             return "ADB connected but capture could not start. Unlock the sharing device and check Android 11+ support.";
+        String reason = ShareNetwork.reason(error);
+        if (reason.equals("connection refused")) return "Connection refused. Check the current ADB connection port.";
+        if (reason.endsWith("unreachable")) return "Device unreachable. Check the LAN or VPN subnet route.";
+        if (reason.equals("timeout")) return "Connection timed out. Check the VPN route and device port.";
         return secure ? "Cannot connect. Check Wi-Fi and the Wireless debugging connection port or use Find nearby."
                 : "Cannot connect. Check the address and legacy port, then approve debugging on the sharing device.";
     }

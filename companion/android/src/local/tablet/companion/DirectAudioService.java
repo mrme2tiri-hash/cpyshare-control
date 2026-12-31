@@ -812,6 +812,17 @@ public final class DirectAudioService extends Service {
     private void finishPeer(Peer peer, String message) {
         // A replaced worker can return while its slot waits for the retry timer.
         if (stopped || slots[peer.index] != peer || (peer.closed && !message.isEmpty())) return;
+        // A handoff invalidates the old TCP callback address. Reopen TCP on
+        // the new route before using any explicitly enabled ADB fallback.
+        if (!message.isEmpty() && peer.traffic.tcp && peer.retry != null && peer.connected
+                && !peer.stopping && !peer.codecFailure && peer.attempts == 0
+                && option("recover", false) && ShareNetwork.lastChange > 0
+                && android.os.SystemClock.elapsedRealtime() - ShareNetwork.lastChange < 15000) {
+            peer.retry.removeExtra("tcpFallback");
+            logPeer(peer, "Network changed · reopening Direct TCP");
+            replace(peer, 1);
+            return;
+        }
         if (!message.isEmpty() && fallbackTcp(peer)) return;
         if (!message.isEmpty() && peer.opus && peer.codecFailure && peer.retry != null
                 && option("pcmFallback", false)) {

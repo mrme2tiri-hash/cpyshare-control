@@ -222,6 +222,16 @@ final class FullPreview extends Dialog {
                                 reveal();
                             });
                         }
+                        public void reconnecting() {
+                            owner.runOnUiThread(() -> {
+                                if (closed) return;
+                                ready = touching = false;
+                                resetHold();
+                                closeKeys();
+                                status.setText("Network changed · Reconnecting…");
+                                status.setVisibility(View.VISIBLE);
+                            });
+                        }
                         public void ended(String reason) {
                             owner.runOnUiThread(() -> {
                                 if (closed) return;

@@ -18,13 +18,13 @@ import java.util.concurrent.BlockingQueue;
 final class DirectVideo {
     private final Context app;
     private final Intent target;
-    private final Socket socket = new Socket();
+    private volatile Socket socket = new Socket();
     private volatile boolean closed;
     private Thread worker;
     java.util.function.Consumer<DirectKeys> lockChanged;
     boolean encrypted() { return target.getBooleanExtra("adbWireless", true); }
 
-    private void watchLock(AdbConnection adb, String id) {
+    private void watchLock(AdbConnection adb, String id, Socket session) {
         String path = "/data/local/tmp/cpyshare-keys-" + id + ".jar";
         try {
             LocalAdb.upload(app, adb, path, "keys.jar");
@@ -32,8 +32,9 @@ final class DirectVideo {
                     + " && CLASSPATH=" + path + " app_process / local.tablet.keypad.KeySink direct 2>/dev/null")) {
                 DirectKeys keys = new DirectKeys(stream);
                 boolean locked = false;
-                while (!closed) {
+                while (!closed && socket == session) {
                     boolean next = keys.request(127).equals("locked");
+                    if (session != socket) return;
                     if (next != locked) lockChanged.accept(next ? keys : null);
                     locked = next;
                     Thread.sleep(1200);
@@ -41,7 +42,7 @@ final class DirectVideo {
             }
         } catch (Exception unavailable) {
             if (!closed && !(unavailable instanceof InterruptedException)) AppLog.event(app, "Lock status unavailable");
-        } finally { lockChanged.accept(null); }
+        } finally { if (session == socket) lockChanged.accept(null); }
     }
 
     DirectVideo(Context app, Intent target) {
@@ -52,52 +53,88 @@ final class DirectVideo {
     void start(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) {
         if (closed || worker != null) { surface.release(); return; }
         worker = new Thread(() -> {
-            String stage = "connection";
+            String reason = "Video disconnected.";
             AppLog.event(app, "Direct video requested");
             try {
-                String host = target.getStringExtra("tvAddress");
-                if (closed || host == null || host.isEmpty() || !MirrorPreview.remote(host)) return;
-                int port = target.getIntExtra("adbPort", 0);
-                boolean wireless = target.getBooleanExtra("adbWireless", true);
-                if (wireless) port = SharingDevices.refresh(app, host, port);
-                try (AdbConnection adb = LocalAdb.connect(app, host, socket, port, wireless)) {
-                    if (closed) return;
-                    stage = "server startup";
-                    String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
-                    String path = "/data/local/tmp/cpyshare-video-" + id + ".jar";
-                    LocalAdb.upload(app, adb, path, "scrcpy-server.jar");
-                    String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
-                            + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
-                            + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                            + " tunnel_forward=true audio=false video_codec=h264 max_size=1280 max_fps=30 video_bit_rate=4000000"
-                            + " control=true clipboard_autosync=false send_device_meta=false send_dummy_byte=false"
-                            + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
-                    String address = "localabstract:scrcpy_" + id;
-                    try (AdbStream shell = adb.open(command);
-                         AdbStream video = awaitVideo(adb, shell, address);
-                         AdbStream input = adb.open(address)) {
-                        DataInputStream data = new DataInputStream(LocalAdb.reader(video, null));
-                        if (data.readInt() != 0x68323634) throw new IOException("H264 unavailable");
-                        stage = "playback";
-                        socket.setSoTimeout(0); // An idle screen may produce no video frames.
-                        Thread controls = new Thread(() -> control(input, events), "direct-video-input");
-                        Thread lock = new Thread(() -> watchLock(adb, id), "direct-lock");
-                        lock.start();
-                        controls.start();
-                        try { decode(data, surface, listener); }
-                        finally { lock.interrupt(); controls.interrupt(); }
+                for (int attempt = 0; !closed; attempt++) {
+                    if (attempt > 0) {
+                        listener.reconnecting();
+                        lockChanged.accept(null);
+                        AppLog.event(app, "Direct video · network recovery attempt=" + attempt);
+                        Thread.sleep(1000L * attempt);
+                        if (closed) break;
+                        events.clear();
+                        socket = new Socket();
                     }
+                    long started = android.os.SystemClock.elapsedRealtime();
+                    try {
+                        reason = stream(surface, events, listener);
+                        break;
+                    } catch (Exception error) {
+                        if (closed) break;
+                        AppLog.event(app, "Direct video " + stage + " · " + ShareNetwork.reason(error));
+                        reason = stage.equals("connection") ? AdbSetup.failureMessage(error, encrypted())
+                                : "Direct video " + stage + " ended. Check the device connection.";
+                        // Allow the default-network callback to catch up with a broken socket.
+                        if (error instanceof IOException && attempt == 0) Thread.sleep(350);
+                        if (!retry(error, attempt, ShareNetwork.lastChange >= started)) break;
+                    } finally { disconnect(); }
                 }
-            } catch (Exception error) {
-                if (!closed) AppLog.event(app, "Direct video " + stage + " · " + error.getClass().getSimpleName());
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
             } finally {
-                disconnect();
                 surface.release();
-                if (!closed) listener.ended("Direct video " + stage + " ended. Check ADB authorization and the device connection.");
+                if (!closed) listener.ended(reason);
                 AppLog.event(app, "Direct video closed");
             }
         }, "direct-video");
         worker.start();
+    }
+
+    static boolean retry(Exception cause, int attempt, boolean changed) {
+        return attempt < 3 && (changed || attempt > 0) && cause instanceof IOException
+                && !(cause instanceof javax.net.ssl.SSLException)
+                && !ShareNetwork.reason(cause).equals("ADB authorization required");
+    }
+
+    private String stage;
+    private String stream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
+        stage = "connection";
+        String host = target.getStringExtra("tvAddress");
+        if (closed || host == null || host.isEmpty() || !MirrorPreview.remote(host)) return "Choose another device.";
+        int port = target.getIntExtra("adbPort", 0);
+        boolean wireless = target.getBooleanExtra("adbWireless", true);
+        if (wireless) port = SharingDevices.refresh(app, host, port);
+        try (AdbConnection adb = LocalAdb.connect(app, host, socket, port, wireless)) {
+            if (closed) return "";
+            stage = "server startup";
+            String id = String.format(Locale.ROOT, "%08x", new java.security.SecureRandom().nextInt(Integer.MAX_VALUE));
+            String path = "/data/local/tmp/cpyshare-video-" + id + ".jar";
+            LocalAdb.upload(app, adb, path, "scrcpy-server.jar");
+            String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
+                    + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
+                    + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
+                    + " tunnel_forward=true audio=false video_codec=h264 max_size=1280 max_fps=30 video_bit_rate=4000000"
+                    + " control=true clipboard_autosync=false send_device_meta=false send_dummy_byte=false"
+                    + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
+            String address = "localabstract:scrcpy_" + id;
+            try (AdbStream shell = adb.open(command);
+                 AdbStream video = awaitVideo(adb, shell, address);
+                 AdbStream input = adb.open(address)) {
+                DataInputStream data = new DataInputStream(LocalAdb.reader(video, null));
+                if (data.readInt() != 0x68323634) throw new IOException("H264 unavailable");
+                stage = "playback";
+                socket.setSoTimeout(0); // An idle screen may produce no video frames.
+                Socket session = socket;
+                Thread controls = new Thread(() -> control(input, events, session), "direct-video-input");
+                Thread lock = new Thread(() -> watchLock(adb, id, session), "direct-lock");
+                lock.start();
+                controls.start();
+                try { decode(data, surface, listener); }
+                finally { lock.interrupt(); controls.interrupt(); }
+            }
+        }
+        return "Video ended.";
     }
 
     private AdbStream awaitVideo(AdbConnection adb, AdbStream shell, String address) throws Exception {
@@ -178,7 +215,7 @@ final class DirectVideo {
         }
     }
 
-    private void control(AdbStream input, BlockingQueue<String> events) {
+    private void control(AdbStream input, BlockingQueue<String> events, Socket session) {
         Touch touch = new Touch();
         try {
             while (!closed) {
@@ -190,7 +227,7 @@ final class DirectVideo {
         } catch (Exception error) {
             if (!closed && !(error instanceof InterruptedException)) {
                 AppLog.event(app, "Direct video input · " + error.getClass().getSimpleName());
-                disconnect();
+                try { session.close(); } catch (IOException ignored) {}
             }
         }
     }

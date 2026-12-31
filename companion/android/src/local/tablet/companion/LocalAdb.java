@@ -135,17 +135,26 @@ final class LocalAdb {
     static AdbConnection connect(Context c, String host, Socket socket, int port, boolean wireless)
             throws Exception {
         if (port < 1024 || port > 65535) throw new IOException("Invalid ADB port");
+        AppLog.event(c, "ADB " + (wireless ? "wireless" : "legacy") + " port=" + port);
         ShareNetwork.connect(c, socket, target(host), port, 5000);
         socket.setTcpNoDelay(true);
         socket.setSoTimeout(60000);
         AdbCrypto key = identity(c);
-        Socket transport = wireless ? WirelessAdb.upgrade(c, socket) : new Transport(socket, null);
+        Socket transport;
+        try {
+            transport = wireless ? WirelessAdb.upgrade(c, socket) : new Transport(socket, null);
+        } catch (Exception failure) {
+            AppLog.event(c, "ADB negotiation · " + ShareNetwork.reason(failure));
+            throw failure;
+        }
         AdbConnection adb = AdbConnection.create(transport, key);
         try {
             if (!adb.connect(55, TimeUnit.SECONDS, false)) throw new IOException("Authorization needed");
+            AppLog.event(c, "ADB authorized");
             transport.setSoTimeout(12000);
             return adb;
         } catch (Exception failure) {
+            AppLog.event(c, "ADB authorization · " + ShareNetwork.reason(failure));
             adb.close();
             throw failure;
         }
@@ -210,6 +219,7 @@ final class LocalAdb {
                     relay.connect(c, adb, socket, id);
                     direct = true;
                 } catch (Exception failed) {
+                    AppLog.event(c, "Audio TCP relay · " + ShareNetwork.reason(failed));
                     relay.close();
                     if (socket.isClosed() || failed instanceof InterruptedException) throw failed;
                     if (!TcpAudio.allowFallback(c)) throw new TcpAudio.Unavailable(failed);

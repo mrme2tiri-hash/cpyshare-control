@@ -44,10 +44,12 @@ public final class CpyshareApp extends Application implements Application.Activi
                             + (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ? " Ethernet" : "")
                             + (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ? " VPN" : "")
                             + " validated=" + caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    if (last != null && !type.equals(last)) ShareNetwork.lastChange = android.os.SystemClock.elapsedRealtime();
                     if (!type.equals(last)) AppLog.event(CpyshareApp.this, type);
                     last = type;
                 }
                 @Override public void onLost(Network network) {
+                    ShareNetwork.lastChange = android.os.SystemClock.elapsedRealtime();
                     last = null;
                     AppLog.event(CpyshareApp.this, "Default network lost");
                 }

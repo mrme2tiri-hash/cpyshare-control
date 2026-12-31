@@ -45,7 +45,14 @@ final class TcpAudio implements Closeable {
         endpoint = AudioServer.relay(control.getLocalAddress(), slot);
         if (closed) throw new IOException("Stopped");
         process.write((endpoint.invite + "\n").getBytes(StandardCharsets.US_ASCII));
-        tls = endpoint.acceptRelay(control.getInetAddress());
+        AppLog.event(context, "Audio TCP · waiting for source callback · slot=" + slot);
+        try {
+            tls = endpoint.acceptRelay(control.getInetAddress());
+        } catch (IOException failure) {
+            AppLog.event(context, "Audio TCP · " + endpoint.relayStage + " failed · slot=" + slot);
+            throw failure;
+        }
+        AppLog.event(context, "Audio TCP · return connection authenticated · slot=" + slot);
         tls.setTcpNoDelay(true);
         tls.setSoTimeout(0);
     }
