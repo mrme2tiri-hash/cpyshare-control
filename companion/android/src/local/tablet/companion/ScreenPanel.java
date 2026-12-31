@@ -10,8 +10,12 @@ import android.widget.*;
 import java.io.IOException;
 
 /** Android's consent-based, view-only counterpart to Direct video. */
-public final class ScreenActivity extends Activity {
-    private static final int CAPTURE = 1, SCAN = 2, CAMERA = 3;
+final class ScreenPanel {
+    private final MainActivity owner;
+    private final LinearLayout sender, viewer;
+    private final Button viewTab, shareTab;
+    private boolean sharing, resumed;
+    private static final int CAPTURE = 921, SCAN = 922, CAMERA = 923;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout body, idle;
     private TextView status;
@@ -27,25 +31,27 @@ public final class ScreenActivity extends Activity {
         return new AudioInvite("cpy1/" + value.trim().substring(5));
     }
 
-    private int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+    private int dp(int n) { return Math.round(n * owner.getResources().getDisplayMetrics().density); }
 
     private Button action(String title, View.OnClickListener click) {
-        Button b = new Button(this);
+        Button b = new Button(owner);
         b.setAllCaps(false);
         b.setText(title);
-        b.setTextColor(palette.ink);
-        b.setBackground(VideoPicker.round(palette.fill, dp(26)));
+        Palette.Action role = Palette.action(title, false);
+        boolean dark = Palette.dark(owner);
+        b.setTextColor(role == null ? palette.ink : role.ink(dark));
+        b.setBackground(VideoPicker.round(role == null ? palette.fill : role.surface(dark), dp(26)));
         b.setOnClickListener(click);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = dp(10);
         b.setMinHeight(dp(50));
         body.addView(b, lp);
-        if (DirectAudioActivity.isTV(this)) AppDialog.navigation(b, Palette.dark(this));
+        if (DirectAudioActivity.isTV(owner)) AppDialog.navigation(b, Palette.dark(owner));
         return b;
     }
 
     private TextView text(String value, int size) {
-        TextView t = new TextView(this);
+        TextView t = new TextView(owner);
         t.setText(value);
         t.setTextColor(palette.ink);
         t.setTextSize(size);
@@ -54,51 +60,49 @@ public final class ScreenActivity extends Activity {
         return t;
     }
 
-    @Override public void onCreate(Bundle state) {
-        boolean dark = Palette.dark(this);
-        setTheme(dark ? android.R.style.Theme_Material_NoActionBar : android.R.style.Theme_Material_Light_NoActionBar);
-        super.onCreate(state);
-        palette = new Palette(this, dark);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        scroll.setBackgroundColor(palette.page);
-        body = new LinearLayout(this);
-        body.setPadding(dp(18), dp(12), dp(18), dp(24));
-        body.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(body);
-        text("Screen sharing", 24);
+    ScreenPanel(MainActivity owner, LinearLayout sender, LinearLayout viewer, LinearLayout receive,
+                Button viewTab, Button shareTab) {
+        this.owner = owner;
+        this.sender = sender;
+        this.viewer = viewer;
+        this.viewTab = viewTab;
+        this.shareTab = shareTab;
+        viewTab.setOnClickListener(v -> select(false));
+        shareTab.setOnClickListener(v -> select(true));
+        palette = new Palette(owner, Palette.dark(owner));
+        body = sender;
+        text("Screen sharing · No ADB needed", 18);
         status = text("", 16);
-        qr = new ImageView(this);
+        qr = new ImageView(owner);
         qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
         body.addView(qr, -1, dp(272));
-        zoom = new QrZoom(this, qr);
+        zoom = new QrZoom(owner, qr);
         copy = action("Copy invite", v -> {
             if (shown.isEmpty()) return;
             ClipData clip = ClipData.newPlainText("Screen invite", shown);
             PersistableBundle extras = new PersistableBundle();
             extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
             clip.getDescription().setExtras(extras);
-            getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+            owner.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
         });
-        stop = action("Stop sharing", v -> stopService(new Intent(this, ScreenService.class)));
-        LinearLayout root = body;
-        body = idle = new LinearLayout(this);
+        stop = action("Stop sharing", v -> owner.stopService(new Intent(owner, ScreenService.class)));
+        body = idle = new LinearLayout(owner);
         idle.setOrientation(LinearLayout.VERTICAL);
-        root.addView(idle);
-        Button share = action("Share my screen", v -> {
+        sender.addView(idle);
+        action("Start sharing", v -> {
             try {
-                startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), CAPTURE);
+                owner.startActivityForResult(owner.getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), CAPTURE);
             } catch (RuntimeException unavailable) { toast("Screen capture is unavailable on this device."); }
         });
-        share.setTextColor(palette.onAccent);
-        share.setBackground(VideoPicker.round(palette.accent, dp(26)));
-        text("View another screen", 19);
-        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+        body = receive;
+        text("View a shared screen", 18);
+        text("Scan or paste an invite. No ADB needed.", 14);
+        if (owner.getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
             action("Scan screen QR", v -> {
-                if (checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan();
-                else requestPermissions(new String[]{android.Manifest.permission.CAMERA}, CAMERA);
+                if (owner.checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan();
+                else owner.requestPermissions(new String[]{android.Manifest.permission.CAMERA}, CAMERA);
             });
-        code = new EditText(this);
+        code = new EditText(owner);
         code.setHint("Paste a screen invite");
         code.setSingleLine();
         code.setSaveEnabled(false);
@@ -107,16 +111,13 @@ public final class ScreenActivity extends Activity {
         code.setHintTextColor(palette.muted);
         body.addView(code, -1, dp(56));
         action("View screen", v -> view(code.getText().toString()));
-        body = root;
-        action("Back", v -> finish());
-        setContentView(scroll);
+
     }
 
-    private void toast(String message) { Toast.makeText(this, message, Toast.LENGTH_LONG).show(); }
-    private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), SCAN); }
+    private void toast(String message) { Toast.makeText(owner, message, Toast.LENGTH_LONG).show(); }
+    private void scan() { owner.startActivityForResult(new Intent(owner, ScanActivity.class), SCAN); }
 
-    @Override public void onRequestPermissionsResult(int request, String[] names, int[] grants) {
-        super.onRequestPermissionsResult(request, names, grants);
+    void permission(int request, int[] grants) {
         if (request == CAMERA && grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) scan();
     }
 
@@ -125,18 +126,17 @@ public final class ScreenActivity extends Activity {
         try {
             AudioInvite parsed = parse(invite);
             code.setText("");
-            startActivity(new Intent(this, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            owner.startActivity(new Intent(owner, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra("screenInvite", invite.trim()).putExtra("tvAddress", parsed.address.getHostAddress()));
         } catch (IOException invalid) { toast("Use the QR or invite from Screen sharing."); }
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
-        if (result != RESULT_OK || data == null) return;
+    void result(int request, int result, Intent data) {
+        if (result != Activity.RESULT_OK || data == null) return;
         if (request == SCAN) view(data.getStringExtra("invite"));
         if (request == CAPTURE) {
             code.setText("");
-            try { startForegroundService(new Intent(this, ScreenService.class).putExtra("grant", data)); }
+            try { owner.startForegroundService(new Intent(owner, ScreenService.class).putExtra("grant", data)); }
             catch (RuntimeException blocked) { toast("Android blocked screen sharing."); }
         }
     }
@@ -151,8 +151,8 @@ public final class ScreenActivity extends Activity {
                 zoom.close();
                 qr.setImageBitmap(waiting ? ScanActivity.renderCode(value) : null);
             }
-            if (active == null || waiting) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            if (waiting) owner.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            else owner.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
             idle.setVisibility(active == null ? View.VISIBLE : View.GONE);
             stop.setVisibility(active == null ? View.GONE : View.VISIBLE);
             qr.setVisibility(waiting ? View.VISIBLE : View.GONE);
@@ -164,7 +164,26 @@ public final class ScreenActivity extends Activity {
         }
     };
 
-    @Override protected void onResume() { super.onResume(); refresh.run(); }
-    @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
-    @Override protected void onDestroy() { zoom.close(); super.onDestroy(); }
+    boolean sharing() { return sharing; }
+
+    void select(boolean share) {
+        sharing = share;
+        viewer.setVisibility(share ? View.GONE : View.VISIBLE);
+        sender.setVisibility(share ? View.VISIBLE : View.GONE);
+        for (Button tab : new Button[]{viewTab, shareTab}) {
+            boolean selected = (tab == shareTab) == share;
+            tab.setSelected(selected);
+            tab.setBackground(VideoPicker.round(selected ? palette.accent : palette.fill, dp(26)));
+            tab.setTextColor(selected ? palette.onAccent : palette.ink);
+        }
+        ui.removeCallbacks(refresh);
+        if (!share) {
+            zoom.close();
+            owner.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        } else if (resumed) refresh.run();
+    }
+
+    void resume() { resumed = true; if (sharing) refresh.run(); }
+    void pause() { resumed = false; ui.removeCallbacks(refresh); }
+    void destroy() { pause(); zoom.close(); }
 }

@@ -98,6 +98,7 @@ public final class MainActivity extends Activity {
     private int videoWidth, videoHeight;
     private android.view.TextureView picture;
     private Button previewButton;
+    private ScreenPanel screens;
     private String previewId;
     private JSONObject state;
     private AlertDialog dialog;
@@ -329,27 +330,31 @@ public final class MainActivity extends Activity {
         audio.setTextColor(ink);
         audio.setBackground(shape(soft, 24));
 
-        Button direct = button(body, "Direct video · No PC needed", v -> directVideo());
+        LinearLayout tabs = line(body);
+        Button viewTab = half(tabs, "View", null);
+        Button shareTab = half(tabs, "Share", null);
+        LinearLayout sender = box(body, true);
+        LinearLayout viewer = box(body, false);
+        LinearLayout receive = box(viewer, true);
+        screens = new ScreenPanel(this, sender, viewer, receive, viewTab, shareTab);
+        screens.select(bundle != null ? bundle.getBoolean("shareScreen") : getIntent().getBooleanExtra("shareScreen", false));
+        Button direct = button(viewer, "Direct video · No PC needed", v -> directVideo());
         direct.setTextColor(ink);
         direct.setBackground(shape(soft, 24));
-        Button shareScreen = button(body, "Screen sharing · No ADB needed", v ->
-                startActivity(new Intent(this, ScreenActivity.class)));
-        shareScreen.setTextColor(ink);
-        shareScreen.setBackground(shape(soft, 24));
 
-        LinearLayout header = line(body);
+        LinearLayout header = line(viewer);
         header.setGravity(Gravity.CENTER_VERTICAL);
         transport = label(header, "PAIRING", 14, accent, true);
         transport.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
         Help.question(this, header, "pair", accent);
-        picker = button(body, "", v -> pickDevice());
+        picker = button(viewer, "", v -> pickDevice());
         picker.setVisibility(View.GONE);
-        title = label(body, "", 20, ink, true);
+        title = label(viewer, "", 20, ink, true);
         title.setVisibility(View.GONE);
-        summary = label(body, "", 16, muted, false);
-        networkWarning = label(body, "", 14, errorColor, true);
+        summary = label(viewer, "", 16, muted, false);
+        networkWarning = label(viewer, "", 14, errorColor, true);
         networkWarning.setVisibility(View.GONE);
-        message = label(body, "", 15, errorColor, false);
+        message = label(viewer, "", 15, errorColor, false);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         message.setVisibility(View.GONE);
         message.addTextChangedListener(new android.text.TextWatcher() {
@@ -360,16 +365,16 @@ public final class MainActivity extends Activity {
             public void afterTextChanged(android.text.Editable s) {}
         });
 
-        retry = button(body, "Retry controls", v -> {
+        retry = button(viewer, "Retry controls", v -> {
             if (!busy && !polling) command("status");
         });
-        forget = button(body, "Forget this session", v -> {
+        forget = button(viewer, "Forget this session", v -> {
             dialog = new AppDialog(this).setTitle("Forget this session?")
                     .setMessage("This stops audio playback on this device. On the PC, disconnect the old session and choose Pair device over USB or Wi-Fi.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Forget", (d, which) -> endSession()).show();
         });
-        pairing = box(body, true);
+        pairing = box(viewer, true);
         label(pairing, "Pairing required", 20, ink, true);
         pairingSteps = label(pairing, "", 15, muted, false);
         code = new EditText(this);
@@ -400,7 +405,7 @@ public final class MainActivity extends Activity {
         pair = half(pairingActions, "Pair", v -> submitCode());
 
 
-        controls = box(body, false);
+        controls = box(viewer, false);
         LinearLayout session = box(controls, true);
         label(session, "Session controls", 19, ink, true);
         picture = new android.view.TextureView(this);
@@ -430,8 +435,7 @@ public final class MainActivity extends Activity {
         picture.setVisibility(View.GONE);
         session.addView(picture, -1, dp(204));
         previewButton = button(session, "Show preview", v -> togglePreview());
-        previewButton.setBackground(shape(soft, 24));
-        previewButton.setTextColor(ink);
+        previewCaption("Show preview");
         new Toggle(session, "Session", "mirror");
         recover = button(session, "Restart scrcpy for this device", v -> command("recover"));
 
@@ -618,6 +622,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         super.onRequestPermissionsResult(request, names, results);
+        if (screens != null) screens.permission(request, results);
         if (request != PAIR_CAMERA) return;
         if (results.length > 0 && results[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
             scanPairing();
@@ -637,6 +642,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (screens != null) screens.select(intent.getBooleanExtra("shareScreen", false));
         if (intent.hasExtra("port")) {
             setIntent(intent);
             begin(intent);
@@ -728,6 +734,13 @@ public final class MainActivity extends Activity {
 
     private boolean otherDevice() { return state != null && state.optBoolean("other"); }
 
+    private void previewCaption(String caption) {
+        previewButton.setText(caption);
+        Palette.Action role = Palette.action(caption, false);
+        previewButton.setBackground(shape(role.surface(Palette.dark(this)), 24));
+        previewButton.setTextColor(role.ink(Palette.dark(this)));
+    }
+
     private void stopPreview() {
         if (preview == null) return;
         AppLog.event(this, "Preview closed");
@@ -738,7 +751,7 @@ public final class MainActivity extends Activity {
         old.close();
         picture.setSurfaceTextureListener(null);
         picture.setVisibility(View.GONE);
-        previewButton.setText("Show preview");
+        previewCaption("Show preview");
     }
 
     private void togglePreview() {
@@ -748,7 +761,7 @@ public final class MainActivity extends Activity {
         MirrorPreview current = preview = new MirrorPreview();
         previewId = state.optString("profile");
         picture.setContentDescription("Live preview of " + state.optString("name") + ". Double tap for fullscreen.");
-        previewButton.setText("Cancel preview");
+        previewCaption("Cancel preview");
         picture.setVisibility(View.VISIBLE);
         current.start(port, fingerprint, token, previewId, picture, new MirrorPreview.Listener() {
             public void size(int width, int height) {
@@ -758,7 +771,7 @@ public final class MainActivity extends Activity {
                     videoHeight = height;
                     FullPreview.fit(picture, width, height);
                     if (fullscreen != null) fullscreen.resize(width, height);
-                    previewButton.setText("Hide preview");
+                    previewCaption("Hide preview");
                 });
             }
             public void ended(String reason) {
@@ -1121,9 +1134,15 @@ public final class MainActivity extends Activity {
         }
     };
 
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (screens != null) state.putBoolean("shareScreen", screens.sharing());
+    }
+
     @Override protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
+        if (screens != null) screens.resume();
         resumed = true;
         refreshControls();
         if (online && token != null) command("status");
@@ -1131,6 +1150,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (screens != null) screens.result(request, result, data);
         if (AppLog.result(this, request, result, data)) return;
         if (request == PAIR_SCAN) {
             if (result != RESULT_OK || data == null || token != null || busy) return;
@@ -1145,8 +1165,9 @@ public final class MainActivity extends Activity {
         }
         SettingsBackup.result(this, request, result, data);
     }
-    @Override protected void onPause() { stopPreview(); closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
+    @Override protected void onPause() { if (screens != null) screens.pause(); stopPreview(); closeKeys(); resumed = false; stopMixer(); ui.removeCallbacks(tick); super.onPause(); }
     @Override protected void onDestroy() {
+        if (screens != null) screens.destroy();
         generation++;
         if (dialog != null) dialog.dismiss();
         worker.shutdownNow();

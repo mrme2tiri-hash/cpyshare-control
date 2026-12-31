@@ -178,7 +178,7 @@ final class DirectVideo {
     }
 
     private void receiveScreen(Surface surface, MirrorPreview.Listener listener) throws Exception {
-        AudioInvite invite = ScreenActivity.parse(target.getStringExtra("screenInvite"));
+        AudioInvite invite = ScreenPanel.parse(target.getStringExtra("screenInvite"));
         try (Socket client = Link.socket(invite.pin)) {
             socket = client;
             if (closed) return;

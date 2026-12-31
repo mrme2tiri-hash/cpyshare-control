@@ -151,13 +151,23 @@ public class LaunchTest {
     }
 
     @Test public void screenSharingRequiresExplicitConsent() {
-        try (ActivityController<ScreenActivity> controller = Robolectric.buildActivity(ScreenActivity.class).setup()) {
-            ScreenActivity activity = controller.get();
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
             View root = activity.findViewById(android.R.id.content);
-            assertTrue(find(root, "Share my screen").isShown());
+            assertTrue(find(root, "View").isSelected());
+            assertTrue(find(root, "View screen").isShown());
+            assertNull(find(root, "Start sharing"));
+            find(root, "Share").performClick();
+            assertTrue(find(root, "Share").isSelected());
+            assertNull(find(root, "View screen"));
+            assertNull(find(root, "Direct video · No PC needed"));
+            assertEquals(Palette.Action.START.ink(Palette.dark(activity)),
+                    ((TextView)find(root, "Start sharing")).getCurrentTextColor());
+            assertNull(find(root, "Stop sharing"));
+            find(root, "View").performClick();
             assertTrue(find(root, "View screen").isShown());
             assertNull(find(root, "Stop sharing"));
-            activity.onActivityResult(1, android.app.Activity.RESULT_CANCELED, null);
+            activity.onActivityResult(921, android.app.Activity.RESULT_CANCELED, null);
             assertNull(org.robolectric.Shadows.shadowOf(activity).getNextStartedService());
             assertArrayEquals(new int[]{720,1280}, ScreenService.fit(1080,1920));
             assertArrayEquals(new int[]{1280,720}, ScreenService.fit(1920,1080));

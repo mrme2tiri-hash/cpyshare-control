@@ -38,7 +38,7 @@ public final class ScreenService extends Service {
             String channel = "screen-share";
             getSystemService(NotificationManager.class).createNotificationChannel(
                     new NotificationChannel(channel, "Screen sharing", NotificationManager.IMPORTANCE_LOW));
-            PendingIntent open = PendingIntent.getActivity(this, 84, new Intent(this, ScreenActivity.class)
+            PendingIntent open = PendingIntent.getActivity(this, 84, new Intent(this, MainActivity.class).putExtra("pcControls", true).putExtra("shareScreen", true)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE);
             PendingIntent stop = PendingIntent.getService(this, 84, new Intent(this, ScreenService.class)
                     .setAction("stop"), PendingIntent.FLAG_IMMUTABLE);

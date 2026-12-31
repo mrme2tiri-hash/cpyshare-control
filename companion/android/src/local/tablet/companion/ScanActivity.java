@@ -97,7 +97,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
                 return result;
             }
             if (result.startsWith("cpyadb/")) LocalAdb.address(result.substring(7));
-            else if (result.startsWith("cpyv/")) ScreenActivity.parse(result);
+            else if (result.startsWith("cpyv/")) ScreenPanel.parse(result);
             else new AudioInvite(result);
             return result.trim();
         } catch (ReaderException e) { return null; }

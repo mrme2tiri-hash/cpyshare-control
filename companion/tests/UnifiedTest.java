@@ -885,8 +885,8 @@ public class UnifiedTest {
         checkCode("cpyadb/192.168.10.5");
         String video = DEMO.replace("cpy1/", "cpyv/");
         checkCode(video);
-        assertEquals(new AudioInvite(DEMO).pin, ScreenActivity.parse(video).pin);
-        try { ScreenActivity.parse(DEMO); fail("audio invite accepted"); }
+        assertEquals(new AudioInvite(DEMO).pin, ScreenPanel.parse(video).pin);
+        try { ScreenPanel.parse(DEMO); fail("audio invite accepted"); }
         catch (java.io.IOException expected) {}
         try { new AudioInvite(video); fail("video invite accepted"); }
         catch (java.io.IOException expected) {}

@@ -31,9 +31,9 @@ final class Palette {
 
     static Action action(CharSequence label, boolean dialogPrimary) {
         String text = label.toString();
-        if (text.equals("Stop") || text.startsWith("Stop ")) return Action.STOP;
+        if (text.equals("Hide preview") || text.equals("Cancel preview") || text.equals("Stop") || text.startsWith("Stop ")) return Action.STOP;
         if (text.equals("Listen")) return dialogPrimary ? Action.START : null;
-        if (text.startsWith("Share with ") || text.startsWith("Listen to ") || text.equals("Connect")
+        if (text.equals("Show preview") || text.equals("View screen") || text.startsWith("Share with ") || text.startsWith("Listen to ") || text.equals("Connect")
                 || text.equals("Start") || text.startsWith("Start ") || text.equals("Play"))
             return Action.START;
         return null;
