@@ -46,8 +46,6 @@ final class AdbSetup {
         host = local ? null : input(form, "Sharing device IPv4 address", InputType.TYPE_CLASS_PHONE);
         if (!local) {
             host.setText(address);
-            if (new ShareNetwork(a).tunnel != null)
-                action("Find by VPN name", v -> findVpnPeer(start));
         }
         EditText name = local ? null : input(form, "Device name (optional)", InputType.TYPE_CLASS_TEXT);
         if (!local) {
@@ -178,32 +176,6 @@ final class AdbSetup {
         text.setPadding(0, Math.round(14 * activity.getResources().getDisplayMetrics().density), 0, 0);
         parent.addView(text);
         return text;
-    }
-
-    private void findVpnPeer(Start start) {
-        if (busy) return;
-        LinearLayout fields = column();
-        EditText name = input(fields, "Tailscale or VPN device name",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        name.setHint("studio-phone");
-        new AppDialog(activity).setTitle("Find by VPN name").setView(fields)
-                .setMessage("Use a MagicDNS name or private hostname. You’ll still need the device’s connection port.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Find", (d, i) -> {
-                    String value = name.getText().toString().trim();
-                    update(true, "Looking up the device on your VPN…");
-                    new Thread(() -> {
-                        String ip = new ShareNetwork(activity).lookup(value);
-                        activity.runOnUiThread(() -> {
-                            if (!dialog.isShowing() || activity.isFinishing() || activity.isDestroyed()) return;
-                            if (ip == null) {
-                                update(false, "No private VPN address found. Check the name or enter the VPN IPv4 address.");
-                                return;
-                            }
-                            dialog.dismiss();
-                            new AdbSetup(activity, ip, start);
-                        });
-                    }, "vpn-name").start();
-                }).show();
     }
 
     private LinearLayout column() {
@@ -383,9 +355,11 @@ final class AdbSetup {
         if ("Sharing device audio unavailable".equals(error.getMessage()) || "Upload failed".equals(error.getMessage()))
             return "ADB connected but capture could not start. Unlock the sharing device and check Android 11+ support.";
         String reason = ShareNetwork.reason(error);
-        if (reason.equals("connection refused")) return "Connection refused. Check the current ADB connection port.";
-        if (reason.endsWith("unreachable")) return "Device unreachable. Check the LAN or VPN subnet route.";
-        if (reason.equals("timeout")) return "Connection timed out. Check the VPN route and device port.";
+        if (reason.equals("connection refused")) return secure
+                ? "Connection refused. Check IP address & port on the Wireless debugging screen."
+                : "Connection refused. Check the legacy ADB port.";
+        if (reason.endsWith("unreachable")) return "Device unreachable. Check the address and network.";
+        if (reason.equals("timeout")) return "Connection timed out. Check the address and device port.";
         return secure ? "Cannot connect. Check Wi-Fi and the Wireless debugging connection port or use Find nearby."
                 : "Cannot connect. Check the address and legacy port, then approve debugging on the sharing device.";
     }

@@ -542,7 +542,7 @@ public final class DirectAudioActivity extends Activity {
         networkButton = button(sender, "Network · " + ShareNetwork.LABELS[ShareNetwork.mode(this)], false, null);
         networkButton.setOnClickListener(v -> new AppDialog(this).setTitle("Sharing network")
                 .setSingleChoiceItems(new String[]{"Automatic · prefer LAN, then VPN", "Wi-Fi or Ethernet only",
-                        "VPN only · Tailscale or other private VPN over Wi-Fi or 5G"},
+                        "VPN only"},
                         ShareNetwork.mode(this), (d, index) -> {
                             prefs.edit().putInt(ShareNetwork.KEY, index).apply();
                             caption(networkButton, "Network · " + ShareNetwork.LABELS[index]);

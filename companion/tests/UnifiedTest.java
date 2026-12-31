@@ -24,20 +24,23 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
-    @Test public void subnetRouterUsesPrivateDestinationAndPreservesHomeLan() throws Exception {
-        java.net.InetAddress tablet = java.net.InetAddress.getByName("192.168.8.180");
-        IpPrefix subnet = IpPrefix.class.getConstructor(java.net.InetAddress.class, int.class)
-                .newInstance(tablet, 24);
-        RouteInfo route = RouteInfo.class.getConstructor(IpPrefix.class, java.net.InetAddress.class, String.class)
-                .newInstance(subnet, null, "tun0");
-        LinkAddress home = LinkAddress.class.getConstructor(java.net.InetAddress.class, int.class)
-                .newInstance(java.net.InetAddress.getByName("192.168.8.9"), 24);
-        assertEquals(24, ShareNetwork.vpnPrefix(tablet, java.util.Collections.emptyList(),
-                java.util.Collections.singletonList(route)));
-        assertEquals(-1, ShareNetwork.vpnPrefix(tablet, java.util.Collections.singletonList(home),
-                java.util.Collections.singletonList(route)));
-        assertEquals(-1, ShareNetwork.vpnPrefix(java.net.InetAddress.getByName("192.168.9.9"),
-                java.util.Collections.emptyList(), java.util.Collections.singletonList(route)));
+    @Test public void outgoingConnectionsUseAndroidRouting() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        for (String host : new String[]{"192.168.8.180", "100.85.5.8", "127.0.0.1"}) {
+            java.net.InetAddress address = java.net.InetAddress.getByName(host);
+            class TestSocket extends java.net.Socket {
+                int calls;
+                @Override public void connect(java.net.SocketAddress remote, int timeout) {
+                    assertEquals(new java.net.InetSocketAddress(address, 45603), remote);
+                    assertEquals(5000, timeout);
+                    calls++;
+                }
+            }
+            try (TestSocket socket = new TestSocket()) {
+                ShareNetwork.connect(context, socket, address, 45603, 5000);
+                assertEquals(1, socket.calls);
+            }
+        }
     }
 
     @Test public void handoffRetriesAreBoundedAndLogsOmitRawMessages() {
@@ -201,12 +204,10 @@ public class UnifiedTest {
         links.setLinkAddresses(java.util.Collections.singletonList(LinkAddress.class
                 .getConstructor(java.net.InetAddress.class, int.class).newInstance(address, 32)));
         cm.setLinkProperties(network, links);
-        assertFalse(new ShareNetwork(c).canReach(address));
         try { DirectAudioService.localAddress(c); fail("Carrier IP accepted"); }
         catch (java.net.NoRouteToHostException expected) {}
         Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN);
         cm.setNetworkCapabilities(network, caps);
-        assertTrue(new ShareNetwork(c).canReach(address));
         assertEquals(address, DirectAudioService.localAddress(c));
         try { new ShareNetwork(c).select(ShareNetwork.LAN, null); fail("VPN accepted as Wi-Fi"); }
         catch (java.net.NoRouteToHostException expected) {}
