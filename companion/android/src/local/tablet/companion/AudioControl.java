@@ -71,7 +71,7 @@ final class AudioControl {
     private boolean interrupted, registered;
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         public void onReceive(Context c, Intent i) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) interrupt(false);
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(i.getAction())) { AppLog.event(c, "Audio output disconnected"); interrupt(false); }
         }
     };
 
@@ -82,6 +82,7 @@ final class AudioControl {
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setOnAudioFocusChangeListener(change -> {
+                    AppLog.event(owner, "Audio focus change=" + change);
                     if (change == AudioManager.AUDIOFOCUS_GAIN) {
                         if (interrupted && owner.option("resume", false)) owner.setPaused(false);
                         interrupted = false;

@@ -318,8 +318,10 @@ final class AdbSetup {
     static String pair(Context context, String target, int number, byte[] secret) {
         try {
             WirelessAdb.pair(context, LocalAdb.target(target), number, secret);
+            AppLog.event(context, "ADB paired");
             return "Paired. Enter the connection port from Wireless debugging.";
         } catch (Exception | LinkageError failure) {
+            AppLog.event(context, "ADB setup failure " + failure.getClass().getSimpleName());
             return "Pairing failed. Check the pairing port and get a fresh code."
                     + (target == null ? " If local access is blocked, pair from the listening device." : "");
         } finally { java.util.Arrays.fill(secret, (byte)0); }
@@ -349,6 +351,7 @@ final class AdbSetup {
                  com.tananaev.adblib.AdbConnection adb = LocalAdb.connect(activity, target, socket, number, secure)) {
                 result = "ADB connected on port " + number + ". No audio started.";
             } catch (Exception | LinkageError failure) {
+                AppLog.event(activity, "ADB connection failure " + failure.getClass().getSimpleName());
                 result = failureMessage(failure, secure);
             }
             String message = result;

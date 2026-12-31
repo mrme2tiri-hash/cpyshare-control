@@ -705,6 +705,7 @@ public final class MainActivity extends Activity {
 
     private void stopPreview() {
         if (preview == null) return;
+        AppLog.event(this, "Preview closed");
         MirrorPreview old = preview;
         preview = null;
         if (fullscreen != null) fullscreen.dismiss();
@@ -718,6 +719,7 @@ public final class MainActivity extends Activity {
     private void togglePreview() {
         if (preview != null) { stopPreview(); return; }
         if (!resumed || !interactive || busy || !MirrorPreview.eligible(state)) return;
+        AppLog.event(this, "Preview requested");
         MirrorPreview current = preview = new MirrorPreview();
         previewId = state.optString("profile");
         picture.setContentDescription("Live preview of " + state.optString("name") + ". Double tap for fullscreen.");
@@ -736,6 +738,7 @@ public final class MainActivity extends Activity {
             }
             public void ended(String reason) {
                 ui.post(() -> {
+                    if (preview == current) AppLog.event(MainActivity.this, "Preview stream ended");
                     if (preview == current) { stopPreview(); message.setText(reason); }
                 });
             }
@@ -1012,6 +1015,7 @@ public final class MainActivity extends Activity {
                     SessionStore.save(getApplicationContext(), requestPort, pin, data.getString("token"));
                 ui.post(() -> {
                     if (session != generation) return;
+                    if (!poll || !online) AppLog.event(this, cmd == null ? "Pairing reply" : poll ? "Dashboard online" : "Dashboard command reply");
                     if (poll) polling = false;
                     else busy = false;
                     if (token != null && !SessionStore.current(token)) {
@@ -1022,6 +1026,7 @@ public final class MainActivity extends Activity {
                     failures = 0;
                     online = true;
                     if (data.optBoolean("resetTarget")) {
+                        AppLog.event(this, "Dashboard target reset");
                         if (dialog != null) dialog.dismiss();
                         closeKeys();
                         state = null;
@@ -1048,6 +1053,7 @@ public final class MainActivity extends Activity {
             } catch (Exception error) {
                 ui.post(() -> {
                     if (session != generation) return;
+                    if (!poll || failures == 0) AppLog.event(this, (cmd == null ? "Pairing" : "Dashboard") + " failure " + error.getClass().getSimpleName());
                     if (poll) polling = false;
                     else busy = false;
                     if (token != null && !SessionStore.current(token)) {
@@ -1100,6 +1106,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (AppLog.result(this, request, result, data)) return;
         if (request == PAIR_SCAN) {
             if (result != RESULT_OK || data == null || token != null || busy) return;
             String digits = ScanActivity.pairCode(data.getStringExtra("invite"), fingerprint);

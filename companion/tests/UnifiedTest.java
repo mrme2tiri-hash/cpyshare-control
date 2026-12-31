@@ -24,6 +24,51 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class UnifiedTest {
+    @Test public void listeningRecoveryRespectsStopAndPause() throws Exception {
+        for (String action : new String[]{"stop", "paused", "disabled", "unexpected"}) {
+            DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+            service.getSharedPreferences("direct", 0).edit().putBoolean("recover", !action.equals("disabled"))
+                    .putBoolean("pauseStop", false).apply();
+            ListeningRecovery.clear(service);
+            java.lang.reflect.Field field = DirectAudioService.class.getDeclaredField("slots");
+            field.setAccessible(true);
+            DirectAudioService.Peer[] slots = (DirectAudioService.Peer[]) field.get(service);
+            for (int i = 0; i < 2; i++) {
+                DirectAudioService.Peer peer = slots[i] = new DirectAudioService.Peer(i, true, false);
+                peer.connected = true;
+                peer.mix = new DirectAudioService.Mix();
+                peer.mix.level = 35 + i;
+                peer.mix.muted = i == 1;
+                peer.retry = new Intent().putExtra("tvAddress", "192.0.2." + (i + 1))
+                        .putExtra("adbWireless", true).putExtra("adbPort", 40000 + i)
+                        .putExtra("adbOpus", true).putExtra("invite", "never-save");
+            }
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.ready = DirectAudioService.reconnectable = 3;
+            DirectAudioService.paused = action.equals("paused");
+            ListeningRecovery.save(service, slots);
+            if (action.equals("stop")) service.onStartCommand(new Intent("stop"), 0, 1);
+            service.onDestroy();
+            Intent restart = Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService();
+            Intent[] restored = ListeningRecovery.take(service);
+            if (!action.equals("unexpected")) {
+                assertNull(restart);
+                assertEquals(0, restored.length);
+                continue;
+            }
+            assertEquals(ListeningRecovery.RESTORE, restart.getAction());
+            assertEquals(2, restored.length);
+            assertEquals("192.0.2.1", restored[0].getStringExtra("tvAddress"));
+            assertEquals(40001, restored[1].getIntExtra("adbPort", 0));
+            assertTrue(restored[1].getBooleanExtra("adbWireless", false));
+            assertTrue(restored[1].getBooleanExtra("restoreMute", false));
+            assertEquals(35, restored[0].getIntExtra("restoreLevel", 0));
+            assertFalse(restored[0].hasExtra("invite"));
+            ListeningRecovery.save(service, slots);
+            assertEquals(0, ListeningRecovery.take(service).length);
+        }
+    }
+
     @Test public void opusRatesFollowConfirmedSources() throws Exception {
         assertEquals(192000, LocalAdb.opusBitrate(false));
         assertEquals(128000, LocalAdb.opusBitrate(true));

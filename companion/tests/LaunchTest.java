@@ -20,6 +20,42 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void saveLogUsesTextDocumentPicker() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity screen = controller.get();
+            Help.faq(screen);
+            android.app.AlertDialog faq = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("Save log", faq.getButton(android.content.DialogInterface.BUTTON_NEGATIVE).getText().toString());
+            faq.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();
+            ShadowLooper.idleMainLooper();
+            android.app.AlertDialog about = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertEquals("Save log", about.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).getText().toString());
+            about.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();
+            ShadowLooper.idleMainLooper();
+            Intent save = org.robolectric.Shadows.shadowOf(screen).getNextStartedActivity();
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, save.getAction());
+            assertEquals("text/plain", save.getType());
+            assertTrue(save.getStringExtra(Intent.EXTRA_TITLE).endsWith(".txt"));
+        }
+    }
+
+    @Test public void diagnosticsRotateAndExportInOrder() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        java.io.File file = new java.io.File(app.getNoBackupFilesDir(), "app-events.txt");
+        AppLog.append(app, 1, "First event");
+        try (java.io.RandomAccessFile log = new java.io.RandomAccessFile(file, "rw")) {
+            log.setLength(1024 * 1024);
+        }
+        AppLog.append(app, 2, "Second event");
+        assertTrue(file.length() < 1024);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        AppLog.write(app, out);
+        String report = out.toString("UTF-8");
+        assertTrue(report.contains("cpyshare app log"));
+        assertTrue(report.contains("First event"));
+        assertTrue(report.indexOf("Second event") > report.indexOf("First event"));
+    }
+
     @Test public void previewDoubleTapAndHideKeepTarget() throws Exception {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();

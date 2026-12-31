@@ -11,6 +11,8 @@ Use the **same APK on both devices**. TVs open **Audio streaming → Share** by 
 
 For Tailscale over 5G, choose **Share → Android capture → Network → VPN only**. If discovery misses a peer, enter its private VPN address. Tap a QR code to enlarge it and temporarily raise brightness.
 
+If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterward. The text file includes recent events from both sources, even after reopening the app.
+
 ## PC dashboard
 
 1. Pair the phone in **Preferences → Device settings → Companion** on Linux. Enable **Allow control and preview of all PC profiles**.
@@ -151,6 +153,8 @@ During playback choose **Show diagnostics** to view the counters. The app keeps 
 
 ## If the sharing device closes the app
 
+Enable **Extra · App preferences → Connection recovery → Restore interrupted playback** to reconnect both ADB sources or a saved bridge after an unexpected service stop. If Android blocks the restart, reopen **Audio streaming**. Paused sessions and one-time invites are excluded.
+
 Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is optional and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
 
 ## Reducing listening delay
@@ -167,7 +171,7 @@ If audio lags behind the picture or responds late to Play or Pause on the sharin
 
 **Reconnect stalled ADB capture** is on by default in **Extra · App preferences**. After eight seconds without new decoded frames, the listener reconnects just the affected direct ADB source, keeping its codec and speaker settings. This can briefly interrupt capture. Silent audio frames count as data. Pausing the listener suspends the check. A sharing app that stops sending frames entirely during a pause can also trigger it.
 
-Automatic recovery allows up to two reconnects. Thirty seconds of steady input restores the retry budget. For failures that close the connection, use the separate **Retry lost ADB or saved bridge connections** option. If playback stays stuck, hold **Restart → Reconnect to source**. Diagnostics distinguish missing ADB capture packets, a wait for decoded audio, and stalled playback. Missing packets alone cannot establish whether the sharing device or network caused a stall.
+Automatic recovery allows up to two reconnects. Thirty seconds of steady input restores the retry budget. For failures that close the connection, use the separate **Restore interrupted playback · ADB and saved bridges** option. If playback stays stuck, hold **Restart → Reconnect to source**. Diagnostics distinguish missing ADB capture packets, a wait for decoded audio, and stalled playback. Missing packets alone cannot establish whether the sharing device or network caused a stall.
 
 Tap **Restart** to refresh audio. With two incoming sources, pick the affected source. Hold **Restart** to clear the queue or reconnect on direct ADB or a saved bridge. Compare **Show diagnostics → Underruns** before and after a stall. If rebuffering continues, compare the network gaps and underruns over the next minute. On a sender, Restart resets capture for all listeners. See [restart and interruptions](../../docs/direct-audio.md#restart-and-interruptions) for pause options and retry limits.
 

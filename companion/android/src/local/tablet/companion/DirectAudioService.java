@@ -139,6 +139,7 @@ public final class DirectAudioService extends Service {
     }
 
     private void replace(Peer peer, int attempts) {
+        logPeer(peer, "Reconnect scheduled · retry=" + attempts);
         peer.close();
         peer.connected = false;
         peer.stats = "";
@@ -159,6 +160,7 @@ public final class DirectAudioService extends Service {
     // UI and service callbacks share the main thread. The renderer only reads gain.
     static final class Mix {
         volatile int level = 100;
+        Runnable remember = () -> {};
         volatile boolean muted;
         volatile String name = "";
         boolean direct, bridge;
@@ -242,6 +244,20 @@ public final class DirectAudioService extends Service {
         }
     }
     private volatile boolean stopped;
+    private String stopReason;
+    private void endSession(String reason) {
+        stopReason = reason;
+        ListeningRecovery.clear(this);
+        AppLog.event(this, "Stop requested · " + reason + " · ready mask=" + ready);
+        stopSelf();
+    }
+
+    private void logPeer(Peer peer, String event) {
+        AppLog.event(this, "Source " + (peer.index + 1) + " · " + event
+                + " · " + (peer.opus ? "Opus " + peer.opusBitrate : peer.mix != null && peer.mix.direct ? "PCM" : "stream")
+                + " · " + (peer.traffic.tcp ? "TCP" : peer.mix != null && peer.mix.direct ? "ADB" : peer.mix != null && peer.mix.bridge ? "bridge" : "Android capture")
+                + " · attempt=" + peer.attempts);
+    }
     private MediaProjection projection;
     private final Handler main = new Handler(Looper.getMainLooper());
 
@@ -266,7 +282,7 @@ public final class DirectAudioService extends Service {
     }
 
     void stopServer() {
-        stopSelf();
+        endSession("Stopped by system media controls.");
     }
 
     void pauseServer(boolean value) {
@@ -278,6 +294,8 @@ public final class DirectAudioService extends Service {
     void setPaused(boolean value) {
         if (stopped || player == null || paused == value) return;
         paused = value;
+        checkpoint();
+        AppLog.event(this, value ? "Audio paused" : "Audio resumed");
         if (value) {
             publishedEpoch++;
             for (Peer peer : slots) if (peer != null) {
@@ -330,7 +348,11 @@ public final class DirectAudioService extends Service {
                 first = second;
                 second = swap;
             }
-            if (player.source() != null && player.source() != first && player.source() != second) {
+            Mix current = player.source();
+            // A bitrate change temporarily closes the transport but keeps the mixer slot.
+            boolean retained = current != null && slots[current.slot] != null && slots[current.slot].mix == current;
+            if (current != null && current != first && current != second && !retained) {
+                AppLog.event(this, "Retiring disconnected media session");
                 // Keep the system card in place on swaps. Retire a disconnected session.
                 player.release();
                 player = new DirectPlayer(this);
@@ -397,6 +419,21 @@ public final class DirectAudioService extends Service {
         return mask == 3 ? -1 : (mask & 1) == 0 ? 0 : 1;
     }
 
+    private long nextHealth;
+
+    private void logPlayback() {
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextHealth || stopped || player == null) return;
+        nextHealth = now + 15000;
+        try {
+            AppLog.event(this, "Playback · foreground type=" + getForegroundServiceType()
+                    + " · ready mask=" + ready + " · second card=" + (secondary != null)
+                    + " · " + player.diagnostics() + " · " + ListeningRecovery.battery(this));
+        } catch (RuntimeException unavailable) {
+            AppLog.event(this, "Playback status unavailable");
+        }
+    }
+
     private void refreshPeers() {
         int mask = 0, live = 0, reusable = 0, adb = 0, opus = 0;
         StringBuilder details = new StringBuilder();
@@ -425,6 +462,11 @@ public final class DirectAudioService extends Service {
         occupied = mask;
         int previousLive = ready;
         ready = live;
+        if (previousLive != live) {
+            checkpoint();
+            nextHealth = 0;
+            AppLog.event(this, "Mixer ready mask=" + live + " · occupied mask=" + mask);
+        }
         stats = details.toString();
         if (!receiving && outputs.length != targets.size()) outputs = targets.toArray(new Peer[0]);
         if (live != 0) {
@@ -443,9 +485,34 @@ public final class DirectAudioService extends Service {
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
-        String action = intent == null ? null : intent.getAction();
+        Intent[] restore = null;
+        if (intent == null || ListeningRecovery.RESTORE.equals(intent.getAction())) {
+            if (active) return restartPolicy();
+            restore = ListeningRecovery.take(this);
+            AppLog.event(this, "Service recovery · sticky=" + (intent == null) + " · sources=" + restore.length);
+            if (restore.length == 0) {
+                endSession("Automatic recovery unavailable. Reconnect from Listen.");
+                return START_NOT_STICKY;
+            }
+            intent = restore[0];
+        }
+        return handle(intent, restore);
+    }
+
+    private void checkpoint() {
+        if (active && receiving && !stopped && stopReason == null) ListeningRecovery.save(this, slots);
+    }
+
+    private int restartPolicy() {
+        return active && receiving && stopReason == null && option("recover", false)
+                ? START_STICKY : START_NOT_STICKY;
+    }
+
+    private int handle(Intent intent, Intent[] restore) {
+        String action = intent.getAction();
         if (action == null || "stop".equals(action)) {
-            stopSelf();
+            endSession(action == null ? "Audio service restarted without a session."
+                    : intent.getBooleanExtra("screenStop", false) ? "Stopped from the app." : "Stopped from the notification.");
             return START_NOT_STICKY;
         }
         if (action.startsWith("server.")) {
@@ -453,7 +520,7 @@ public final class DirectAudioService extends Service {
             else if ("server.stop".equals(action)) stopServer();
             else if ("server.play".equals(action) || "server.pause".equals(action))
                 pauseServer("server.pause".equals(action));
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
         if ("media".equals(action) || action.startsWith("source.")) {
             int index = intent.getIntExtra("slot", -1);
@@ -464,7 +531,7 @@ public final class DirectAudioService extends Service {
                     selectSource(peer.mix);
                 } else sourceKey(peer.mix, intent.getIntExtra("key", 0));
             }
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
         if ("route".equals(action)) {
             int index = intent.getIntExtra("slot", -1);
@@ -478,7 +545,7 @@ public final class DirectAudioService extends Service {
                         .putExtra("tvSpeakers", (route & 2) != 0);
                 replace(peer, 0);
             }
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
         if ("pcm".equals(action) || "opus".equals(action)) {
             int index = intent.getIntExtra("slot", -1);
@@ -491,17 +558,17 @@ public final class DirectAudioService extends Service {
                     replace(peer, 0);
                 }
             }
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
         if ("catchUp".equals(action) || "restart".equals(action) || "reconnect".equals(action)) {
             if (!active) stopSelf();
             else restart(intent.getIntExtra("slot", -1), "reconnect".equals(action), "catchUp".equals(action));
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
         if ("play".equals(action) || "pause".equals(action)) {
             if (player != null) setPaused("pause".equals(action));
             else if (!active) stopSelf();
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
         if ("remove".equals(action) || "add".equals(action)) {
             if (!active) stopSelf();
@@ -519,19 +586,22 @@ public final class DirectAudioService extends Service {
                         if ((address != null && address.equals(peer.retry.getStringExtra("tvAddress")))
                                 || (savedBridge && peer.retry.getBooleanExtra("savedBridge", false))) {
                             temporaryNotice("Already listening to this source. Choose another device.");
-                            return START_NOT_STICKY;
+                            return restartPolicy();
                         }
                     }
                     startPeer(intent, true);
                 }
             }
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
-        if (active) return START_NOT_STICKY;
+        if (active) return restartPolicy();
         if (!"send".equals(action) && !"receive".equals(action)) {
             stopSelf();
-            return START_NOT_STICKY;
+            return restartPolicy();
         }
+        if (restore == null) ListeningRecovery.clear(this);
+        stopReason = null;
+        AppLog.event(this, "Audio service start · " + ListeningRecovery.battery(this));
         notice = "";
         paused = false;
         lastSignal = 0;
@@ -543,6 +613,9 @@ public final class DirectAudioService extends Service {
         autoSync = prefs.getBoolean("autoSync", true);
         reduceClicks = prefs.getBoolean("clicks", false);
         channels = prefs.getInt("channels", ListeningPcm.STEREO);
+        AppLog.event(this, "Session start · " + ("send".equals(action) ? "share" : "listen")
+                + " · mode=" + mode.label + " · autoSync=" + autoSync + " · recovery=" + option("recover", false)
+                + " · keepAwake=" + option("awake", false));
         active = true;
         boolean send = "send".equals(intent.getAction());
         receiving = !send;
@@ -560,12 +633,12 @@ public final class DirectAudioService extends Service {
                 projection = getSystemService(MediaProjectionManager.class)
                         .getMediaProjection(Activity.RESULT_OK, grant);
                 projection.registerCallback(new MediaProjection.Callback() {
-                    @Override public void onStop() { if (!stopped) { status = "Android ended capture. Start sharing again to approve."; stopSelf(); } }
+                    @Override public void onStop() { if (!stopped) { status = "Android ended capture. Start sharing again to approve."; endSession(status); } }
                 }, main);
             }
         } catch (RuntimeException error) {
             status = "Android denied capture or playback. Try again from the app.";
-            stopSelf();
+            endSession(status);
             return START_NOT_STICKY;
         }
         if (getSharedPreferences("direct", MODE_PRIVATE).getBoolean("awake", false)) {
@@ -575,8 +648,12 @@ public final class DirectAudioService extends Service {
                 cpu.acquire(4 * 60 * 60 * 1000L);
             } catch (RuntimeException unavailable) { cpu = null; }
         }
-        startPeer(intent, false);
-        return START_NOT_STICKY;
+        if (restore == null) startPeer(intent, false);
+        else {
+            for (int n = 0; n < restore.length; n++) startPeer(restore[n], n > 0, n, 1);
+            notice = "Restoring playback…";
+        }
+        return restartPolicy();
     }
 
     private static void audioPriority() {
@@ -594,7 +671,12 @@ public final class DirectAudioService extends Service {
         peer.attempts = attempts;
         if (intent.hasExtra("tvAddress") || intent.getBooleanExtra("savedBridge", false)) peer.retry = intent;
         peer.mix = slots[index] == null ? new Mix() : slots[index].mix;
+        if (slots[index] == null) {
+            peer.mix.level = intent.getIntExtra("restoreLevel", 100);
+            peer.mix.muted = intent.getBooleanExtra("restoreMute", false);
+        }
         mixes[index] = peer.mix;
+        peer.mix.remember = this::checkpoint;
         peer.mix.direct = intent.hasExtra("tvAddress");
         peer.mix.slot = index;
         peer.mix.info = null;
@@ -614,7 +696,10 @@ public final class DirectAudioService extends Service {
             peer.mix.name = name.isEmpty() ? tv : name + " · " + tv;
         }
         peer.opus = tv != null && intent.getBooleanExtra("adbOpus", false);
-        peer.opusBitrate = LocalAdb.opusBitrate(slots[1 - index] != null);
+        boolean dual = slots[1 - index] != null || intent.getBooleanExtra("restoreDual", false);
+        intent.removeExtra("restoreDual");
+        peer.opusBitrate = LocalAdb.opusBitrate(dual);
+        logPeer(peer, "Starting");
         boolean duplicate = intent.getBooleanExtra("tvSpeakers", false);
         int minutes = additional ? 0 : intent.getIntExtra("minutes", 0);
         new Thread(() -> {
@@ -647,12 +732,16 @@ public final class DirectAudioService extends Service {
                     receiveAudio(peer, code, reconnect, intent.getBooleanExtra("pcSpeakers", false), duplicate);
                 }
             } catch (TcpAudio.Unavailable unable) {
+                if (!peer.closed) logPeer(peer, "Failure · " + unable.getClass().getSimpleName());
                 result = unable.getMessage();
             } catch (LocalAdb.UnsupportedSpeakers unsupported) {
+                if (!peer.closed) logPeer(peer, "Failure · " + unsupported.getClass().getSimpleName());
                 result = unsupported.getMessage();
             } catch (SocketTimeoutException timeout) {
+                if (!peer.closed) logPeer(peer, "Failure · " + timeout.getClass().getSimpleName());
                 result = send && !peer.connected ? "Invite expired. Try again." : "Connection timed out.";
             } catch (Exception error) {
+                if (!peer.closed) logPeer(peer, "Failure · " + error.getClass().getSimpleName());
                 result = peer.opusError != null ? peer.opusError : peer.connected ? "Device disconnected."
                         : tv != null && authorized[0] ? "Audio playback could not start. Check the listening device’s output and retry."
                         : tv != null ? AdbSetup.failureMessage(error, intent.getBooleanExtra("adbWireless", false))
@@ -689,6 +778,7 @@ public final class DirectAudioService extends Service {
             if (source != null && source.connected && source.opus && source.retry != null
                     && !source.closed && !source.stopping
                     && source.opusBitrate != LocalAdb.opusBitrate(dual)) {
+                logPeer(source, "Change Opus rate to " + LocalAdb.opusBitrate(dual));
                 replace(source, 0);
                 return;
             }
@@ -714,6 +804,7 @@ public final class DirectAudioService extends Service {
         if (!message.isEmpty() && peer.traffic.tcp && !peer.codecFailure && !TcpAudio.allowFallback(this))
             message = "Direct TCP audio interrupted. Retry or choose Via ADB in Extra → Audio transport.";
         if (!peer.connected) invitation = "";
+        logPeer(peer, message.isEmpty() ? "Removed from mixer" : "Stream ended");
         slots[peer.index] = null;
         mixes[peer.index] = null;
         if (receiving && message.isEmpty() && peer.connected && option("pauseStop", true))
@@ -722,8 +813,8 @@ public final class DirectAudioService extends Service {
         refreshPeers();
         adjustOpusRates();
         if (ready == 0 && (occupied == 0 || !receiving)) {
-            status = message.isEmpty() ? "Stopped." : message;
-            stopSelf();
+            status = message.isEmpty() ? "Last source removed." : message;
+            endSession(message.isEmpty() ? "Last source removed." : "Last stream ended.");
         } else {
             notice = message;
         }
@@ -737,6 +828,7 @@ public final class DirectAudioService extends Service {
         boolean stalled = peer.recovery.stalled(now, peer.lastRead, paused);
         if (peer.recovery.recovered(now)) peer.attempts = 0;
         if (stalled) {
+            if (!peer.stallReported) logPeer(peer, "No data for 8 seconds");
             if (option("stallRecovery", true) && fallbackTcp(peer)) return;
             if (AudioRecovery.canRetry(peer.attempts) && option("stallRecovery", true)) {
                 replace(peer, peer.attempts + 1);
@@ -756,6 +848,7 @@ public final class DirectAudioService extends Service {
         main.post(() -> {
             if (stopped || peer.closed) return;
             peer.connected = true;
+            logPeer(peer, "Connected");
             if (receiving) {
                 long now = SystemClock.elapsedRealtime();
                 if (!paused && option("startupSync", true)) peer.startupUntil = now + 30000;
@@ -876,7 +969,7 @@ public final class DirectAudioService extends Service {
                     status = captureMode == CapturePcm.Mode.STANDARD
                             ? "Capture ended. Check permission and start sharing again."
                             : captureMode.label + " capture failed. Try Standard and approve capture again.";
-                    stopSelf();
+                    endSession(status);
                 });
                 return;
             }
@@ -1204,7 +1297,7 @@ public final class DirectAudioService extends Service {
                 dropped = peer.queue.droppedFrames();
                 quietDropped = peer.queue.quietDroppedFrames();
             }
-            String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + (player.priming() ? " · Buffering" : "")
+            String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + " · track=" + output.track.getPlayState() + (player.priming() ? " · Buffering" : "")
                     + " · Est. local delay " + (queued + pending) + " ms"
                     + "\nQueue " + queued + " ms · Target " + player.targetMs() + " ms · Output " + pending + " ms"
                     + adjustment
@@ -1227,6 +1320,8 @@ public final class DirectAudioService extends Service {
             underruns = total;
             main.post(() -> {
                 if (stopped || peer.closed || peer.revision != revision || selected != mode || sync != autoSync || epoch != publishedEpoch) return;
+                logPlayback();
+                logPeer(peer, metrics);
                 peer.stats = metrics;
                 refreshPeers();
             });
@@ -1242,14 +1337,32 @@ public final class DirectAudioService extends Service {
         main.postDelayed(() -> { if (!peer.closed) peer.close(); }, 1200);
     }
 
+    @Override public void onTaskRemoved(Intent rootIntent) {
+        AppLog.event(this, "Audio task removed");
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        AppLog.event(this, "Audio memory pressure level=" + level);
+    }
+
     @Override public void onDestroy() {
-        if (receiving && option("pauseStop", true))
+        checkpoint();
+        boolean recover = active && receiving && !paused && stopReason == null
+                && reconnectable != 0 && ListeningRecovery.enabled(this);
+        AppLog.event(this, "Shutdown · " + ListeningRecovery.battery(this)
+                + " · recover=" + recover + " · reusable mask=" + reconnectable
+                + " · CPU lock=" + (cpu != null && cpu.isHeld()));
+        AppLog.event(this, "Service destroyed · " + (stopReason == null ? "No recorded stop request" : stopReason)
+                + " · ready mask=" + ready + " · paused=" + paused);
+        if (!recover && receiving && option("pauseStop", true))
             for (Peer peer : slots) if (peer != null && peer.connected) peer.stopping = true;
         stopped = true;
         if (focus != null) focus.close();
         if (!receiving && ready != 0 && option("pauseStop", true)) AudioControl.dispatch(this, false);
         for (Peer peer : slots) if (peer != null) {
-            if (receiving && peer.connected && option("pauseStop", true)) pauseAndClose(peer);
+            if (!recover && receiving && peer.connected && option("pauseStop", true)) pauseAndClose(peer);
             else peer.close();
         }
         controls.shutdown();
@@ -1270,10 +1383,11 @@ public final class DirectAudioService extends Service {
         active = false;
         invitation = "";
         if (status.startsWith("Sending") || status.startsWith("Receiving") || status.contains("…")
-                || status.startsWith("Waiting")) status = "Stopped.";
+                || status.startsWith("Waiting")) status = stopReason != null ? stopReason : "Audio service ended unexpectedly. Save the log in FAQ & Help.";
         stats = "";
         if (cpu != null && cpu.isHeld()) cpu.release();
         if (projection != null) projection.stop();
         super.onDestroy();
+        if (recover) ListeningRecovery.restart(getApplicationContext());
     }
 }

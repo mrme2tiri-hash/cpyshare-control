@@ -172,6 +172,12 @@ final class DirectPlayer {
         return n.setStyle(style).build();
     }
 
+    String diagnostics() {
+        PlaybackState state = session.getController().getPlaybackState();
+        return "session active=" + session.isActive() + " · state=" + (state == null ? -1 : state.getState())
+                + " · selected=" + (source == null ? 0 : source.slot + 1);
+    }
+
     void release() {
         released = true;
         session.setActive(false);

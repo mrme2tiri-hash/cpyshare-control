@@ -20,7 +20,11 @@ Disconnecting the companion leaves Android debugging settings in place. Before j
 
 The optional [Linux relay](../companion/tv/README.md) requires separately authorized ADB and prints a private single-use invite in the terminal. It opens a temporary TLS listener on the selected Linux address. Keep terminal scrollback and QR codes private. The TLS connection protects the receiver leg. It cannot encrypt legacy ADB traffic.
 
+When listening recovery is enabled, the app keeps reusable source addresses, ports, playback options and mixer levels in private app storage. Stop clears the recovery record. It is excluded from settings backups and diagnostic exports.
+
 ## Sharing diagnostics
+
+On Android, use **FAQ & Help → Save log** or **About → Save log**. Recent app events, network types, crash locations and audio statistics stay in two rotating private files (about 2 MiB total). The app only exports them when you choose a destination. The log excludes credentials, addresses, media titles and audio content.
 
 Review logs and screenshots before opening a public issue. Remove personal identifiers, device addresses and pairing codes. Keep the following files private.
 

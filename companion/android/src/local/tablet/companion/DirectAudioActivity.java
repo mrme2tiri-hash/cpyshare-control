@@ -98,6 +98,7 @@ public final class DirectAudioActivity extends Activity {
             mute = button(actions, "Mute", false, v -> {
                 if (mix != null) {
                     mix.muted = !mix.muted;
+                    mix.remember.run();
                     update(index, mix);
                 }
             });
@@ -130,7 +131,7 @@ public final class DirectAudioActivity extends Activity {
             media.addView(progress, -1, dp(8));
             volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 public void onStartTrackingTouch(SeekBar bar) {}
-                public void onStopTrackingTouch(SeekBar bar) {}
+                public void onStopTrackingTouch(SeekBar bar) { if (mix != null) mix.remember.run(); }
                 public void onProgressChanged(SeekBar bar, int value, boolean user) {
                     if (user && mix != null) {
                         mix.level = value;
@@ -386,7 +387,7 @@ public final class DirectAudioActivity extends Activity {
         restart.setOnLongClickListener(v -> { restart(true); return true; });
         stop = button(transport, "Stop sharing", true, v -> {
             warning = "";
-            stopService(new Intent(this, DirectAudioService.class));
+            startService(new Intent(this, DirectAudioService.class).setAction("stop").putExtra("screenStop", true));
         });
         add = button(body, "Add listener", false, v -> {
             if (DirectAudioService.receiving) {
@@ -506,7 +507,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Resume after temporary interruptions", "resume", false);
         group(settings, "Connection recovery");
         option(settings, "Reconnect stalled ADB capture", "stallRecovery", true);
-        option(settings, "Retry lost ADB or saved bridge connections", "recover", false);
+        option(settings, "Restore interrupted playback · ADB and saved bridges", "recover", false);
         heading(settings, "Background playback", "awake");
         Switch awake = colors.toggle(this);
         awake.setText("Keep CPU awake during a stream");
@@ -516,6 +517,7 @@ public final class DirectAudioActivity extends Activity {
         switchRow(settings, awake, null);
         button(extras, "Backup and restore", false, v -> SettingsBackup.show(this));
         button(extras, "FAQ & Help", false, v -> Help.faq(this));
+        batteryStatus = text(settings, "", 14, muted);
         button(settings, "Battery and app settings", false, v -> batterySettings());
         if (Build.VERSION.SDK_INT >= 30) showLastExit(settings);
         setContentView(root);
@@ -978,10 +980,11 @@ public final class DirectAudioActivity extends Activity {
                 + (selected == QualityPcm.Mode.STABILITY ? " · Test mode, adds noticeable delay." : ""));
     }
 
+    private TextView batteryStatus;
     private void batterySettings() {
         for (Intent intent : new Intent[]{
-                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())),
+                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                 new Intent(Settings.ACTION_APPLICATION_SETTINGS)}) {
             try { startActivity(intent); return; } catch (RuntimeException ignored) {}
         }
@@ -1050,6 +1053,7 @@ public final class DirectAudioActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (AppLog.result(this, request, result, data)) return;
         if (SettingsBackup.result(this, request, result, data)) return;
         if (request == CAPTURE) {
             pending = false;
@@ -1188,7 +1192,13 @@ public final class DirectAudioActivity extends Activity {
             ui.postDelayed(this, 400);
         }
     };
-    @Override protected void onResume() { super.onResume(); refresh.run(); }
+    @Override protected void onResume() {
+        super.onResume();
+        ListeningRecovery.resume(this);
+        if (batteryStatus != null) batteryStatus.setText(ListeningRecovery.battery(this)
+                + "\nIf playback stops in the background, choose Unrestricted under Battery.");
+        refresh.run();
+    }
     @Override protected void onPause() { ui.removeCallbacks(refresh); super.onPause(); }
     @Override protected void onStop() {
         // Release the QR bitmap when another TV app takes the foreground.

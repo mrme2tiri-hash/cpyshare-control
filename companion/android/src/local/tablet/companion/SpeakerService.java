@@ -47,6 +47,7 @@ public final class SpeakerService extends Service {
     // The local receiver is a live music player. Never expose the PC identity,
     // pairing credentials, a seek bar or a way to start a disconnected stream.
     void startPlayer() {
+        AppLog.event(this, "PC speaker starting");
         getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "PC audio", NotificationManager.IMPORTANCE_LOW));
         open = PendingIntent.getActivity(this, 0,
@@ -139,9 +140,11 @@ public final class SpeakerService extends Service {
                     if (stopped) return;
                     play(client, port, token);
                 } catch (Link.Rejected error) {
+                    AppLog.event(this, "PC speaker failure " + error.getClass().getSimpleName());
                     if (!stopped) status = error.getMessage();
                     break;
                 } catch (IOException error) {
+                    AppLog.event(this, "PC speaker failure " + error.getClass().getSimpleName());
                     if (stopped) return;
                     if (SystemClock.elapsedRealtime() >= retryUntil) {
                         status = "Link lost. Start audio again after reconnecting.";
@@ -150,6 +153,7 @@ public final class SpeakerService extends Service {
                     status = "Reconnecting audio…";
                     try { Thread.sleep(1500); } catch (InterruptedException done) { return; }
                 } catch (Exception error) {
+                    AppLog.event(this, "PC speaker failure " + error.getClass().getSimpleName());
                     if (!stopped) status = "Check audio output and the PC connection.";
                     break;
                 } finally {
@@ -243,6 +247,7 @@ public final class SpeakerService extends Service {
     }
 
     @Override public void onDestroy() {
+        AppLog.event(this, "PC speaker stopped");
         stopped = true;
         if (player != null) {
             player.setActive(false);

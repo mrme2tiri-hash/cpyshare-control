@@ -154,6 +154,7 @@ final class FullPreview extends Dialog {
             if (closed || !Link.send(socket, port, token + " target." + id + ".touch").optBoolean("ready")) return;
             socket.setTcpNoDelay(true);
             ready = true;
+            AppLog.event(getContext(), "Fullscreen touch connected");
             while (!closed) {
                 String line = events.take();
                 if (closed) break;
@@ -161,6 +162,7 @@ final class FullPreview extends Dialog {
                 socket.getOutputStream().flush();
             }
         } catch (Exception error) {
+            if (!closed) AppLog.event(getContext(), "Fullscreen touch failure " + error.getClass().getSimpleName());
             // No replay or automatic reconnection after a transport change.
         } finally {
             ready = false;

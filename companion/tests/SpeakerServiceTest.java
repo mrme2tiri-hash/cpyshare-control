@@ -187,6 +187,15 @@ public class SpeakerServiceTest {
             assertEquals("Source 2 · Track 1", other.extras.getCharSequence(Notification.EXTRA_TITLE));
             assertTrue(first.metadata.getString(MediaMetadata.METADATA_KEY_ARTIST).startsWith("Source 1"));
             assertEquals(3, other.actions.length);
+            // The first encoder reconnects at the dual-source bitrate. Keep the same Android session.
+            slots[0].connected = false;
+            service.pauseServer(false);
+            assertSame(first, Session.latest);
+            assertFalse(first.released);
+            slots[0].connected = true;
+            service.pauseServer(true);
+            service.selectSource(slots[0].mix);
+            assertSame(first, Session.latest);
             for (int i = 0; i < 3; i++) {
                 Intent action = Shadows.shadowOf(other.actions[i].actionIntent).getSavedIntent();
                 assertEquals(1, action.getIntExtra("slot", -1));

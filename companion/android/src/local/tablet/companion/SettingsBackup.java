@@ -101,6 +101,7 @@ final class SettingsBackup {
     }
 
     private static void toast(Activity a, String text) {
+        AppLog.event(a, "Settings backup · " + text);
         Toast.makeText(a,text,Toast.LENGTH_LONG).show();
     }
 
