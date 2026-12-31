@@ -100,13 +100,22 @@ public final class KeySink {
 
     // WAKEUP is idempotent, unlike POWER. Never swipe through an unlocked app.
     private static boolean preparePrompt() throws Exception {
-        dispatch(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP));
-        dispatch(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP));
-        SystemClock.sleep(600);
         if (!locked()) return false;
         Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object manager = displays.getMethod("getInstance").invoke(null);
-        Object display = displays.getMethod("getDisplayInfo", int.class).invoke(manager, 0);
+        Method read = displays.getMethod("getDisplayInfo", int.class);
+        Object display = read.invoke(manager, 0);
+        int state = android.view.Display.STATE_UNKNOWN;
+        try { state = display.getClass().getField("state").getInt(display); }
+        catch (ReflectiveOperationException ignored) { /* Wake is safe even if already on. */ }
+        if (state != android.view.Display.STATE_ON) {
+            if (!locked()) return false;
+            dispatch(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_WAKEUP));
+            dispatch(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_WAKEUP));
+            SystemClock.sleep(600);
+            display = read.invoke(manager, 0);
+        }
+        if (!locked()) return false;
         int width = display.getClass().getField("logicalWidth").getInt(display);
         int height = display.getClass().getField("logicalHeight").getInt(display);
         if (width <= 0 || height <= 0) return false;

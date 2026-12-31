@@ -51,10 +51,20 @@ public final class VideoActivity extends Activity {
 
     @Override protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (preview == null || !pip || isFinishing()) return;
+        enterPreview(false);
+    }
+
+    boolean supportsPip() { return pip; }
+
+    void enterPreview(boolean manual) {
+        if (preview == null || !pip || isFinishing() || isInPictureInPictureMode()) return;
         preview.background(true);
-        try { enterPictureInPictureMode(new PictureInPictureParams.Builder().build()); }
+        try { if (enterPictureInPictureMode(new PictureInPictureParams.Builder().build())) return; }
         catch (RuntimeException ignored) { /* Notification still returns to the viewer. */ }
+        if (manual) {
+            preview.background(false);
+            Toast.makeText(this, "Allow picture-in-picture in Android settings.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override protected void onPause() {

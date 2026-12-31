@@ -83,9 +83,12 @@ final class SharingDevices {
             this.result = result;
         }
 
-        void watch(String type) {
+        void watch(String type) { watch(type, null); }
+
+        void watch(String type, String instance) {
             NsdManager.DiscoveryListener listener = new NsdManager.DiscoveryListener() {
                 public void onServiceFound(NsdServiceInfo info) {
+                    if (instance != null && !instance.equals(info.getServiceName())) return;
                     ui.post(() -> {
                         if (closed || pending.size() >= 32) return;
                         pending.add(info);

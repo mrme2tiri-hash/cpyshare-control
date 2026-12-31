@@ -4,6 +4,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 use std::path::PathBuf;
 use std::process::Command;
+mod adb_qr;
 mod add_device_pairing;
 mod audio_share;
 mod companion;
@@ -853,6 +854,7 @@ fn pairing_box(status: &gtk::Label) -> gtk::Box {
     pairing.append(&code);
     pairing.append(&pair);
     root.append(&pairing);
+    root.append(&adb_qr::button(&ip, &result));
     root.append(&buttons);
     let choices = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     choices.set_homogeneous(true);

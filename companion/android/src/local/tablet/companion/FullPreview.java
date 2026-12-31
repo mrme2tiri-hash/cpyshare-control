@@ -39,6 +39,7 @@ final class FullPreview extends Dialog {
     void background(boolean value) {
         background = value;
         if (value) {
+            resetHold();
             if (touching) send("cancel");
             touching = false;
             controls = false;
@@ -79,7 +80,11 @@ final class FullPreview extends Dialog {
                 pen.setStyle(android.graphics.Paint.Style.STROKE);
                 pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
                 pen.setStrokeWidth(2);
-                if (name.equals("Home")) canvas.drawCircle(0,0,9,pen);
+                if (name.equals("PiP")) {
+                    canvas.drawRoundRect(-11,-8,11,8,2,2,pen);
+                    pen.setStyle(android.graphics.Paint.Style.FILL);
+                    canvas.drawRect(0,0,8,5,pen);
+                } else if (name.equals("Home")) canvas.drawCircle(0,0,9,pen);
                 else if (name.equals("Power")) {
                     pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);
                     canvas.drawArc(-9,-8,9,10,-55,290,false,pen);
@@ -95,7 +100,7 @@ final class FullPreview extends Dialog {
                 canvas.restore();
             }
         } : new Button(owner);
-        String description = name.equals("Power") ? "Press power button" : name;
+        String description = name.equals("Power") ? "Press power button" : name.equals("PiP") ? "Picture-in-picture" : name;
         button.setContentDescription(description);
         button.setTooltipText(description);
         button.setAllCaps(false);
@@ -148,7 +153,8 @@ final class FullPreview extends Dialog {
         Palette colors = new Palette(owner, Palette.dark(owner));
         int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
         bar.setPadding(4*dp,4*dp,4*dp,4*dp);
-        for (String name : new String[]{"Back","Home","Recents","Power","Unlock","Exit"}) {
+        for (String name : new String[]{"Back","Home","Recents","Power","PiP","Unlock","Exit"}) {
+            if (name.equals("PiP") && (direct == null || !((VideoActivity)owner).supportsPip())) continue;
             if (direct == null && name.equals("Power")) continue;
             Button button = nav(owner, name, colors);
             if (tv) AppDialog.navigation(button, Palette.dark(owner));
@@ -164,6 +170,7 @@ final class FullPreview extends Dialog {
             }
             button.setOnClickListener(v -> {
                 if (name.equals("Exit")) dismiss();
+                else if (name.equals("PiP")) ((VideoActivity)owner).enterPreview(true);
                 else if (name.equals("Unlock")) unlock(owner);
                 else { send(name); reveal(); }
             });
@@ -191,7 +198,8 @@ final class FullPreview extends Dialog {
             });
         }
         video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> resize(width, height));
-        video.setOnTouchListener((v,e) -> touch(e));
+        video.setOnTouchListener((v,e) -> direct != null && !tv && ((VideoActivity)owner).supportsPip()
+                ? pipTouch((VideoActivity)owner, e) : touch(e));
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
                 if (retained != null) {
@@ -250,6 +258,7 @@ final class FullPreview extends Dialog {
     @Override public void dismiss() {
         if (!closed) {
             closed = true;
+            resetHold();
             bar.removeCallbacks(hide);
             events.clear();
             events.offer("end");
@@ -337,6 +346,57 @@ final class FullPreview extends Dialog {
 
     private void send(String line) {
         if (ready && !closed && !events.offer(line)) dismiss();
+    }
+
+    // Reserve only the upper strip so long presses elsewhere still reach Android.
+    private MotionEvent pendingDown;
+    private boolean armed, swallow;
+    private final Runnable arm = this::armHold;
+
+    private void armHold() {
+        if (pendingDown == null || closed || background) return;
+        armed = true;
+        video.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    private void resetHold() {
+        video.removeCallbacks(arm);
+        if (pendingDown != null) pendingDown.recycle();
+        pendingDown = null;
+        armed = false;
+    }
+
+    private boolean pipTouch(VideoActivity owner, MotionEvent e) {
+        int action = e.getActionMasked();
+        float dp = owner.getResources().getDisplayMetrics().density;
+        if (action == MotionEvent.ACTION_DOWN) {
+            resetHold();
+            swallow = false;
+            if (!background && ready && e.getY() <= 56 * dp) {
+                pendingDown = MotionEvent.obtain(e);
+                video.postDelayed(arm, 1500);
+                return true;
+            }
+        }
+        if (swallow) return true;
+        if (pendingDown == null) return touch(e);
+        float dx = Math.abs(e.getX() - pendingDown.getX());
+        float dy = e.getY() - pendingDown.getY();
+        if (action == MotionEvent.ACTION_CANCEL) { resetHold(); return true; }
+        if (armed) {
+            boolean enter = dy >= 80 * dp && dy > dx && e.getPointerCount() == 1;
+            if (enter || action != MotionEvent.ACTION_MOVE) {
+                swallow = true;
+                resetHold();
+                if (enter) owner.enterPreview(true);
+            }
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE && Math.max(dx, Math.abs(dy)) <
+                android.view.ViewConfiguration.get(owner).getScaledTouchSlop()) return true;
+        touch(pendingDown);
+        resetHold();
+        return touch(e);
     }
 
     private boolean touch(MotionEvent e) {

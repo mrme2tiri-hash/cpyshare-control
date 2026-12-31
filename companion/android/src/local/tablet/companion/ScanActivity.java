@@ -60,6 +60,7 @@ public final class ScanActivity extends Activity implements SurfaceHolder.Callba
                 }
             }
             canvas.restore();
+            if (text.startsWith("WIFI:T:ADB;")) return bitmap;
             paint.setColor(Color.WHITE);
             canvas.drawRoundRect(-129,-57,129,57,57,57,paint);
             paint.setColor(0xff145aaa);

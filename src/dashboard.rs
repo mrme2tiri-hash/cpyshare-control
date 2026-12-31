@@ -1025,6 +1025,8 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
     let (cursor, _) = crate::window_preference_row("Cursor", "MOUSE_FREE", &status);
     // Phone and pointer, drawn in the current foreground at any scale.
     let pointer = gtk::DrawingArea::new();
+    pointer.add_css_class("dim-label");
+    pointer.set_margin_end(4);
     pointer.set_content_width(22);
     pointer.set_content_height(22);
     pointer.set_valign(gtk::Align::Center);

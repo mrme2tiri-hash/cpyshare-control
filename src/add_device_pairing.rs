@@ -14,7 +14,7 @@ fn input(ip: &str, port: &str, code: &str) -> Result<(String, String), &'static 
     Ok((address, code.into()))
 }
 
-fn adb(args: &[&str], timeout: &str) -> io::Result<Output> {
+pub(crate) fn adb(args: &[&str], timeout: &str) -> io::Result<Output> {
     Command::new("/usr/bin/timeout")
         .args(["--kill-after=1s", timeout])
         .arg(crate::adb_path())
@@ -249,6 +249,7 @@ pub fn row(wireless: &gtk::Entry) -> (gtk::Expander, gtk::Entry) {
     code_row.append(&button);
     form.append(&address_row);
     form.append(&code_row);
+    form.append(&crate::adb_qr::button(&ip, &result));
     form.append(&result);
     expander.set_child(Some(&form));
     (expander, ip)

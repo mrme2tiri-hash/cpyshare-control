@@ -20,6 +20,36 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void pipHoldDoesNotSendRemoteInput() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity activity = controller.get();
+            java.lang.reflect.Field field = VideoActivity.class.getDeclaredField("preview");
+            field.setAccessible(true);
+            FullPreview viewer = (FullPreview)field.get(activity);
+            field = FullPreview.class.getDeclaredField("ready");
+            field.setAccessible(true);
+            field.setBoolean(viewer, true);
+            field = FullPreview.class.getDeclaredField("armed");
+            field.setAccessible(true);
+            java.lang.reflect.Method touch = FullPreview.class.getDeclaredMethod("pipTouch", VideoActivity.class, android.view.MotionEvent.class);
+            touch.setAccessible(true);
+            float dp = activity.getResources().getDisplayMetrics().density;
+            touch.invoke(viewer, activity, android.view.MotionEvent.obtain(0, 0, 0, 30f, 10f, 0));
+            ShadowLooper.idleMainLooper(1400, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertFalse(field.getBoolean(viewer));
+            ShadowLooper.idleMainLooper(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertTrue(field.getBoolean(viewer));
+            touch.invoke(viewer, activity, android.view.MotionEvent.obtain(0, 1550, 2, 30f, 10f + 70*dp, 0));
+            assertTrue(field.getBoolean(viewer));
+            touch.invoke(viewer, activity, android.view.MotionEvent.obtain(0, 1570, 2, 30f, 10f + 85*dp, 0));
+            assertFalse(field.getBoolean(viewer));
+            field = FullPreview.class.getDeclaredField("events");
+            field.setAccessible(true);
+            assertTrue(((java.util.Queue<?>)field.get(viewer)).isEmpty());
+        }
+    }
     @Test @Config(qualifiers="w960dp-h540dp-land-television")
     public void tvRemoteSeparatesToolbarFromDevice() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
@@ -106,6 +136,9 @@ public class LaunchTest {
             assertTrue(setup.isShowing());
             assertEquals("Show preview", setup.getButton(-1).getText().toString());
             assertNull(find(setup.getWindow().getDecorView(), "Audio codec"));
+            assertNotNull(find(setup.getWindow().getDecorView(), "Pair with code"));
+            assertNotNull(find(setup.getWindow().getDecorView(), "Pair with QR code"));
+            assertEquals("WIFI:T:ADB;S:studio-test;P:secret;;", AdbSetup.qrPayload("studio-test","secret"));
             assertNull(org.robolectric.Shadows.shadowOf(a).getNextStartedService());
             setup.dismiss();
         }

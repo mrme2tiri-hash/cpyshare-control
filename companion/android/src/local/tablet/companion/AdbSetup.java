@@ -17,7 +17,7 @@ final class AdbSetup {
     private final LinearLayout form;
     private final EditText host, port;
     private final RadioButton wireless;
-    private final Button pair, enable, disable;
+    private final Button pair, qr, enable, disable;
     private final TextView hint, status;
     private final CheckBox duplicate;
     private final AlertDialog dialog;
@@ -62,6 +62,7 @@ final class AdbSetup {
         hint = new TextView(a);
         form.addView(hint);
         pair = action("Pair with code", v -> pairing());
+        qr = local ? null : action("Pair with QR code", v -> qrPairing());
         port = input(form, "Connection port", InputType.TYPE_CLASS_NUMBER);
         action("Test connection", v -> testConnection());
         RadioGroup codecs = new RadioGroup(a);
@@ -95,6 +96,7 @@ final class AdbSetup {
             hint.setText(tls
                     ? "Pair once in Developer options → Wireless debugging. Use the connection port beside IP address & port. It can change."
                     : "Use a trusted private network only. Approve only your own devices. The usual legacy port is 5555.");
+            if (qr != null) qr.setVisibility(tls ? View.VISIBLE : View.GONE);
             pair.setVisibility(tls ? View.VISIBLE : View.GONE);
             port.setHint(tls ? "Wireless connection port" : "Current legacy port");
             int remembered = saved ? prefs.getInt(prefix + (tls ? "TlsPort" : "LegacyPort"), 0) : 0;
@@ -263,7 +265,7 @@ final class AdbSetup {
 
     private void update(boolean working, String message) {
         busy = working;
-        for (View v : new View[]{pair, enable, disable, host, port, dialog.getButton(DialogInterface.BUTTON_POSITIVE)})
+        for (View v : new View[]{pair, qr, enable, disable, host, port, dialog.getButton(DialogInterface.BUTTON_POSITIVE)})
             if (v != null) v.setEnabled(!working);
         RadioGroup group = (RadioGroup)wireless.getParent();
         for (int i = 0; i < group.getChildCount(); i++) group.getChildAt(i).setEnabled(!working);
@@ -283,6 +285,46 @@ final class AdbSetup {
         window.setOnDismissListener(d -> search.stop());
         search.ui.postDelayed(search::stop, pairing ? 60000 : 6000);
         search.watch(pairing ? SharingDevices.PAIR : SharingDevices.CONNECT);
+    }
+
+    static String qrPayload(String service, String password) {
+        return "WIFI:T:ADB;S:" + service + ";P:" + password + ";;";
+    }
+
+    private void qrPairing() {
+        String target = address();
+        if (target.isEmpty() || busy) return;
+        String service = "studio-" + java.util.UUID.randomUUID().toString().substring(0, 12);
+        String password = java.util.UUID.randomUUID().toString().replace("-", "");
+        ImageView image = new ImageView(activity);
+        image.setAdjustViewBounds(true);
+        image.setMaxHeight(Math.round(300 * activity.getResources().getDisplayMetrics().density));
+        image.setImageBitmap(ScanActivity.renderCode(qrPayload(service, password)));
+        AlertDialog prompt = new AppDialog(activity).setTitle("Pair with QR code")
+                .setMessage("On " + target + ", open Wireless debugging → Pair device with QR code. Scan within two minutes. This grants debugging access. Use code pairing if discovery is blocked.")
+                .setView(image).setNegativeButton("Cancel", null).create();
+        prompt.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        SharingDevices.Search search = new SharingDevices.Search(activity, (type, ip, number) -> {
+            if (!target.equals(ip) || !prompt.isShowing() || !dialog.isShowing() || busy) return;
+            prompt.dismiss();
+            update(true, "Pairing…");
+            new Thread(() -> {
+                String result = pair(activity, ip, number, password.getBytes(StandardCharsets.US_ASCII));
+                activity.runOnUiThread(() -> {
+                    if (!dialog.isShowing()) return;
+                    update(false, result);
+                    if (result.startsWith("Paired.")) detect(ip, dialog, port, false);
+                });
+            }, "adb-qr-pair").start();
+        });
+        prompt.setOnDismissListener(ignored -> search.stop());
+        prompt.show();
+        search.watch(SharingDevices.PAIR, service);
+        search.ui.postDelayed(() -> {
+            if (!prompt.isShowing()) return;
+            prompt.dismiss();
+            status.setText("QR expired. Try again or pair with code.");
+        }, 120000);
     }
 
     private void pairing() {

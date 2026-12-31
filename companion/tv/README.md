@@ -17,9 +17,11 @@ If playback stops unexpectedly, choose **FAQ & Help → Save log** soon afterwar
 
 On the viewing device, open **Mirroring controls → Direct video**. Choose a saved device or enter its address, authorize ADB, then tap **Show preview**. Use Wireless debugging when available. Legacy ADB is unencrypted.
 
-Touch fullscreen video to control the device. **Unlock** appears when Android reports a locked screen. Each key is sent immediately. Prefer encrypted Wireless debugging.
+For Wireless debugging, enter the device IP and use **Pair with code** as usual. Alternatively, choose **Pair with QR code** here or in Linux device settings. On the target, open **Wireless debugging → Pair device with QR code** and scan within two minutes. Use the six-digit method on networks that block local discovery, including most routed VPNs. The regular connection port is separate from the pairing port.
 
-Press Home for picture-in-picture on supported devices. Return through the Direct video notification. **Exit** or **Stop video** closes only video. Android may restrict background activity or hide protected content.
+Touch fullscreen video to control the device. **Unlock** appears when Android reports a locked screen. Unlock checks the lock and screen state, wakes a sleeping device and swipes up if still locked. Each key is sent immediately. Prefer encrypted Wireless debugging.
+
+On supported devices, tap the picture-in-picture icon or hold the top edge of the video for 1.5 seconds, then swipe down at least 80 dp. Release without swiping to cancel. Pressing Home still enters picture-in-picture. Return through the Direct video notification. **Exit** or **Stop video** closes only video. Android may restrict background activity or hide protected content.
 
 ### Android TV and Fire TV remotes
 
