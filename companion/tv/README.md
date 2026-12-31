@@ -21,6 +21,12 @@ Touch fullscreen video to control the device. **Unlock** appears when Android re
 
 Press Home for picture-in-picture on supported devices. Return through the Direct video notification. **Exit** or **Stop video** closes only video. Android may restrict background activity or hide protected content.
 
+### Android TV and Fire TV remotes
+
+In Direct video, use the arrows to move and OK to select on the mirrored device. Press Back to go back there. Play and Pause work when the TV passes those keys to cpyshare.
+
+Hold OK and release to open the control bar. Use left and right to focus a button and OK to activate it. Choose **Unlock** when available and use the arrows and OK on the keypad. Press Back to close the keypad or bar. Hold Back and release to exit Direct video.
+
 ## PC dashboard
 
 1. Pair the phone in **Preferences → Device settings → Companion** on Linux. Enable **Allow control and preview of all PC profiles**.

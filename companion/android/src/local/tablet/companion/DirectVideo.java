@@ -198,8 +198,23 @@ final class DirectVideo {
     static final class Touch {
         private final java.util.Map<Integer, byte[]> releases = new java.util.LinkedHashMap<>();
 
+        static int remoteKey(String event) {
+            switch (event) {
+                case "Up": return android.view.KeyEvent.KEYCODE_DPAD_UP;
+                case "Down": return android.view.KeyEvent.KEYCODE_DPAD_DOWN;
+                case "Left": return android.view.KeyEvent.KEYCODE_DPAD_LEFT;
+                case "Right": return android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+                case "Select": return android.view.KeyEvent.KEYCODE_DPAD_CENTER;
+                case "PlayPause": return android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                case "Play": return android.view.KeyEvent.KEYCODE_MEDIA_PLAY;
+                case "Pause": return android.view.KeyEvent.KEYCODE_MEDIA_PAUSE;
+                default: return 0;
+            }
+        }
+
         byte[] encode(String event) {
-            int key = "Home".equals(event) ? 3 : "Back".equals(event) ? 4 : "Recents".equals(event) ? 187 :
+            int key = remoteKey(event);
+            if (key == 0) key = "Home".equals(event) ? 3 : "Back".equals(event) ? 4 : "Recents".equals(event) ? 187 :
                     "Power".equals(event) ? android.view.KeyEvent.KEYCODE_POWER : 0;
             if (key != 0) {
                 ByteBuffer b = ByteBuffer.allocate(28);

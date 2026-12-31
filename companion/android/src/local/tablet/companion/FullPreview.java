@@ -1,5 +1,6 @@
 package local.tablet.companion;
 
+import android.view.KeyEvent;
 import android.app.Activity;
 import android.app.Dialog;
 import android.graphics.Matrix;
@@ -40,6 +41,7 @@ final class FullPreview extends Dialog {
         if (value) {
             if (touching) send("cancel");
             touching = false;
+            controls = false;
             closeKeys();
             bar.setVisibility(View.GONE);
         } else reveal();
@@ -129,6 +131,7 @@ final class FullPreview extends Dialog {
                         String id, Runnable done, Runnable failed, DirectVideo stream) {
         super(owner, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
         direct = stream;
+        tv = stream != null && DirectAudioActivity.isTV(owner);
         FrameLayout root = new FrameLayout(owner);
         video = new TextureView(owner);
         video.setOpaque(false);
@@ -148,6 +151,7 @@ final class FullPreview extends Dialog {
         for (String name : new String[]{"Back","Home","Recents","Power","Unlock","Exit"}) {
             if (direct == null && name.equals("Power")) continue;
             Button button = nav(owner, name, colors);
+            if (tv) AppDialog.navigation(button, Palette.dark(owner));
             if (name.equals("Unlock")) {
                 button.setVisibility(View.GONE);
                 if (direct != null) direct.lockChanged = keys -> owner.runOnUiThread(() -> {
@@ -174,6 +178,11 @@ final class FullPreview extends Dialog {
             getWindow().getDecorView().setSystemUiVisibility(5894);
         } else {
             exit = done;
+            if (tv) {
+                int inset = Math.round(24 * owner.getResources().getDisplayMetrics().density);
+                ((FrameLayout.LayoutParams)bar.getLayoutParams()).setMargins(inset,0,inset,inset);
+                bar.setVisibility(View.GONE);
+            }
             owner.setContentView(root);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
                 bar.setPadding(4*dp + insets.getSystemWindowInsetLeft(),4*dp,
@@ -198,6 +207,8 @@ final class FullPreview extends Dialog {
                                 if (closed) return;
                                 resize(x, y);
                                 ((VideoActivity)owner).aspect(x, y);
+                                if (!ready && tv) Toast.makeText(owner,
+                                        "Hold OK for controls · Hold Back to exit", Toast.LENGTH_LONG).show();
                                 ready = true;
                                 status.setVisibility(View.GONE);
                                 reveal();
@@ -254,11 +265,59 @@ final class FullPreview extends Dialog {
         if (direct == null) super.dismiss();
     }
 
+    private final boolean tv;
+    private boolean controls;
+
+    boolean remote(KeyEvent e) {
+        if (!tv || background || closed) return false;
+        int code = e.getKeyCode();
+        boolean up = e.getAction() == KeyEvent.ACTION_UP;
+        boolean held = e.getEventTime() - e.getDownTime() >= android.view.ViewConfiguration.getLongPressTimeout();
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (up && !e.isCanceled()) {
+                if (held) dismiss();
+                else if (controls) {
+                    controls = false;
+                    bar.setVisibility(View.GONE);
+                } else send("Back");
+            }
+            return true;
+        }
+        String action;
+        switch (code) {
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: action = "PlayPause"; break;
+            case KeyEvent.KEYCODE_MEDIA_PLAY: action = "Play"; break;
+            case KeyEvent.KEYCODE_MEDIA_PAUSE: action = "Pause"; break;
+            default:
+                // The focused button handles arrows and OK while the toolbar is open.
+                if (controls) return false;
+                switch (code) {
+                    case KeyEvent.KEYCODE_DPAD_CENTER:
+                    case KeyEvent.KEYCODE_ENTER:
+                        if (up && !e.isCanceled()) {
+                            if (held) {
+                                controls = true;
+                                reveal();
+                                bar.getChildAt(0).requestFocus();
+                            } else send("Select");
+                        }
+                        return true;
+                    case KeyEvent.KEYCODE_DPAD_LEFT: action = "Left"; break;
+                    case KeyEvent.KEYCODE_DPAD_RIGHT: action = "Right"; break;
+                    case KeyEvent.KEYCODE_DPAD_UP: action = "Up"; break;
+                    case KeyEvent.KEYCODE_DPAD_DOWN: action = "Down"; break;
+                    default: return false;
+                }
+        }
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) send(action);
+        return true;
+    }
+
     private void reveal() {
-        if (closed || background) return;
+        if (closed || background || (tv && !controls)) return;
         bar.setVisibility(View.VISIBLE);
         bar.removeCallbacks(hide);
-        if (channel == null) bar.postDelayed(hide, 3500);
+        if (!tv && channel == null) bar.postDelayed(hide, 3500);
     }
 
     static void fit(TextureView view, int width, int height) {

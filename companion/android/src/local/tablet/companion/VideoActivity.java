@@ -20,6 +20,8 @@ public final class VideoActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 73);
         if (!getIntent().hasExtra("tvAddress") || state != null) { finishAndRemoveTask(); return; }
+        if (DirectAudioActivity.isTV(this))
+            setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         pip = getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
         getWindow().getDecorView().setSystemUiVisibility(5894);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xff000000));
@@ -32,6 +34,10 @@ public final class VideoActivity extends Activity {
             return;
         }
         preview = new FullPreview(this, new DirectVideo(getApplicationContext(), getIntent()), stop);
+    }
+
+    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return (preview != null && preview.remote(event)) || super.dispatchKeyEvent(event);
     }
 
     void aspect(int w, int h) {

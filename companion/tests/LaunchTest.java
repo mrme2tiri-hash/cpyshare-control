@@ -20,6 +20,46 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test @Config(qualifiers="w960dp-h540dp-land-television")
+    public void tvRemoteSeparatesToolbarFromDevice() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity activity = controller.get();
+            java.lang.reflect.Field field = VideoActivity.class.getDeclaredField("preview");
+            field.setAccessible(true);
+            FullPreview viewer = (FullPreview)field.get(activity);
+            field = FullPreview.class.getDeclaredField("bar");
+            field.setAccessible(true);
+            View bar = (View)field.get(viewer);
+            field = FullPreview.class.getDeclaredField("ready");
+            field.setAccessible(true);
+            field.setBoolean(viewer, true);
+            field = FullPreview.class.getDeclaredField("events");
+            field.setAccessible(true);
+            java.util.Queue<?> events = (java.util.Queue<?>)field.get(viewer);
+            DirectVideo.Touch encoder = new DirectVideo.Touch();
+            for (int code : new int[]{19,20,21,22,23,4,85,126,127}) {
+                press(activity, code, 40);
+                java.nio.ByteBuffer packet = java.nio.ByteBuffer.wrap(encoder.encode((String)events.remove()));
+                assertEquals(code, packet.getInt(2));
+                assertTrue(events.isEmpty());
+            }
+            press(activity, 23, 2000);
+            assertEquals(View.VISIBLE, bar.getVisibility());
+            press(activity, 22, 40);
+            press(activity, 4, 40);
+            assertEquals(View.GONE, bar.getVisibility());
+            assertTrue(events.isEmpty());
+            press(activity, 4, 2000);
+            assertEquals("end", events.remove());
+        }
+    }
+
+    private static void press(VideoActivity activity, int code, int duration) {
+        activity.dispatchKeyEvent(new android.view.KeyEvent(0,0,0,code,0));
+        activity.dispatchKeyEvent(new android.view.KeyEvent(0,duration,1,code,0));
+    }
     @Test public void directVideoBackgroundAndLockControls() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
                 .putExtra("tvAddress", "127.0.0.1");

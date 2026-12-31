@@ -56,6 +56,7 @@ final class ManualKeys {
         dialog.setOnKeyListener((d, code, event) -> {
             if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0) return false;
             if (code == KeyEvent.KEYCODE_DEL) { send(8); return true; }
+            if (code == KeyEvent.KEYCODE_ENTER && DirectAudioActivity.isTV(owner)) return false;
             if (code == KeyEvent.KEYCODE_ENTER && event.getDeviceId() >= 0) { send(13); return true; }
             int value = event.getUnicodeChar();
             if (value < 32 || value > 126) return false;
@@ -118,7 +119,7 @@ final class ManualKeys {
         b.setFilterTouchesWhenObscured(true);
         b.setOnClickListener(click);
         float density = owner.getResources().getDisplayMetrics().density;
-        int gap = Math.round(3 * density);
+        int gap = Math.round((DirectAudioActivity.isTV(owner) ? 5 : 3) * density);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Math.round(48 * density), 1);
         lp.setMargins(gap, gap, gap, gap);
         line.addView(b, lp);
@@ -158,6 +159,8 @@ final class ManualKeys {
         button(line, "Delete", v -> send(8));
         button(line, page == 0 ? "0" : "Space", v -> send(page == 0 ? '0' : ' '));
         button(line, "Enter", v -> send(13));
+        if (DirectAudioActivity.isTV(owner))
+            ((LinearLayout)pad.getChildAt(1)).getChildAt(0).requestFocus();
     }
 
     private boolean monitor;
