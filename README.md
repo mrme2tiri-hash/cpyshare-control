@@ -14,7 +14,7 @@ I used AudioShare and Scrcpy for so long in order to use my tablet and Laptop to
 
 ## Install or update on Linux
 
-Choose your route for [0.14.0](https://github.com/mrme2tiri-hash/cpyshare-control/releases) on x86-64. For updates, keep the same method and edition.
+Choose your route for [0.14.1](https://github.com/mrme2tiri-hash/cpyshare-control/releases) on x86-64. For updates, keep the same method and edition.
 
 | Desktop | Recommended method |
 | --- | --- |
