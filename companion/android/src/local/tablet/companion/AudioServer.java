@@ -136,6 +136,7 @@ final class AudioServer implements Closeable {
                     if (microphone) {
                         SSLParameters params = tls.getSSLParameters();
                         java.util.List<String> protocols = new java.util.ArrayList<>(java.util.Arrays.asList(params.getApplicationProtocols()));
+                        protocols.add(MicLink.PCM);
                         protocols.add(MicLink.OPUS);
                         params.setApplicationProtocols(protocols.toArray(new String[0]));
                         tls.setSSLParameters(params);

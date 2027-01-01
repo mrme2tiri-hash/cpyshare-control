@@ -63,7 +63,7 @@ public final class DirectAudioActivity extends Activity {
             levels.addView(bar, -1, dp(48));
             return bar;
         }
-        final Button mute, speakers;
+        final Button mute, speakers, micAction;
         final ImageButton details, playback;
         boolean showingPlay = true;
         final LinearLayout media;
@@ -116,6 +116,13 @@ public final class DirectAudioActivity extends Activity {
             volume.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             volume.setMax(100);
             body.addView(volume, -1, dp(48));
+            micAction = button(body, "Add microphone", false, v -> {
+                if (mix == null || !mix.direct) return;
+                Intent command = new Intent(DirectAudioActivity.this, DirectAudioService.class)
+                        .setAction("source.mic").putExtra("slot", slot).putExtra("source", mix.id);
+                if (mix.microphone || mix.micPending) startService(command);
+                else addMicrophone(command, mix.micHost);
+            });
             levels = box(body, false);
             mediaGain = gainBar("Media", false);
             voiceGain = gainBar("Microphone", true);
@@ -168,6 +175,9 @@ public final class DirectAudioActivity extends Activity {
 
         void update(int index, DirectAudioService.Mix current) {
             mix = current;
+            micAction.setVisibility(mix != null && mix.direct ? View.VISIBLE : View.GONE);
+            if (mix != null && mix.direct) micAction.setText(mix.micPending ? "Cancel microphone"
+                    : mix.microphone ? "Remove microphone" : "Add microphone");
             levels.setVisibility(mix != null && mix.microphone ? View.VISIBLE : View.GONE);
             if (mix != null && mix.microphone) {
                 mediaGain.setProgress(mix.mediaLevel);
@@ -1117,6 +1127,35 @@ public final class DirectAudioActivity extends Activity {
         warning = "";
         try { startForegroundService(intent); }
         catch (RuntimeException e) { warning = "Android declined to start direct audio."; }
+    }
+
+    private void addMicrophone(Intent command, String host) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText code = new EditText(this);
+        code.setHint("Paste microphone invite");
+        code.setSaveEnabled(false);
+        code.setContentDescription("Microphone invite");
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(code, -1, -2);
+        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+            button(form, "Scan microphone QR", false, v -> scanMicrophone(code));
+        AlertDialog dialog = new AppDialog(this).setTitle("Add microphone")
+                .setMessage("On the same device, choose Share → ADB capture → Share microphone. Use its fresh invite here.")
+                .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Add", null).show();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String ticket = code.getText().toString().trim();
+            try {
+                AudioInvite invite = new AudioInvite(ticket);
+                if (invite.bridge || invite.minutes != 0 || !invite.address.equals(LocalAdb.address(host)))
+                    throw new IOException();
+                startService(command.putExtra("micInvite", ticket));
+                dialog.dismiss();
+            } catch (IOException invalid) {
+                code.setError("Use a fresh invite from this device.");
+            }
+        });
     }
 
     private static final int MIC_SCAN = 126, MIC_CAMERA = 127;

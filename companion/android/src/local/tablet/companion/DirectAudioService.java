@@ -162,7 +162,8 @@ public final class DirectAudioService extends Service {
     // UI and service callbacks share the main thread. The renderer only reads gain.
     static final class Mix {
         volatile int level = 100;
-        volatile boolean microphone, hasTicket;
+        volatile boolean microphone, micPending, hasTicket;
+        String micHost;
         volatile int mediaLevel = 65, micLevel = 85;
         Runnable remember = () -> {};
         volatile boolean muted;
@@ -557,7 +558,13 @@ public final class DirectAudioService extends Service {
             Peer peer = index >= 0 && index < slots.length ? slots[index] : null;
             if (!active) stopSelf();
             else if (peer != null && peer.mix.id == intent.getIntExtra("source", -1)) {
-                if ("source.select".equals(action)) {
+                if ("source.mic".equals(action)) {
+                    if (receiving && peer.connected && peer.mix.direct && peer.adb != null) {
+                        String ticket = intent.getStringExtra("micInvite");
+                        if (ticket == null) detachMic(peer);
+                        else attachMic(peer, ticket);
+                    }
+                } else if ("source.select".equals(action)) {
                     selectSource(peer.mix);
                 } else sourceKey(peer.mix, intent.getIntExtra("key", 0));
             }
@@ -697,6 +704,58 @@ public final class DirectAudioService extends Service {
         catch (SecurityException ignored) {}
     }
 
+    private void detachMic(Peer peer) {
+        MicLink link = peer.voice;
+        peer.mix.microphone = peer.mix.micPending = false;
+        peer.voice = null;
+        if (link != null) new Thread(link::close, "mic-detach").start();
+        logPeer(peer, "Microphone removed · media retained");
+        announce();
+    }
+
+    private boolean currentMic(Peer peer, MicLink link) {
+        return !stopped && !peer.closed && slots[peer.index] == peer && peer.voice == link;
+    }
+
+    private void attachMic(Peer peer, String ticket) {
+        if (!currentMic(peer, null) || !peer.mix.direct || peer.mix.micHost == null) return;
+        try {
+            AudioInvite invite = new AudioInvite(ticket);
+            if (invite.minutes != 0 || invite.bridge || !invite.address.equals(LocalAdb.address(peer.mix.micHost)))
+                throw new IOException();
+            MicLink link = new MicLink(invite);
+            peer.voice = link;
+            peer.mix.micPending = true;
+            new Thread(() -> {
+                try {
+                    DataInputStream stream = link.connect(this, invite, true);
+                    main.post(() -> {
+                        if (!currentMic(peer, link)) return;
+                        peer.mix.micPending = false;
+                        peer.mix.microphone = true;
+                        logPeer(peer, "Microphone attached · " + (link.raw ? "PCM" : "Opus"));
+                        link.start(stream, reason -> main.post(() -> micFailed(peer, link, reason)));
+                        announce();
+                    });
+                } catch (Exception e) {
+                    link.close();
+                    main.post(() -> micFailed(peer, link, "setup · " + ShareNetwork.reason(e)));
+                }
+            }, "mic-attach").start();
+        } catch (Exception invalid) {
+            temporaryNotice("Use a fresh microphone invite from this device.");
+        }
+    }
+
+    private void micFailed(Peer peer, MicLink link, String reason) {
+        if (!currentMic(peer, link)) return;
+        logPeer(peer, "Microphone ended · " + reason);
+        peer.voice = null;
+        peer.mix.microphone = peer.mix.micPending = false;
+        temporaryNotice("Microphone disconnected. Media continues. Add a fresh invite to retry.");
+        announce();
+    }
+
     private void startPeer(Intent intent, boolean additional) {
         startPeer(intent, additional, freeSlot(occupied), 0);
     }
@@ -728,8 +787,13 @@ public final class DirectAudioService extends Service {
         boolean bridge = intent.getBooleanExtra("savedBridge", false);
         String tv = intent.getStringExtra("tvAddress");
         String micInvite = intent.getStringExtra("micInvite");
-        peer.mix.hasTicket = micInvite != null;
-        if (micInvite != null) peer.retry = null;
+        peer.mix.micHost = tv;
+        peer.mix.microphone = peer.mix.micPending = false;
+        peer.mix.hasTicket = micInvite != null && tv == null;
+        if (micInvite != null && tv != null) {
+            peer.retry = new Intent(intent);
+            peer.retry.removeExtra("micInvite");
+        }
         if (tv != null) {
             String name = getSharedPreferences("direct", MODE_PRIVATE).getString(SharingDevices.key(tv) + "Name", "");
             peer.mix.name = name.isEmpty() ? tv : name + " · " + tv;
@@ -771,27 +835,7 @@ public final class DirectAudioService extends Service {
                                     intent.getBooleanExtra("adbWireless", false), duplicate, peer.opus, peer.opusBitrate, peer.traffic, relay, (input, adb) -> {
                                 authorized[0] = true;
                                 peer.adb = adb;
-                                if (micInvite != null) {
-                                    AudioInvite mic = new AudioInvite(micInvite);
-                                    MicLink link = new MicLink(mic);
-                                    peer.voice = link;
-                                    if (stopped || peer.closed) { link.close(); return; }
-                                    try {
-                                        DataInputStream stream = link.connect(this, mic);
-                                        logPeer(peer, "Microphone connected · Opus 64 kbps");
-                                        peer.mix.microphone = true;
-                                        link.start(stream, () -> main.post(() -> {
-                                            if (!peer.closed) {
-                                                peer.mix.microphone = false;
-                                                notice = "Microphone disconnected. Media continues.";
-                                                announce();
-                                            }
-                                        }));
-                                    } catch (Exception failed) {
-                                        link.close();
-                                        notice = "Microphone unavailable. Use a fresh microphone-only invite.";
-                                    }
-                                }
+                                if (micInvite != null) main.post(() -> attachMic(peer, micInvite));
                                 playPcm(peer, input);
                             });
                     }
@@ -1020,12 +1064,19 @@ public final class DirectAudioService extends Service {
                     AudioPair.save(this, true, new AudioInvite(endpoint.invite), AudioServer.hex(token));
                 }
                 boolean micOpus = endpoint.microphone && MicLink.OPUS.equals(((SSLSocket)client).getApplicationProtocol());
+                if (endpoint.microphone) logPeer(peer, "Microphone sender · " + (micOpus ? "Opus" : "PCM"));
                 try (MicEncoder encoder = micOpus ? new MicEncoder(out) : null) {
                     if (!micOpus) out.write(new byte[]{'P','C','M','1'});
                     client.setSoTimeout(0);
                     // End promptly when the receiver disconnects, even during silence.
                     new Thread(() -> {
-                        try { readCommands(peer, (SSLSocket)client); } catch (IOException ignored) { }
+                        try {
+                            readCommands(peer, (SSLSocket)client);
+                            if (endpoint.microphone && !peer.closed) logPeer(peer, "Microphone listener closed");
+                        } catch (IOException e) {
+                            if (endpoint.microphone && !peer.closed)
+                                logPeer(peer, "Microphone control ended · " + ShareNetwork.reason(e));
+                        }
                         peer.queue.close();
                         try { client.close(); } catch (IOException ignored) { }
                     }, "direct-close").start();
@@ -1035,8 +1086,14 @@ public final class DirectAudioService extends Service {
                         int n = peer.queue.take(packet);
                         if (n < 0) break;
                         long before = SystemClock.elapsedRealtime();
-                        if (encoder == null) out.write(packet, 0, n);
-                        else encoder.write(packet, n);
+                        try {
+                            if (encoder == null) out.write(packet, 0, n);
+                            else encoder.write(packet, n);
+                        } catch (IOException | RuntimeException e) {
+                            if (endpoint.microphone && !peer.closed)
+                                logPeer(peer, "Microphone send ended · " + ShareNetwork.reason(e));
+                            throw e;
+                        }
                         if (SystemClock.elapsedRealtime() - before > 25) peer.slowWrites++;
                     }
                 }
@@ -1150,7 +1207,8 @@ public final class DirectAudioService extends Service {
                 }
                 peer.received += data.length / LivePcm.FRAME_BYTES;
                 peer.lastRead = now;
-                if (peer.mix.microphone) peer.voice.mix(data, peer.mix.mediaLevel, peer.mix.micLevel);
+                MicLink voice = peer.voice;
+                if (voice != null && peer.mix.microphone) voice.mix(data, peer.mix.mediaLevel, peer.mix.micLevel);
                 boolean audible = hasSignal(data, data.length);
                 if (audible) peer.lastAudible = now;
                 previousRead = now;
