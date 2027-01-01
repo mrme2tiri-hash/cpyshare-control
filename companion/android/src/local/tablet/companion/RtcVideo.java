@@ -44,15 +44,20 @@ final class RtcVideo extends TcpVideo {
             LocalAdb.upload(app, adb, path, "libvideo.so");
             if (!cached(adb, path, hash)) throw new IOException("Invalid helper");
         }
+        AppLog.event(app, "WebRTC · source helper verified");
         String host = control.getInetAddress().getHostAddress();
         if (!host.matches("[0-9.]+")) throw new IOException("IPv4 required");
         source = adb.open("exec:chmod 500 " + path + " && exec " + path + " " + host + " " + id + " 2>/dev/null");
+        AppLog.event(app, "WebRTC · source process requested");
         viewer = new ProcessBuilder(exe.getPath(), control.getLocalAddress().getHostAddress()).start();
+        AppLog.event(app, "WebRTC · viewer started");
         DataInputStream data = new DataInputStream(new BufferedInputStream(viewer.getInputStream(),65536));
         source.write(line(data));
+        AppLog.event(app, "WebRTC · offer sent");
         OutputStream signaling = viewer.getOutputStream();
         signaling.write(line(LocalAdb.reader(source,null)));
         signaling.flush();
+        AppLog.event(app, "WebRTC · answer received");
         if (data.read() != 1) throw new IOException("WebRTC unavailable");
         return data;
     }

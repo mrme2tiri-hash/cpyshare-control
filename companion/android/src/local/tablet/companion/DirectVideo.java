@@ -26,10 +26,15 @@ final class DirectVideo {
 
     VideoMode mode() { return mode; }
 
+    private int initialRate(VideoMode selection) {
+        return viewOnly() || selection == VideoMode.QUALITY ? selection.mbps
+                : selection == VideoMode.LATENCY ? 1 : 2;
+    }
+
     synchronized void select(VideoMode choice) {
         if (choice == mode) return;
-        adaptive = new VideoMode.Rate();
-        requested = choice.mbps;
+        requested = initialRate(choice);
+        adaptive = new VideoMode.Rate(requested);
         mode = choice;
         String prefix = SharingDevices.key(target.getStringExtra("tvAddress"));
         app.getSharedPreferences("direct", Context.MODE_PRIVATE).edit()
@@ -37,10 +42,29 @@ final class DirectVideo {
         AppLog.event(app, "Direct video · " + choice.label);
     }
 
+    private long videoWindow, previousPacket, minOffset = Long.MAX_VALUE, maxLag, maxGap, windowBytes;
     private synchronized void received(int size, long pts) {
         long now = android.os.SystemClock.elapsedRealtime();
         if (mode == VideoMode.ADAPTIVE) requested = adaptive.sample(now, pts / 1000);
         receivedBytes += size;
+        long offset = now - pts / 1000;
+        if (previousPacket == 0 || offset < minOffset - 1000) {
+            minOffset = offset;
+            videoWindow = now;
+            previousPacket = now;
+        }
+        minOffset = Math.min(minOffset, offset);
+        maxLag = Math.max(maxLag, offset - minOffset);
+        maxGap = Math.max(maxGap, now - previousPacket);
+        previousPacket = now;
+        windowBytes += size;
+        if (now - videoWindow >= 3000) {
+            AppLog.event(app, "Video · targetMbps=" + requested + " · receivedKbps="
+                    + windowBytes * 8 / (now - videoWindow) + " · peakRelativeDelayMs=" + maxLag
+                    + " · maxFrameGapMs=" + maxGap);
+            videoWindow = now;
+            windowBytes = maxLag = maxGap = 0;
+        }
     }
 
     synchronized String statistics() {
@@ -88,7 +112,7 @@ final class DirectVideo {
         this.target = target;
         mode = VideoMode.saved(app.getSharedPreferences("direct", Context.MODE_PRIVATE),
                 SharingDevices.key(target.getStringExtra("tvAddress")));
-        requested = mode.mbps;
+        requested = initialRate(mode);
     }
 
     void start(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) {
@@ -254,7 +278,7 @@ final class DirectVideo {
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                    + " tunnel_forward=true audio=false video_codec=h264 " + mode.options()
+                    + " tunnel_forward=true audio=false video_codec=h264 " + mode.options(initialRate(mode))
                     + " control=true clipboard_autosync=false send_device_meta=false send_dummy_byte=false"
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             String address = "localabstract:scrcpy_" + id;
@@ -287,6 +311,8 @@ final class DirectVideo {
                 } catch (InterruptedException e) {
                     throw e;
                 } catch (Exception e) {
+                    if (rtc && !closed) AppLog.event(app, "WebRTC · " + e.getClass().getSimpleName()
+                            + (e.getStackTrace().length == 0 ? "" : " at " + e.getStackTrace()[0]));
                     if (direct == null || e instanceof IOException) throw e;
                     throw new IOException("Video relay failed", e);
                 } finally { timeout.interrupt(); }
@@ -339,7 +365,8 @@ final class DirectVideo {
                         dimensions = dim[0] + " × " + dim[1];
                         started = android.os.SystemClock.elapsedRealtime();
                         receivedBytes = frames = 0;
-                        adaptive = new VideoMode.Rate();
+                        previousPacket = windowBytes = maxLag = maxGap = 0;
+                        adaptive = new VideoMode.Rate(requested);
                     }
                     release(drain, codec);
                     codec = null;

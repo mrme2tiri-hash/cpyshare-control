@@ -24,7 +24,9 @@ enum VideoMode {
         return ADAPTIVE;
     }
 
-    String options() {
+    String options() { return options(mbps); }
+
+    String options(int mbps) {
         return "max_size=1280 max_fps=30 video_bit_rate=" + mbps * 1000000;
     }
 
@@ -33,7 +35,9 @@ enum VideoMode {
         private long baseline, previous, changed;
         private int slow;
         private boolean initialized;
-        private int rate = 4;
+        private int rate;
+        Rate() { this(4); }
+        Rate(int initial) { rate = initial; }
 
         int sample(long now, long pts) {
             long offset = now - pts;
