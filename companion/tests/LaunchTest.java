@@ -337,9 +337,17 @@ public class LaunchTest {
             field = FullPreview.class.getDeclaredField("events");
             field.setAccessible(true);
             java.util.Queue<?> events = (java.util.Queue<?>)field.get(viewer);
+            field = FullPreview.class.getDeclaredField("bar");
+            field.setAccessible(true);
+            View bar = (View)field.get(viewer);
+            viewer.background(false);
+            ShadowLooper.idleMainLooper(3600, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertEquals(View.GONE, bar.getVisibility());
+            surface.layout(0, 0, 1000, 1000);
             viewer.resize(1000, 500);
             surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 1, 0, 250f, 375f, 0));
             assertEquals("0 1000 500 0 2500 2500", events.remove());
+            assertEquals(View.GONE, bar.getVisibility());
             viewer.resize(500, 1000);
             assertEquals("cancel", events.remove());
             surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 2, 1, 250f, 375f, 0));

@@ -513,7 +513,7 @@ final class FullPreview extends Dialog {
 
     private boolean touch(MotionEvent e) {
         int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) reveal();
+        if (action == MotionEvent.ACTION_DOWN && bar.getVisibility() == View.VISIBLE) reveal();
         if (background || !ready || closed || (direct != null && direct.viewOnly())) return true;
         StringBuilder data = new StringBuilder();
         float w = video.getWidth(), h = video.getHeight();
