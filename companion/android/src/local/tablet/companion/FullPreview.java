@@ -150,6 +150,7 @@ final class FullPreview extends Dialog {
             root.addView(status, -1, -1);
         }
         bar = new LinearLayout(owner);
+        bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         hide = () -> {
             bar.setVisibility(View.GONE);
             if (dock != null) {
@@ -160,7 +161,7 @@ final class FullPreview extends Dialog {
         Palette colors = new Palette(owner, Palette.dark(owner));
         int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
         bar.setPadding(4*dp,4*dp,4*dp,4*dp);
-        for (String name : new String[]{"Back","Home","Recents","Power","PiP","Unlock","Exit"}) {
+        for (String name : new String[]{"Exit","PiP","Unlock","Power","Back","Home","Recents"}) {
             if (direct != null && direct.viewOnly() && !name.equals("PiP") && !name.equals("Exit")) continue;
             if (name.equals("PiP") && (direct == null || !((VideoActivity)owner).supportsPip())) continue;
             if (direct == null && name.equals("Power")) continue;

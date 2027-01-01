@@ -1,4 +1,5 @@
 """Run with python3 smoke.py <host-binary> on Linux."""
+import threading
 import json, os, socket, struct, subprocess, sys, signal
 
 signal.alarm(15)
@@ -31,11 +32,13 @@ with socket.socket(socket.AF_UNIX) as capture:
             b.stdin.flush()
         with capture.accept()[0] as c:
             assert viewer.stdout.read(1) == b'\x01'
-            for size in (65582,256,12345):
+            for size in (65582,256,12345,3145728,78901):
                 msg = b'h264' if size==65582 else b''
                 msg += struct.pack('>QI',1<<61,size)+os.urandom(size)
-                c.sendall(msg)
+                writer = threading.Thread(target=c.sendall, args=(msg,))
+                writer.start()
                 assert viewer.stdout.read(len(msg)) == msg
+                writer.join()
                 print('Verified', size, 'bytes')
     finally:
         for p in (viewer,source):

@@ -508,6 +508,9 @@ final class DirectVideo {
     private void control(AdbStream input, BlockingQueue<String> events, Socket session) {
         Touch touch = new Touch();
         int sent = 0;
+        ByteArrayOutputStream batch = new ByteArrayOutputStream(2560);
+        long nextLog = 0, maxWrite = 0;
+        int maxPending = 0, inputs = 0, writes = 0;
         try {
             while (!closed) {
                 int rate = requested;
@@ -521,9 +524,29 @@ final class DirectVideo {
                 }
                 String event = events.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS);
                 if (event == null) continue;
-                if ("end".equals(event)) return;
-                byte[] packet = touch.encode(event);
-                if (packet.length > 0) input.write(packet);
+                // Each ADB write can wait for the preceding acknowledgement.
+                // Pack already queued events in order, never delay a fresh tap.
+                batch.reset();
+                maxPending = Math.max(maxPending, 1 + events.size());
+                for (int i = 0; i < 16; i++) {
+                    if ("end".equals(event)) return;
+                    batch.write(touch.encode(event));
+                    inputs++;
+                    if (i == 15 || (event = events.poll()) == null) break;
+                }
+                if (batch.size() == 0) continue;
+                long before = android.os.SystemClock.elapsedRealtime();
+                input.write(batch.toByteArray());
+                long now = android.os.SystemClock.elapsedRealtime();
+                writes++;
+                maxWrite = Math.max(maxWrite, now - before);
+                if (now >= nextLog) {
+                    AppLog.event(app, "Direct video input · events=" + inputs + " · writes=" + writes
+                            + " · peakPending=" + maxPending + " · maxWriteMs=" + maxWrite);
+                    nextLog = now + 3000;
+                    inputs = writes = maxPending = 0;
+                    maxWrite = 0;
+                }
             }
         } catch (Exception error) {
             if (!closed && !(error instanceof InterruptedException)) {

@@ -4,7 +4,6 @@ package main
 
 import (
 	"bufio"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,48 +47,34 @@ func check(err error) {
 	}
 }
 func pipe(dc *webrtc.DataChannel, r io.Reader) {
-	send := func(b []byte) {
-		for len(b) > 0 {
-			n := min(len(b), 16000)
-			check(dc.Send(b[:n]))
-			b = b[n:]
+	// The channel is ordered and reliable. Pause capture reads when the
+	// queue fills instead of discarding H.264 dependencies or exiting.
+	const high = 2 << 20
+	const low = 512 << 10
+	drained := make(chan struct{}, 1)
+	dc.SetBufferedAmountLowThreshold(low)
+	dc.OnBufferedAmountLow(func() {
+		select {
+		case drained <- struct{}{}:
+		default:
 		}
-	}
-	read := func(n int) []byte {
-		b := make([]byte, n)
-		_, err := io.ReadFull(r, b)
-		check(err)
-		return b
-	}
-	send(read(4))
-	// Keep decoder configuration and rotation headers. Once the queue is
-	// overloaded, skip dependent pictures until a clean keyframe arrives.
-	skip := false
+	})
+	buf := make([]byte, 16000)
 	for {
-		header := read(12)
-		if header[0]&128 != 0 {
-			send(header)
-			continue
-		}
-		size := binary.BigEndian.Uint32(header[8:])
-		if size == 0 || size > 8388608 {
-			os.Exit(1)
-		}
-		frame := read(int(size))
-		if dc.BufferedAmount() > 512*1024 {
-			os.Exit(1)
-		}
-		if header[0]&64 == 0 {
-			if dc.BufferedAmount() > 96000 {
-				skip = true
+		n, err := r.Read(buf)
+		if n > 0 {
+			for dc.BufferedAmount()+uint64(n) > high {
+				select {
+				case <-drained:
+				case <-time.After(5 * time.Second):
+					if dc.BufferedAmount() > low {
+						os.Exit(4)
+					}
+				}
 			}
-			if skip && header[0]&32 == 0 {
-				continue
-			}
-			skip = false
+			check(dc.Send(buf[:n]))
 		}
-		send(header)
-		send(frame)
+		check(err)
 	}
 }
 func main() {
@@ -104,7 +89,10 @@ func main() {
 	}
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	setup("bind", err)
+	_ = udp.SetReadBuffer(8 << 20)
+	_ = udp.SetWriteBuffer(8 << 20)
 	se := webrtc.SettingEngine{}
+	se.SetSCTPMaxReceiveBufferSize(8 << 20)
 	// Use just the explicitly bound candidate. The default stdnet.NewNet
 	// enumerates interfaces via netlink, which Android may deny to apps.
 	bound := &stdnet.Net{}

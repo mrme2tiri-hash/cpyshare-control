@@ -94,7 +94,7 @@ final class RtcVideo extends TcpVideo {
         viewer = new ProcessBuilder(exe.getPath(), control.getLocalAddress().getHostAddress()).start();
         monitor(app, viewer);
         AppLog.event(app, "WebRTC · viewer started");
-        DataInputStream data = new DataInputStream(new BufferedInputStream(viewer.getInputStream(),65536));
+        DataInputStream data = new DataInputStream(new BufferedInputStream(viewer.getInputStream(), 512 * 1024));
         source.write(description(app, "viewer", data));
         AppLog.event(app, "WebRTC · offer sent");
         OutputStream signaling = viewer.getOutputStream();
