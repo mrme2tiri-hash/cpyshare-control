@@ -6,15 +6,13 @@ import com.tananaev.adblib.AdbConnection;
 import com.tananaev.adblib.AdbStream;
 import java.io.*;
 import java.util.concurrent.*;
-import java.util.regex.*;
+
 
 /** The only remote writes are explicit changes on the current video connection. */
 final class RemoteMixer extends LinearLayout {
     private final DirectVideo video;
     private final Palette colors;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private static final Pattern READING = Pattern.compile("volume is (\\d+) in range \\[(\\d+)\\.\\.(\\d+)\\]");
-
     RemoteMixer(Activity owner, DirectVideo video, Palette colors) {
         super(owner);
         this.video = video;
@@ -78,46 +76,46 @@ final class RemoteMixer extends LinearLayout {
     }
 
     private void remote(AdbConnection adb, String name, int stream) {
-        SeekBar bar = slider(name, value -> update(adb, name, stream, value));
+        int[] confirmed = {-1};
+        SeekBar bar = slider(name, value -> update(adb, name, stream, value, confirmed));
         bar.setId(stream);
         bar.setEnabled(false);
-        update(adb, name, stream, -1);
+        update(adb, name, stream, -1, confirmed);
     }
 
-    private void update(AdbConnection adb, String name, int stream, int value) {
+    private void update(AdbConnection adb, String name, int stream, int value, int[] confirmed) {
         SeekBar bar = findViewById(stream);
         bar.setEnabled(false);
+        int before = confirmed[0];
+        if (value >= 0) label(bar, name + " · Applying " + value + "…");
         worker.execute(() -> {
             int[] reading = null;
-            if (adb != null && adb == video.mixerConnection) {
-                String cmd = "cmd media_session volume --stream " + stream;
-                String set = value < 0 ? "" : cmd + " --set " + value + " && ";
-                try (AdbStream shell = adb.open("exec:" + set + cmd + " --get; echo DONE")) {
-                    BufferedReader lines = new BufferedReader(new InputStreamReader(LocalAdb.reader(shell, null)));
-                    for (int i = 0; i < 16; i++) {
-                        String line = lines.readLine();
-                        if (line == null || line.equals("DONE")) break;
-                        Matcher m = READING.matcher(line);
-                        if (m.find()) {
-                            reading = new int[]{Integer.parseInt(m.group(1)), Integer.parseInt(m.group(2)),
-                                    Integer.parseInt(m.group(3))};
-                            break;
-                        }
+            try {
+                reading = RemoteVolume.change(command -> {
+                    if (adb == null || adb != video.mixerConnection) throw new IOException();
+                    try (AdbStream shell = adb.open("exec:" + command + "; echo DONE")) {
+                        return RemoteVolume.read(new BufferedReader(new InputStreamReader(LocalAdb.reader(shell, null))));
                     }
-                } catch (Exception unavailable) { /* Unsupported device or closed session. */ }
-            }
+                }, stream, value, before);
+            } catch (Exception unavailable) { /* Closed session or unavailable service. */ }
             int[] result = reading;
+            if (value >= 0) AppLog.event(getContext().getApplicationContext(),
+                    "Remote mixer · stream=" + stream + " · previous=" + before + " · requested=" + value
+                            + " · confirmed=" + (result == null ? "unknown" : result[0]));
             post(() -> {
                 if (bar.getParent() != this) return;
                 if (result == null || adb != video.mixerConnection) {
                     label(bar, name + " · Unavailable");
                     return;
                 }
+                confirmed[0] = result[0];
                 bar.setMax(result[2]);
                 bar.setMin(result[1]);
                 bar.setProgress(result[0]);
                 bar.setEnabled(true);
-                label(bar, name + " · " + result[0] + " / " + result[2]);
+                String status = value < 0 || result[0] == value ? ""
+                        : result[0] == before ? " · Not applied" : " · Device adjusted";
+                label(bar, name + " · " + result[0] + " / " + result[2] + status);
             });
         });
     }
