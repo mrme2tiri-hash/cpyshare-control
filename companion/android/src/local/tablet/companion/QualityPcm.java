@@ -84,12 +84,13 @@ final class QualityPcm {
 
     private void synchronize(int depth, long now, int gapMs, boolean starved) throws IOException {
         if (now >= reserveUntil) reserveMs = 0;
-        if (gapMs >= 80) {
-            reserveMs = Math.max(reserveMs, gapMs);
+        // Smaller gaps must not renew a previous long stall indefinitely.
+        if (gapMs >= 80 && gapMs >= reserveMs) {
+            reserveMs = gapMs;
             reserveUntil = now + 10000;
         }
         int excess = depth * FRAMES / 48 - Math.max(target, reserveMs);
-        if (!started || priming || starved || gapMs >= 100 || excess < 30) {
+        if (!started || priming || starved || excess < 30) {
             speed(0);
             low = Integer.MAX_VALUE;
             windowStart = now;

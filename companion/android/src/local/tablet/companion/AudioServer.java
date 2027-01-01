@@ -92,8 +92,6 @@ final class AudioServer implements Closeable {
         listener = (SSLServerSocket)context.getServerSocketFactory().createServerSocket();
         try {
             listener.setReuseAddress(true);
-            try { listener.setReceiveBufferSize(TcpAudioRelay.SOCKET_BYTES); }
-            catch (java.net.SocketException ignored) { /* System default. */ }
             listener.bind(new InetSocketAddress(local, saved == null ? 0 : saved.port), 1);
             if (saved != null) {
                 invite = "";
@@ -149,7 +147,6 @@ final class AudioServer implements Closeable {
                 }
                 if (expectedHost != null) relayStage = "callback TLS";
                 socket.setSoTimeout(3500);
-                TcpAudioRelay.tune(socket);
                 socket.setTcpNoDelay(true);
                 byte[] answer = new byte[expected.length];
                 new DataInputStream(socket.getInputStream()).readFully(answer);

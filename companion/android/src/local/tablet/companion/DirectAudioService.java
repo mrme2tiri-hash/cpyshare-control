@@ -1253,7 +1253,6 @@ public final class DirectAudioService extends Service {
         try (SSLSocket client = (SSLSocket)Link.socket(invite.pin)) {
             peer.connection = client;
             if (stopped || peer.closed) return;
-            TcpAudioRelay.tune(client);
             ShareNetwork.connect(this, client, invite.address, invite.port, 6000);
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);

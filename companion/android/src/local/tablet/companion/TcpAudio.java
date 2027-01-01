@@ -70,7 +70,7 @@ final class TcpAudio implements Closeable {
                 if (n > 0) traffic.record(n);
                 return n;
             }
-        }, 65536);
+        }, 16384);
     }
 
     // Can run on the peer shutdown worker while the connection is opening.

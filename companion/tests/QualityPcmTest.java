@@ -270,6 +270,33 @@ public class QualityPcmTest {
         assertTrue(inFlight >= 0 && inFlight <= 128);
     }
 
+    @Test public void recurringGapsAllowRecoveryAfterLargeStall() throws Exception {
+        Clock out = new Clock(QualityPcm.Mode.QUALITY);
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.QUALITY, 0, true);
+        player.enableSync();
+        PcmQueue q = incoming();
+        offer(q, 450);
+        int delivered = 0;
+        int gap = 0;
+        for (int ms = 0; ms <= 13100; ms++) {
+            out.tick();
+            if (ms == 100 || (ms > 100 && (ms - 100) % 322 == 0)) {
+                gap = ms == 100 ? 1464 : 322;
+                int due = ms * 48 / 128;
+                offer(q, due - delivered);
+                delivered = due;
+            }
+            while (q.depth() > 0 && player.pump(q, ms, gap, 0, false)) { }
+            if (ms < 10100) assertEquals(1000, player.speedPermille());
+        }
+        assertEquals(1020, player.speedPermille());
+        for (int ms = 13101; ms < 13110; ms++) {
+            out.tick();
+            player.pump(q, ms, 1464, 0, false);
+        }
+        assertEquals(1000, player.speedPermille());
+    }
+
     @Test public void syncPausesOnGapAndProtectsRecentReserve() throws Exception {
         Clock out = new Clock(QualityPcm.Mode.LOW);
         QualityPcm player = new QualityPcm(out, QualityPcm.Mode.LOW, 0, true);
