@@ -121,8 +121,12 @@ public final class DirectAudioActivity extends Activity {
                 Intent command = new Intent(DirectAudioActivity.this, DirectAudioService.class)
                         .setAction("source.mic").putExtra("slot", slot).putExtra("source", mix.id);
                 if (mix.microphone || mix.micPending) startService(command);
-                else addMicrophone(command, mix.micHost);
+                else {
+                    startService(new Intent(command).setAction("source.openMic"));
+                    addMicrophone(command, mix.micHost);
+                }
             });
+            ((LinearLayout.LayoutParams)micAction.getLayoutParams()).bottomMargin = dp(6);
             levels = box(body, false);
             mediaGain = gainBar("Media", false);
             voiceGain = gainBar("Microphone", true);
@@ -583,7 +587,7 @@ public final class DirectAudioActivity extends Activity {
         option(settings, "Allow remote media controls on new Android capture connections", "remoteMedia", false);
         heading(settings, "Interruptions", "interrupt");
         option(settings, "Pause source when interrupted", "interrupt", true);
-        option(settings, "Pause source on Stop", "pauseStop", true);
+        option(settings, "Pause source when listener stops", "pauseStop", true);
         option(settings, "Resume after temporary interruptions", "resume", false);
         group(settings, "Connection recovery");
         option(settings, "Reconnect stalled ADB capture", "stallRecovery", true);
@@ -1009,13 +1013,23 @@ public final class DirectAudioActivity extends Activity {
         share.setVisibility(adb ? View.GONE : View.VISIBLE);
     }
 
+    private void offerMicrophone() {
+        if (pending || DirectAudioService.active) return;
+        section(true);
+        selectMethod(true);
+        selectedSource = SenderMix.MIC;
+        caption(sourceButton, "Source · " + SOURCES[selectedSource]);
+        beginSharing(0);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+    }
+
     private void addAdbSetup() {
         heading(adbPanel, "Set up this sharing device", "adbsetup");
-        button(adbPanel, "Share microphone", false, v -> {
-            selectedSource = SenderMix.MIC;
-            caption(sourceButton, "Source · " + SOURCES[selectedSource]);
-            beginSharing(0);
-        });
+        button(adbPanel, "Share microphone", false, v -> offerMicrophone());
         text(adbPanel, "Use a fresh invite per listener. Choose ADB media + microphone on the listener to mix both.", 14, muted);
         text(adbPanel, "1. Open Settings → About. If Developer options are hidden, select Build number or the device name seven times.", 15, ink);
         button(adbPanel, "Open device settings", false, v -> settings(Settings.ACTION_DEVICE_INFO_SETTINGS));
@@ -1142,7 +1156,7 @@ public final class DirectAudioActivity extends Activity {
         if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
             button(form, "Scan microphone QR", false, v -> scanMicrophone(code));
         AlertDialog dialog = new AppDialog(this).setTitle("Add microphone")
-                .setMessage("On the same device, choose Share → ADB capture → Share microphone. Use its fresh invite here.")
+                .setMessage("Approve Share on the sending device, then scan or paste its invite. If it didn’t open, choose Share → ADB capture → Share microphone.")
                 .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Add", null).show();
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             String ticket = code.getText().toString().trim();
@@ -1349,7 +1363,10 @@ public final class DirectAudioActivity extends Activity {
     };
     @Override protected void onResume() {
         super.onResume();
-        ListeningRecovery.resume(this);
+        if (getIntent().getBooleanExtra("showMicShare", false)) {
+            getIntent().removeExtra("showMicShare");
+            offerMicrophone();
+        } else ListeningRecovery.resume(this);
         if (batteryStatus != null) batteryStatus.setText(ListeningRecovery.battery(this)
                 + "\nIf playback stops in the background, choose Unrestricted under Battery.");
         refresh.run();

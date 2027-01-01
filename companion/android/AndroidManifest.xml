@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.tablet.companion" android:versionCode="100" android:versionName="0.14.2">
+    package="local.tablet.companion" android:versionCode="101" android:versionName="0.14.2">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
@@ -31,6 +31,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".BridgeQrActivity" android:exported="true" android:noHistory="true" android:permission="android.permission.DUMP"/>
+        <activity android:name=".MicShareActivity" android:exported="true" android:noHistory="true" android:permission="android.permission.DUMP"/>
         <activity android:name=".VideoActivity" android:exported="false" android:launchMode="singleTask"
             android:taskAffinity="local.tablet.companion.preview" android:supportsPictureInPicture="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"/>

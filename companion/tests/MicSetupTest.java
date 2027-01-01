@@ -47,7 +47,13 @@ public class MicSetupTest {
             mix.micHost = "192.168.10.13";
             update.invoke(row, 0, mix);
             assertEquals("Add microphone", action.getText().toString());
+            var spacing = (android.widget.LinearLayout.LayoutParams)action.getLayoutParams();
+            assertTrue(spacing.topMargin > 0);
+            assertEquals(spacing.topMargin, spacing.bottomMargin);
             action.performClick();
+            Intent open = org.robolectric.Shadows.shadowOf(activity).getNextStartedService();
+            assertEquals("source.openMic", open.getAction());
+            assertEquals(mix.id, open.getIntExtra("source",-1));
             AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
             EditText field = (EditText)find(dialog.getWindow().getDecorView(), "Microphone invite");
             assertFalse(field.isSaveEnabled());
@@ -73,6 +79,21 @@ public class MicSetupTest {
             assertEquals("source.mic", remove.getAction());
             assertEquals(mix.id, remove.getIntExtra("source",-1));
             assertFalse(remove.hasExtra("micInvite"));
+        }
+    }
+
+    @Test public void adbShortcutRequestsApprovalBeforeCapture() {
+        try (var shortcut = Robolectric.buildActivity(MicShareActivity.class).setup()) {
+            Intent intent = org.robolectric.Shadows.shadowOf(shortcut.get()).getNextStartedActivity();
+            assertTrue(intent.getBooleanExtra("showMicShare", false));
+            try (var sender = Robolectric.buildActivity(DirectAudioActivity.class, intent).setup()) {
+                AlertDialog dialog = ShadowAlertDialog.getLatestAlertDialog();
+                assertTrue(dialog.isShowing());
+                assertEquals("Share", dialog.getButton(-1).getText().toString());
+                dialog.getButton(-2).performClick();
+                assertFalse(sender.get().getIntent().hasExtra("showMicShare"));
+                assertNull(org.robolectric.Shadows.shadowOf(sender.get()).getNextStartedService());
+            }
         }
     }
 

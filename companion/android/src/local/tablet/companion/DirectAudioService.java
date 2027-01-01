@@ -558,7 +558,19 @@ public final class DirectAudioService extends Service {
             Peer peer = index >= 0 && index < slots.length ? slots[index] : null;
             if (!active) stopSelf();
             else if (peer != null && peer.mix.id == intent.getIntExtra("source", -1)) {
-                if ("source.mic".equals(action)) {
+                if ("source.openMic".equals(action)) {
+                    if (receiving && peer.connected && peer.mix.direct && peer.adb != null && peer.voice == null) {
+                        new Thread(() -> {
+                            if (peer.closed) return;
+                            try (com.tananaev.adblib.AdbStream launch = peer.adb.open(
+                                    "exec:am start -n local.tablet.companion/.MicShareActivity >/dev/null 2>&1 && echo OK")) {
+                                if (LocalAdb.reader(launch, null).read() == 'O') logPeer(peer, "Microphone prompt requested");
+                            } catch (Exception unavailable) {
+                                if (!peer.closed) logPeer(peer, "Microphone prompt unavailable · open manually");
+                            }
+                        }, "open-microphone").start();
+                    }
+                } else if ("source.mic".equals(action)) {
                     if (receiving && peer.connected && peer.mix.direct && peer.adb != null) {
                         String ticket = intent.getStringExtra("micInvite");
                         if (ticket == null) detachMic(peer);
@@ -1531,7 +1543,7 @@ public final class DirectAudioService extends Service {
             for (Peer peer : slots) if (peer != null && peer.connected) peer.stopping = true;
         stopped = true;
         if (focus != null) focus.close();
-        if (!receiving && ready != 0 && option("pauseStop", true)) AudioControl.dispatch(this, false);
+        // Ending a share only releases capture. Only listeners may request a source pause.
         for (Peer peer : slots) if (peer != null) {
             if (!recover && receiving && peer.connected && option("pauseStop", true)) pauseAndClose(peer);
             else peer.close();

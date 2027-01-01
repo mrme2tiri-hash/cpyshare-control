@@ -425,6 +425,20 @@ public class SpeakerServiceTest {
         assertTrue(peer.closed);
     }
 
+    @Test public void stoppingSenderLeavesLocalPlaybackAlone() {
+        DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
+        DirectAudioService.active = true;
+        DirectAudioService.receiving = false;
+        DirectAudioService.ready = 1;
+        service.getSharedPreferences("direct", 0).edit().putBoolean("pauseStop", true).apply();
+        var audio = Shadows.shadowOf(service.getSystemService(android.media.AudioManager.class));
+        audio.clearDispatchedMediaKeyEvents();
+        service.onStartCommand(new Intent("stop").putExtra("screenStop", true),0,1);
+        service.onDestroy();
+        assertTrue(audio.getDispatchedMediaKeyEvents().isEmpty());
+        assertFalse(DirectAudioService.active);
+    }
+
     @Test public void directPlaybackActionsCannotStartCapture() {
         DirectAudioService service = Robolectric.buildService(DirectAudioService.class).create().get();
         service.onStartCommand(new Intent("play"),0,1);
