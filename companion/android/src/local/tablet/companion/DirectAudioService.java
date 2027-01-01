@@ -31,6 +31,8 @@ public final class DirectAudioService extends Service {
     static volatile QualityPcm.Mode mode = QualityPcm.Mode.QUALITY;
     static volatile String captureStats = "";
     private CapturePcm.Mode captureMode;
+    private int sourceMode;
+
     static volatile int occupied, ready;
     static volatile String notice = "";
     private DirectPlayer player;
@@ -272,7 +274,7 @@ public final class DirectAudioService extends Service {
         PendingIntent stop = PendingIntent.getService(this, 0,
             new Intent(this, DirectAudioService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("cpyshare · Direct audio").setContentText(text)
+            .setContentTitle(sourceMode == SenderMix.MEDIA ? "cpyshare · Direct audio" : "cpyshare · Microphone sharing").setContentText(text)
             .setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .addAction(new Notification.Action.Builder(null, "Stop", stop).build()).build();
     }
@@ -643,16 +645,22 @@ public final class DirectAudioService extends Service {
         active = true;
         boolean send = "send".equals(intent.getAction());
         receiving = !send;
+        sourceMode = send ? intent.getIntExtra("source", SenderMix.MEDIA) : SenderMix.MEDIA;
+        SenderMix.mode = sourceMode;
+        if (sourceMode == SenderMix.MIC) captureMode = CapturePcm.Mode.MONO;
         status = send ? "Preparing a private invite…" : "Connecting…";
         try {
             getSystemService(NotificationManager.class).createNotificationChannel(
                 new NotificationChannel(CHANNEL, "Direct audio", NotificationManager.IMPORTANCE_LOW));
             if (!send) startPlayer();
-            startForeground(2, notification(status),
-                    send ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            int type = send ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    : ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK;
+            if (sourceMode == SenderMix.MIC) type = 0;
+            if (sourceMode != SenderMix.MEDIA && Build.VERSION.SDK_INT >= 30)
+                type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+            startForeground(2, notification(status), type);
             if (!send) focus = new AudioControl(this);
-            if (send) {
+            if (send && sourceMode != SenderMix.MIC) {
                 Intent grant = intent.getParcelableExtra("grant");
                 projection = getSystemService(MediaProjectionManager.class)
                         .getMediaProjection(Activity.RESULT_OK, grant);
@@ -1012,7 +1020,7 @@ public final class DirectAudioService extends Service {
     }
 
     private void captureAndroid(int revision) throws Exception {
-        AudioPlaybackCaptureConfiguration capture =
+        AudioPlaybackCaptureConfiguration capture = sourceMode == SenderMix.MIC ? null :
                 new AudioPlaybackCaptureConfiguration.Builder(projection)
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
@@ -1022,9 +1030,22 @@ public final class DirectAudioService extends Service {
         AudioFormat format = new AudioFormat.Builder().setSampleRate(captureMode.rate)
                 .setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build();
         int minimum = AudioRecord.getMinBufferSize(captureMode.rate, mask, AudioFormat.ENCODING_PCM_16BIT);
-        AudioRecord record = new AudioRecord.Builder().setAudioPlaybackCaptureConfig(capture)
+        AudioRecord.Builder builder = new AudioRecord.Builder();
+        if (capture == null) builder.setAudioSource(MediaRecorder.AudioSource.MIC);
+        else builder.setAudioPlaybackCaptureConfig(capture);
+        AudioRecord record = builder
                 .setAudioFormat(format).setBufferSizeInBytes(captureMode.bufferBytes(minimum)).build();
+        AudioRecord microphone = null;
+        byte[] voice = new byte[pcm.output.length / 2];
         try {
+            if (sourceMode == SenderMix.BOTH) {
+                microphone = new AudioRecord(MediaRecorder.AudioSource.MIC, 48000, AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT, Math.max(8192,
+                        AudioRecord.getMinBufferSize(48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)));
+                microphone.startRecording();
+                if (microphone.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                    throw new IOException("Microphone unavailable");
+            }
             if (record.getChannelCount() != captureMode.channels || record.getSampleRate() != captureMode.rate)
                 throw new IOException("Unexpected capture format");
             record.startRecording();
@@ -1037,6 +1058,13 @@ public final class DirectAudioService extends Service {
                 long now = SystemClock.elapsedRealtime();
                 timing.read(now);
                 int bytes = pcm.convert(n);
+                if (microphone != null && bytes > 0) {
+                    int got = microphone.read(voice, 0, bytes / 2, AudioRecord.READ_NON_BLOCKING);
+                    if (got < 0) throw new IOException("Microphone stopped");
+                    SenderMix.apply(pcm.output, bytes, voice, got, SenderMix.media, SenderMix.mic);
+                } else if (sourceMode == SenderMix.MIC) {
+                    SenderMix.apply(pcm.output, bytes, voice, 0, SenderMix.mic, 0);
+                }
                 if (hasSignal(pcm.output, bytes)) lastSignal = now;
                 Peer[] listeners = outputs;
                 for (Peer peer : listeners) peer.queue.offer(pcm.output, bytes);
@@ -1055,7 +1083,10 @@ public final class DirectAudioService extends Service {
                     nextStats = now + 1000;
                 }
             }
-        } finally { record.release(); }
+        } finally {
+            if (microphone != null) microphone.release();
+            record.release();
+        }
     }
 
     private void readNetwork(Peer peer, DataInputStream input) {

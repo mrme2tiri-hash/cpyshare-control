@@ -214,7 +214,41 @@ public final class DirectAudioActivity extends Activity {
     private Button androidTab, adbTab, restart, transportButton;
     private TextView adbStatus;
     private boolean adding, showStats;
-    private int shareMinutes;
+    private int shareMinutes, selectedSource;
+    private static final String[] SOURCES = {"Media only", "Microphone only", "Media + microphone"};
+    private Button sourceButton;
+    private LinearLayout senderLevels, mediaLevel;
+
+    private LinearLayout gain(boolean mic) {
+        LinearLayout row = box(senderLevels, false);
+        String label = mic ? "Microphone" : "Media";
+        TextView caption = text(row, "", 15, muted);
+        SeekBar slider = new SeekBar(this);
+        slider.setContentDescription(label);
+        slider.setMax(100);
+        slider.setProgress(mic ? SenderMix.mic : SenderMix.media);
+        caption.setText(label + " · " + slider.getProgress() + "%");
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int n, boolean user) {
+                if (mic) SenderMix.mic = n; else SenderMix.media = n;
+                caption.setText(label + " · " + n + "%");
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        row.addView(slider, -1, dp(48));
+        return row;
+    }
+
+    private void startSender(Intent grant) {
+        pending = false;
+        start(new Intent(this, DirectAudioService.class).setAction("send").putExtra("grant", grant)
+                .putExtra("source", selectedSource)
+                .putExtra("minutes", Math.max(0, shareMinutes)).putExtra("saved", shareMinutes < 0));
+        selectedSource = SenderMix.MEDIA;
+        caption(sourceButton, "Source · " + SOURCES[0]);
+    }
+
     private long senderExpiry = -1, receiverExpiry = -1;
     private static final String[] CHANNELS = {"Stereo", "Mono mix", "Left only", "Right only"};
     private boolean tv, pending;
@@ -345,6 +379,7 @@ public final class DirectAudioActivity extends Activity {
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         if (bundle != null) {
             shareMinutes = bundle.getInt("shareMinutes");
+            selectedSource = bundle.getInt("pendingSource");
             pending = bundle.getBoolean("pending");
             adding = bundle.getBoolean("adding");
         }
@@ -423,6 +458,11 @@ public final class DirectAudioActivity extends Activity {
         heading(mixer, "Audio mixer", "mixer");
         for (int i = 0; i < 2; i++) sources[i] = new SourceRow(i);
         mixer.setVisibility(View.GONE);
+        senderLevels = card(body);
+        text(senderLevels, "Microphone shared with all listeners", 16, muted);
+        gain(true);
+        mediaLevel = gain(false);
+        senderLevels.setVisibility(View.GONE);
         tabs = box(body, true);
         listenTab = button(tabs, "Listen", false, v -> section(false));
         shareTab = button(tabs, "Share", false, v -> section(true));
@@ -553,6 +593,12 @@ public final class DirectAudioActivity extends Activity {
         share = box(sender, false);
         heading(share, "Device → Device  ·  Device → PC", "capture");
         text(share, "Keep local speakers playing. Adjust volume on each device separately.", 14, muted);
+        sourceButton = button(share, "Source · " + SOURCES[selectedSource], false, v ->
+                new AppDialog(this).setTitle("Share with all listeners")
+                        .setItems(SOURCES, (dialog, index) -> {
+                            selectedSource = index;
+                            caption(sourceButton, "Source · " + SOURCES[index]);
+                        }).setNegativeButton("Cancel", null).show());
         captureButton = button(share, "", false, v -> {
             CapturePcm.Mode[] modes = CapturePcm.Mode.values();
             String[] options = new String[modes.length];
@@ -588,6 +634,7 @@ public final class DirectAudioActivity extends Activity {
         bundle.putBoolean("sharing", sharing);
         bundle.putBoolean("adbMode", adbMode);
         bundle.putInt("shareMinutes", shareMinutes);
+        if (pending) bundle.putInt("pendingSource", selectedSource);
         bundle.putBoolean("pending", pending);
         bundle.putBoolean("adding", adding);
         super.onSaveInstanceState(bundle);
@@ -595,6 +642,17 @@ public final class DirectAudioActivity extends Activity {
 
     private void beginSharing(int minutes) {
         if (pending || DirectAudioService.active) return;
+        if (selectedSource != SenderMix.MEDIA) {
+            new AppDialog(this).setTitle("Share your microphone?")
+                    .setMessage("All connected listeners, including anyone who joins later, will hear your microphone until you stop sharing. Use headphones to avoid echo.")
+                    .setPositiveButton("Share", (d, i) -> requestCapture(minutes))
+                    .setNegativeButton("Cancel", null).show();
+            return;
+        }
+        requestCapture(minutes);
+    }
+
+    private void requestCapture(int minutes) {
         shareMinutes = minutes;
         pending = true;
         warning = "";
@@ -1028,6 +1086,7 @@ public final class DirectAudioActivity extends Activity {
     private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), SCAN); }
 
     private void consent() {
+        if (selectedSource == SenderMix.MIC) { startSender(null); return; }
         try {
             MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             Intent grant = Build.VERSION.SDK_INT >= 34
@@ -1058,8 +1117,7 @@ public final class DirectAudioActivity extends Activity {
         if (request == CAPTURE) {
             pending = false;
             if (result == RESULT_OK && data != null)
-                start(new Intent(this, DirectAudioService.class).setAction("send").putExtra("grant", data)
-                        .putExtra("minutes", Math.max(0, shareMinutes)).putExtra("saved", shareMinutes < 0));
+                startSender(data);
             else warning = "Capture cancelled or unavailable.";
         } else if (request == SCAN && result == RESULT_OK && data != null) {
             String value = data.getStringExtra("invite");
@@ -1093,6 +1151,9 @@ public final class DirectAudioActivity extends Activity {
             boolean active = DirectAudioService.active;
             networkButton.setVisibility(active ? View.GONE : View.VISIBLE);
             boolean listening = active && DirectAudioService.receiving;
+            senderLevels.setVisibility(active && !listening && SenderMix.mode != SenderMix.MEDIA ? View.VISIBLE : View.GONE);
+            mediaLevel.setVisibility(SenderMix.mode == SenderMix.BOTH ? View.VISIBLE : View.GONE);
+            captureButton.setVisibility(selectedSource == SenderMix.MIC ? View.GONE : View.VISIBLE);
             int mask = DirectAudioService.occupied;
             int live = DirectAudioService.ready;
             boolean canAdd = active && live != 0 && mask != 3;

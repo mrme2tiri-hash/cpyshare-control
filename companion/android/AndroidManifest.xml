@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.tablet.companion" android:versionCode="89" android:versionName="0.14.1">
+    package="local.tablet.companion" android:versionCode="90" android:versionName="0.14.1">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
@@ -39,7 +40,7 @@
         <activity android:name=".DirectAudioActivity" android:exported="false" android:launchMode="singleTop"/>
         <receiver android:name=".PairReply" android:exported="false"/>
         <service android:name=".DirectAudioService" android:exported="false"
-            android:foregroundServiceType="mediaPlayback|mediaProjection|connectedDevice" android:stopWithTask="false"/>
+            android:foregroundServiceType="mediaPlayback|mediaProjection|connectedDevice|microphone" android:stopWithTask="false"/>
         <service android:name=".SpeakerService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" android:stopWithTask="true"/>
     </application>
