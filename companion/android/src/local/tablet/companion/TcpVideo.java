@@ -32,17 +32,23 @@ class TcpVideo implements Closeable {
         int port = new DataInputStream(LocalAdb.reader(process, null)).readInt();
         if (port < 1024 || port > 65535) throw new IOException("Invalid video port");
         InetAddress host = control.getInetAddress();
+        // Negotiate window scaling during the initial TCP handshake.
+        try { raw.setReceiveBufferSize(TcpVideoRelay.SOCKET_BYTES); }
+        catch (SocketException ignored) { /* Keep the system default. */ }
         raw.connect(new InetSocketAddress(host, port), 1800);
         raw.setTcpNoDelay(true);
         tls = (SSLSocket)context.getSocketFactory().createSocket(raw, host.getHostAddress(), port, true);
         tls.setUseClientMode(false);
         tls.setSoTimeout(3500);
         tls.startHandshake();
-        DataInputStream data = new DataInputStream(new BufferedInputStream(tls.getInputStream(), 65536));
+        DataInputStream data = new DataInputStream(new BufferedInputStream(tls.getInputStream(), TcpVideoRelay.BURST_BYTES));
         byte[] answer = new byte[ticket.length];
         data.readFully(answer);
         if (!MessageDigest.isEqual(answer, ticket)) throw new IOException("Invalid video ticket");
         tls.getOutputStream().write(1);
+        int sendBytes = data.readInt();
+        AppLog.event(app, "TCP video · sendBufferBytes=" + sendBytes
+                + " · receiveBufferBytes=" + raw.getReceiveBufferSize());
         if (data.read() != 1) throw new IOException("Capture unavailable");
         return data;
     }

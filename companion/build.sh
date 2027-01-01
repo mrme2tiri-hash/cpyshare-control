@@ -23,7 +23,7 @@ echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" 
 adb=../third_party/adblib-1.3.jar
 echo "09cc65b6c457e54f796ebd262aa663a94d84ec13b983cf6f8dd84b29a2416c2e  $adb" | sha256sum -c -
 echo "764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536  android/assets/scrcpy-server.jar" | sha256sum -c -
-echo "26e2b6df41e2fa4cba048e00cb5384934c8e58677426a954a81b35c3c3f1bd26  android/assets/direct-server.jar" | sha256sum -c -
+echo "2739c7259de9f5e448eddbd39fd4b41c24afb0156fdbfc6d90981e8dc774ff30  android/assets/direct-server.jar" | sha256sum -c -
 mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT

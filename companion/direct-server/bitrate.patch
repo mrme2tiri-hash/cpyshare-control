@@ -2,8 +2,8 @@
 +++ b/src/main/java/com/genymobile/scrcpy/control/ControlMessageReader.java
 @@ -26,2 +26,7 @@
          int type = dis.readUnsignedByte();
-+        // cpyshare direct video: one byte encodes 1..8 Mbps.
-+        while (type >= 101 && type <= 108) {
++        // cpyshare direct video: one byte encodes 1..24 Mbps.
++        while (type >= 101 && type <= 124) {
 +            com.genymobile.scrcpy.video.SurfaceEncoder.requestMbps(type - 100);
 +            type = dis.readUnsignedByte();
 +        }

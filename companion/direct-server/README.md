@@ -1,6 +1,6 @@
 # Direct video server
 
-Only Android Direct video uses direct-server.jar. The PC and audio paths retain stock scrcpy. The patch extends the scrcpy 5.0.1 control stream with single-byte requests 101–108 for 1–8 Mbps. Only the encoder thread calls MediaCodec.setParameters. Unsupported rate changes leave the stream running. No encoder reset or extra connection is needed.
+Only Android Direct video uses direct-server.jar. The PC and audio paths retain stock scrcpy. The patch extends the scrcpy 5.0.1 control stream with single-byte requests 101–124 for 1–24 Mbps. Only the encoder thread calls MediaCodec.setParameters. Unsupported rate changes leave the stream running. No encoder reset or extra connection is needed.
 
 Rebuild from the repository root with ANDROID_HOME set and Android SDK 35 installed. Upstream scrcpy is Apache 2.0 licensed (see third_party/scrcpy-LICENSE).
 

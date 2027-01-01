@@ -51,7 +51,7 @@ final class DirectVideo {
     private long videoWindow, previousPacket, minOffset = Long.MAX_VALUE, maxLag, maxGap, windowBytes;
     private synchronized boolean received(int size, long pts, boolean keyframe) throws QueuedVideo {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (mode == VideoMode.ADAPTIVE) requested = adaptive.sample(now, pts / 1000);
+        if (mode == VideoMode.ADAPTIVE) requested = adaptive.sample(now, pts / 1000, directTcp);
         receivedBytes += size;
         long offset = now - pts / 1000;
         if (previousPacket == 0 || offset < minOffset - 1000) {
@@ -82,10 +82,11 @@ final class DirectVideo {
             if (action == VideoMode.Backlog.Action.RECONNECT) throw new QueuedVideo();
             resetEncoder = true;
         }
-        if (mode == VideoMode.QUALITY && requested < mode.mbps) {
+        int ceiling = directTcp ? VideoMode.TCP_MAX_MBPS : mode.mbps;
+        if (mode == VideoMode.QUALITY && requested < ceiling) {
             if (lag > 150) qualityStep = now + 6000;
             if (now >= qualityStep) {
-                requested = Math.min(requested * 2, mode.mbps);
+                requested = Math.min(requested * 2, ceiling);
                 qualityStep = now + 6000;
             }
         }
@@ -280,10 +281,13 @@ final class DirectVideo {
     private volatile TcpVideo channel;
     private boolean fallback;
     private boolean rtc;
+    private volatile boolean directTcp;
 
     private String stream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
         rtc = !fallback && encrypted() && app.getSharedPreferences("direct", Context.MODE_PRIVATE).getBoolean("rtcVideo", false);
         while (true) try {
+            directTcp = !rtc && !fallback && encrypted();
+            if (!directTcp) requested = Math.min(requested, VideoMode.QUALITY.mbps);
             return runStream(surface, events, listener);
         } catch (IOException failure) {
             if (closed || Thread.currentThread().isInterrupted()) throw failure;

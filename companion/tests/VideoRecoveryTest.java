@@ -77,4 +77,19 @@ public class VideoRecoveryTest {
                 "a=ice-pwd:secret", "panic: secret", "permission denied: secret"})
             assertFalse(RtcVideo.diagnostic(line).contains("secret"));
     }
+
+    @Test public void onlyDirectTcpRampsPastEightAndStillBacksOff() {
+        for (boolean tcp : new boolean[]{true,false}) {
+            VideoMode.Rate rate = new VideoMode.Rate(2);
+            int ceiling = tcp ? 24 : 8;
+            int value = 0;
+            for (int t = 0; t <= 62000; t += 40) {
+                value = rate.sample(t, t, tcp);
+                assertTrue(value <= ceiling);
+            }
+            assertEquals(ceiling, value);
+            for (int t = 62040; t <= 62120; t += 40) value = rate.sample(t, t - 150, tcp);
+            assertEquals(ceiling / 2, value);
+        }
+    }
 }

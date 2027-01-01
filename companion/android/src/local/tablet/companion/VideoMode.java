@@ -7,6 +7,7 @@ enum VideoMode {
     ADAPTIVE("Adaptive", 4, "Adjusts video quality as your connection changes."),
     QUALITY("Quality", 8, "Keeps fine details sharp. Uses more data.");
 
+    static final int TCP_MAX_MBPS = 24;
     final String label, description;
     final int mbps;
 
@@ -72,7 +73,9 @@ enum VideoMode {
         Rate() { this(4); }
         Rate(int initial) { rate = initial; }
 
-        int sample(long now, long pts) {
+        int sample(long now, long pts) { return sample(now, pts, false); }
+
+        int sample(long now, long pts, boolean tcp) {
             long offset = now - pts;
             if (!initialized || now - previous > 2000 || offset < baseline - 1000) {
                 initialized = true;
@@ -89,8 +92,9 @@ enum VideoMode {
                 baseline = offset;
                 changed = now;
                 slow = 0;
-            } else if (backlog < 40 && now - changed >= 6000) {
-                rate = Math.min(8, rate + 1);
+            } else if (backlog < 40 && now - changed >= (tcp ? 3000 : 6000)) {
+                rate = tcp ? Math.min(TCP_MAX_MBPS, rate + Math.max(1, rate / 2))
+                        : Math.min(8, rate + 1);
                 changed = now;
             }
             return rate;

@@ -12,7 +12,7 @@ import java.io.*;
 public class LocalSocket implements Closeable {
  public LocalSocket(){}
  public void connect(LocalSocketAddress a) throws IOException {}
- public InputStream getInputStream(){return new ByteArrayInputStream(new byte[262144]);}
+ public InputStream getInputStream(){return new ByteArrayInputStream(new byte[2097169]);}
  public void close(){}
 }
 JAVA
@@ -43,7 +43,8 @@ for mode in ['valid','wrong-pin','reject-ticket']:
    data=tls.makefile('rb')
    assert data.read(32)==ticket and mode!='wrong-pin'
    tls.sendall(bytes([mode=='valid']))
-   assert data.read()==(b'\1'+bytes(262144) if mode=='valid' else b'')
+   if mode=='valid': assert int.from_bytes(data.read(4),'big')>0
+   assert data.read()==(b'\1'+bytes(2097169) if mode=='valid' else b'')
  except ssl.SSLError:
   assert mode=='wrong-pin'
  if mode!="wrong-pin": data.close()
