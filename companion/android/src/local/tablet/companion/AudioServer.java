@@ -115,6 +115,7 @@ final class AudioServer implements Closeable {
         return accept(remote, null, deadline);
     }
 
+    boolean microphone;
     String relayStage = "waiting for callback";
 
     Socket acceptRelay(InetAddress expectedHost) throws IOException {
@@ -127,7 +128,17 @@ final class AudioServer implements Closeable {
             Socket socket = listener.accept();
             peer = socket;
             try {
-                if (expectedHost == null) AudioControl.offer((SSLSocket)socket, remote, false);
+                if (expectedHost == null) {
+                    SSLSocket tls = (SSLSocket)socket;
+                    AudioControl.offer(tls, remote, false);
+                    if (microphone) {
+                        SSLParameters params = tls.getSSLParameters();
+                        java.util.List<String> protocols = new java.util.ArrayList<>(java.util.Arrays.asList(params.getApplicationProtocols()));
+                        protocols.add(MicLink.OPUS);
+                        params.setApplicationProtocols(protocols.toArray(new String[0]));
+                        tls.setSSLParameters(params);
+                    }
+                }
                 else if (!expectedHost.equals(socket.getInetAddress())) {
                     relayStage = "unexpected source address";
                     socket.close();

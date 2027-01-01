@@ -162,6 +162,8 @@ public final class DirectAudioService extends Service {
     // UI and service callbacks share the main thread. The renderer only reads gain.
     static final class Mix {
         volatile int level = 100;
+        volatile boolean microphone, hasTicket;
+        volatile int mediaLevel = 65, micLevel = 85;
         Runnable remember = () -> {};
         volatile boolean muted;
         volatile String name = "";
@@ -182,6 +184,7 @@ public final class DirectAudioService extends Service {
 
     static final class Peer {
         Mix mix;
+        volatile MicLink voice;
         final int index;
         final PcmQueue queue;
         final LocalAdb.Traffic traffic = new LocalAdb.Traffic();
@@ -237,6 +240,7 @@ public final class DirectAudioService extends Service {
             Thread activeReader = reader;
             if (adb != null && activeReader != null) activeReader.interrupt();
             new Thread(() -> {
+                if (voice != null) voice.close();
                 TcpAudio tcp = relay;
                 if (tcp != null) tcp.cancel();
                 AudioServer endpoint = server;
@@ -579,7 +583,7 @@ public final class DirectAudioService extends Service {
             else if (receiving && index >= 0 && index < slots.length) {
                 Peer peer = slots[index];
                 boolean opus = "opus".equals(action);
-                if (peer != null && peer.connected && peer.adb != null && peer.opus != opus) {
+                if (peer != null && peer.retry != null && peer.connected && peer.adb != null && peer.opus != opus) {
                     peer.retry = new Intent(peer.retry).putExtra("adbOpus", opus);
                     replace(peer, 0);
                 }
@@ -605,7 +609,7 @@ public final class DirectAudioService extends Service {
             } else if (ready != 0 && occupied != 3) {
                 String address = intent.getStringExtra("tvAddress");
                 boolean savedBridge = intent.getBooleanExtra("savedBridge", false);
-                boolean source = address != null || savedBridge || intent.hasExtra("invite");
+                boolean source = address != null || savedBridge || intent.hasExtra("invite") || intent.getStringExtra("micInvite") != null;
                 if (receiving == source) {
                     for (Peer peer : slots) {
                         if (peer == null || peer.retry == null) continue;
@@ -723,6 +727,9 @@ public final class DirectAudioService extends Service {
         boolean reconnect = !additional && intent.getBooleanExtra("saved", false);
         boolean bridge = intent.getBooleanExtra("savedBridge", false);
         String tv = intent.getStringExtra("tvAddress");
+        String micInvite = intent.getStringExtra("micInvite");
+        peer.mix.hasTicket = micInvite != null;
+        if (micInvite != null) peer.retry = null;
         if (tv != null) {
             String name = getSharedPreferences("direct", MODE_PRIVATE).getString(SharingDevices.key(tv) + "Name", "");
             peer.mix.name = name.isEmpty() ? tv : name + " · " + tv;
@@ -741,7 +748,18 @@ public final class DirectAudioService extends Service {
             try {
                 AudioInvite saved = reconnect ? AudioPair.load(this, send) : null;
                 if (send) sendAudio(peer, minutes, saved);
-                else if (tv != null) {
+                else if (micInvite != null && tv == null) {
+                    AudioInvite mic = new AudioInvite(micInvite);
+                    try (MicLink link = new MicLink(mic)) {
+                        peer.voice = link;
+                        if (peer.closed || stopped) return;
+                        peer.mix.name = "Microphone";
+                        peer.opus = true;
+                        peer.opusBitrate = 64000;
+                        peer.traffic.tcp = true;
+                        playPcm(peer, link.connect(this, mic));
+                    }
+                } else if (tv != null) {
                     boolean fallback = intent.getBooleanExtra("tcpFallback", false) && TcpAudio.allowFallback(this);
                     if (fallback) peer.traffic.fallback = "stream interrupted";
                     try (Socket socket = new Socket();
@@ -753,6 +771,27 @@ public final class DirectAudioService extends Service {
                                     intent.getBooleanExtra("adbWireless", false), duplicate, peer.opus, peer.opusBitrate, peer.traffic, relay, (input, adb) -> {
                                 authorized[0] = true;
                                 peer.adb = adb;
+                                if (micInvite != null) {
+                                    AudioInvite mic = new AudioInvite(micInvite);
+                                    MicLink link = new MicLink(mic);
+                                    peer.voice = link;
+                                    if (stopped || peer.closed) { link.close(); return; }
+                                    try {
+                                        DataInputStream stream = link.connect(this, mic);
+                                        logPeer(peer, "Microphone connected · Opus 64 kbps");
+                                        peer.mix.microphone = true;
+                                        link.start(stream, () -> main.post(() -> {
+                                            if (!peer.closed) {
+                                                peer.mix.microphone = false;
+                                                notice = "Microphone disconnected. Media continues.";
+                                                announce();
+                                            }
+                                        }));
+                                    } catch (Exception failed) {
+                                        link.close();
+                                        notice = "Microphone unavailable. Use a fresh microphone-only invite.";
+                                    }
+                                }
                                 playPcm(peer, input);
                             });
                     }
@@ -873,7 +912,7 @@ public final class DirectAudioService extends Service {
         if (stalled) {
             if (!peer.stallReported) logPeer(peer, "No data for 8 seconds");
             if (option("stallRecovery", true) && fallbackTcp(peer)) return;
-            if (AudioRecovery.canRetry(peer.attempts) && option("stallRecovery", true)) {
+            if (peer.retry != null && AudioRecovery.canRetry(peer.attempts) && option("stallRecovery", true)) {
                 replace(peer, peer.attempts + 1);
                 notice = "No audio for 8 seconds. Reconnecting source " + (peer.index + 1)
                         + " (" + (peer.attempts + 1) + "/" + AudioRecovery.MAX_RETRIES + ")…";
@@ -881,7 +920,8 @@ public final class DirectAudioService extends Service {
             }
             if (!peer.stallReported) {
                 peer.stallReported = true;
-                temporaryNotice("Source " + (peer.index + 1) + " stalled. Hold Restart to reconnect.");
+                temporaryNotice(peer.retry == null ? "Audio stalled. Reconnect with a fresh microphone invite."
+                        : "Source " + (peer.index + 1) + " stalled. Hold Restart to reconnect.");
             }
         } else peer.stallReported = false;
         main.postDelayed(() -> checkAdb(peer), 1000);
@@ -963,6 +1003,7 @@ public final class DirectAudioService extends Service {
                     announce();
                 }
             });
+            endpoint.microphone = sourceMode == SenderMix.MIC && saved == null && minutes == 0;
             try (Socket client = endpoint.accept(option("remoteMedia", false))) {
                 peer.connection = client;
                 if (stopped || peer.closed) return;
@@ -978,22 +1019,26 @@ public final class DirectAudioService extends Service {
                     if (client.getInputStream().read() != 1) throw new IOException("Pairing declined");
                     AudioPair.save(this, true, new AudioInvite(endpoint.invite), AudioServer.hex(token));
                 }
-                out.write(new byte[]{'P','C','M','1'});
-                client.setSoTimeout(0);
-                // End promptly when the receiver disconnects, even during silence.
-                new Thread(() -> {
-                    try { readCommands(peer, (SSLSocket)client); } catch (IOException ignored) { }
-                    peer.queue.close();
-                    try { client.close(); } catch (IOException ignored) { }
-                }, "direct-close").start();
-                connected(peer);
-                byte[] packet = new byte[PcmQueue.BYTES];
-                while (!stopped && !peer.closed) {
-                    int n = peer.queue.take(packet);
-                    if (n < 0) break;
-                    long before = SystemClock.elapsedRealtime();
-                    out.write(packet, 0, n);
-                    if (SystemClock.elapsedRealtime() - before > 25) peer.slowWrites++;
+                boolean micOpus = endpoint.microphone && MicLink.OPUS.equals(((SSLSocket)client).getApplicationProtocol());
+                try (MicEncoder encoder = micOpus ? new MicEncoder(out) : null) {
+                    if (!micOpus) out.write(new byte[]{'P','C','M','1'});
+                    client.setSoTimeout(0);
+                    // End promptly when the receiver disconnects, even during silence.
+                    new Thread(() -> {
+                        try { readCommands(peer, (SSLSocket)client); } catch (IOException ignored) { }
+                        peer.queue.close();
+                        try { client.close(); } catch (IOException ignored) { }
+                    }, "direct-close").start();
+                    connected(peer);
+                    byte[] packet = new byte[PcmQueue.BYTES];
+                    while (!stopped && !peer.closed) {
+                        int n = peer.queue.take(packet);
+                        if (n < 0) break;
+                        long before = SystemClock.elapsedRealtime();
+                        if (encoder == null) out.write(packet, 0, n);
+                        else encoder.write(packet, n);
+                        if (SystemClock.elapsedRealtime() - before > 25) peer.slowWrites++;
+                    }
                 }
             }
         }
@@ -1105,6 +1150,7 @@ public final class DirectAudioService extends Service {
                 }
                 peer.received += data.length / LivePcm.FRAME_BYTES;
                 peer.lastRead = now;
+                if (peer.mix.microphone) peer.voice.mix(data, peer.mix.mediaLevel, peer.mix.micLevel);
                 boolean audible = hasSignal(data, data.length);
                 if (audible) peer.lastAudible = now;
                 previousRead = now;

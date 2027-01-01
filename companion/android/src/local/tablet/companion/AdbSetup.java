@@ -85,6 +85,29 @@ final class AdbSetup {
                 }
             });
         }
+        RadioGroup sources = new RadioGroup(a);
+        RadioButton media = option(sources, "Media only");
+        RadioButton both = option(sources, "ADB media + microphone");
+        RadioButton mic = option(sources, "Microphone only · TCP");
+        sources.check(media.getId());
+        LinearLayout ticket = new LinearLayout(a);
+        ticket.setOrientation(LinearLayout.VERTICAL);
+        label(ticket, "On the sender, tap Share → ADB capture → Share microphone. Paste its one-time invite here.");
+        EditText code = input(ticket, "Microphone invite", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        if (a instanceof DirectAudioActivity && a.getPackageManager().hasSystemFeature("android.hardware.camera.any")) {
+            Button scan = new Button(a);
+            scan.setText("Scan microphone QR");
+            scan.setAllCaps(false);
+            scan.setOnClickListener(v -> ((DirectAudioActivity)a).scanMicrophone(code));
+            ticket.addView(scan);
+        }
+        ticket.setVisibility(View.GONE);
+        sources.setOnCheckedChangeListener((g, id) -> ticket.setVisibility(media.isChecked() ? View.GONE : View.VISIBLE));
+        if (!local && !video) {
+            label(form, "Audio source");
+            form.addView(sources);
+            form.addView(ticket);
+        }
         RadioGroup codecs = new RadioGroup(a);
         if (!local && !video) label(form, "Audio codec");
         RadioButton opus = option(codecs, "Opus · 192 kbps solo · 128 kbps dual");
@@ -149,7 +172,24 @@ final class AdbSetup {
         });
         dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (busy) return;
-            String target = address();
+            String target = mic.isChecked() ? null : address();
+            String invitation = code.getText().toString().trim();
+            if (!local && !video && !media.isChecked()) {
+                try {
+                    AudioInvite parsed = new AudioInvite(invitation);
+                    if (parsed.bridge || parsed.minutes != 0 || !MirrorPreview.remote(parsed.address.getHostAddress()))
+                        throw new IOException();
+                    if (both.isChecked() && !parsed.address.equals(LocalAdb.address(target))) throw new IOException();
+                } catch (IOException e) {
+                    code.setError("Use a fresh microphone invite from the selected device.");
+                    return;
+                }
+                if (mic.isChecked()) {
+                    dialog.dismiss();
+                    start.run(new Intent(a, DirectAudioService.class).setAction("receive").putExtra("micInvite", invitation));
+                    return;
+                }
+            }
             int number = connectionPort(target);
             if (number < 0) return;
             boolean secure = wireless.isChecked();
@@ -171,6 +211,7 @@ final class AdbSetup {
             edit.apply();
             dialog.dismiss();
             if (!local && start != null) start.run((video ? new Intent() : new Intent(a, DirectAudioService.class).setAction("receive"))
+                    .putExtra("micInvite", both.isChecked() ? invitation : null)
                     .putExtra("tvAddress", target).putExtra("adbPort", number).putExtra("adbWireless", secure)
                     .putExtra("adbOpus", opus.isChecked()).putExtra("tvSpeakers", duplicate.isChecked()));
         });

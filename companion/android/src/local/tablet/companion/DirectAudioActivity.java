@@ -41,6 +41,28 @@ public final class DirectAudioActivity extends Activity {
         final LinearLayout body;
         final TextView name;
         final SeekBar volume;
+        final LinearLayout levels;
+        final SeekBar mediaGain, voiceGain;
+
+        SeekBar gainBar(String title, boolean voice) {
+            TextView value = text(levels, title, 14, muted);
+            SeekBar bar = new SeekBar(DirectAudioActivity.this);
+            bar.setContentDescription(title);
+            bar.setMax(100);
+            bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                public void onStartTrackingTouch(SeekBar s) {}
+                public void onStopTrackingTouch(SeekBar s) {}
+                public void onProgressChanged(SeekBar s, int n, boolean user) {
+                    value.setText(title + " · " + n + "%");
+                    if (user && mix != null) {
+                        if (voice) mix.micLevel = n;
+                        else mix.mediaLevel = n;
+                    }
+                }
+            });
+            levels.addView(bar, -1, dp(48));
+            return bar;
+        }
         final Button mute, speakers;
         final ImageButton details, playback;
         boolean showingPlay = true;
@@ -94,6 +116,9 @@ public final class DirectAudioActivity extends Activity {
             volume.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
             volume.setMax(100);
             body.addView(volume, -1, dp(48));
+            levels = box(body, false);
+            mediaGain = gainBar("Media", false);
+            voiceGain = gainBar("Microphone", true);
             LinearLayout actions = box(body, true);
             mute = button(actions, "Mute", false, v -> {
                 if (mix != null) {
@@ -143,6 +168,11 @@ public final class DirectAudioActivity extends Activity {
 
         void update(int index, DirectAudioService.Mix current) {
             mix = current;
+            levels.setVisibility(mix != null && mix.microphone ? View.VISIBLE : View.GONE);
+            if (mix != null && mix.microphone) {
+                mediaGain.setProgress(mix.mediaLevel);
+                voiceGain.setProgress(mix.micLevel);
+            }
             body.setVisibility(mix == null ? View.GONE : View.VISIBLE);
             if (mix == null || !mix.controllable()) {
                 artwork.setImageBitmap(null);
@@ -178,7 +208,7 @@ public final class DirectAudioActivity extends Activity {
             volume.setContentDescription(source + " volume");
             volume.setProgress(mix.level);
             caption(mute, mix.muted ? "Unmute" : "Mute");
-            speakers.setVisibility(mix.direct || mix.bridge ? View.VISIBLE : View.GONE);
+            speakers.setVisibility((mix.direct && !mix.hasTicket) || mix.bridge ? View.VISIBLE : View.GONE);
             caption(speakers, new String[]{"This device", "Here + PC", "Both devices", "Both + PC"}[mix.route]);
         }
     }
@@ -971,6 +1001,12 @@ public final class DirectAudioActivity extends Activity {
 
     private void addAdbSetup() {
         heading(adbPanel, "Set up this sharing device", "adbsetup");
+        button(adbPanel, "Share microphone", false, v -> {
+            selectedSource = SenderMix.MIC;
+            caption(sourceButton, "Source · " + SOURCES[selectedSource]);
+            beginSharing(0);
+        });
+        text(adbPanel, "Use a fresh invite per listener. Choose ADB media + microphone on the listener to mix both.", 14, muted);
         text(adbPanel, "1. Open Settings → About. If Developer options are hidden, select Build number or the device name seven times.", 15, ink);
         button(adbPanel, "Open device settings", false, v -> settings(Settings.ACTION_DEVICE_INFO_SETTINGS));
         text(adbPanel, "2. Enable Wireless debugging if available. For legacy ADB, enable USB or ADB debugging and approve only your own devices.", 15, ink);
@@ -1083,6 +1119,15 @@ public final class DirectAudioActivity extends Activity {
         catch (RuntimeException e) { warning = "Android declined to start direct audio."; }
     }
 
+    private static final int MIC_SCAN = 126, MIC_CAMERA = 127;
+    private EditText microphoneTicket;
+    void scanMicrophone(EditText field) {
+        microphoneTicket = field;
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+            startActivityForResult(new Intent(this, ScanActivity.class), MIC_SCAN);
+        else requestPermissions(new String[]{Manifest.permission.CAMERA}, MIC_CAMERA);
+    }
+
     private void scan() { startActivityForResult(new Intent(this, ScanActivity.class), SCAN); }
 
     private void consent() {
@@ -1102,7 +1147,10 @@ public final class DirectAudioActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
         boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
-        if (code == CAMERA) {
+        if (code == MIC_CAMERA) {
+            if (ok && microphoneTicket != null) scanMicrophone(microphoneTicket);
+            else microphoneTicket = null;
+        } else if (code == CAMERA) {
             if (ok) scan(); else invitation.setError("Camera denied. Paste the invite instead.");
         } else if (code == RECORD) {
             if (ok) consent();
@@ -1114,6 +1162,12 @@ public final class DirectAudioActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (AppLog.result(this, request, result, data)) return;
         if (SettingsBackup.result(this, request, result, data)) return;
+        if (request == MIC_SCAN) {
+            if (microphoneTicket != null && result == RESULT_OK && data != null)
+                microphoneTicket.setText(data.getStringExtra("invite"));
+            microphoneTicket = null;
+            return;
+        }
         if (request == CAPTURE) {
             pending = false;
             if (result == RESULT_OK && data != null)
@@ -1217,7 +1271,8 @@ public final class DirectAudioActivity extends Activity {
                 sources[i].update(i, listening && connected ? DirectAudioService.mixes[i] : null);
                 boolean adb = (DirectAudioService.adbSources & (1 << i)) != 0;
                 boolean opus = (DirectAudioService.opusSources & (1 << i)) != 0;
-                codec[i].setVisibility(listening && connected && adb ? View.VISIBLE : View.GONE);
+                DirectAudioService.Mix entry = DirectAudioService.mixes[i];
+                codec[i].setVisibility(listening && connected && adb && (entry == null || !entry.hasTicket) ? View.VISIBLE : View.GONE);
                 caption(codec[i], (mask == 3 ? "Source " + (i + 1) : "Audio codec") + (opus ? " · Opus" : " · PCM"));
                 disconnect[i].setVisibility(active && mask == 3 && (live == 3 || !connected)
                         ? View.VISIBLE : View.GONE);
