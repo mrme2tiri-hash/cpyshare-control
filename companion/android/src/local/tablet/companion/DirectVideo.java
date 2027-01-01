@@ -109,6 +109,7 @@ final class DirectVideo {
     private volatile boolean closed;
     private Thread worker;
     volatile AdbConnection mixerConnection;
+    volatile RemoteRotation rotation;
     java.util.function.Consumer<DirectKeys> lockChanged;
     boolean viewOnly() { return target.hasExtra("screenInvite"); }
     boolean encrypted() { return target.getBooleanExtra("adbWireless", true); }
@@ -380,8 +381,9 @@ final class DirectVideo {
         lock.start();
         controls.start();
         mixerConnection = adb;
+        rotation = new RemoteRotation(app, adb);
         try { decode(data, surface, listener); }
-        finally { mixerConnection = null; lock.interrupt(); controls.interrupt(); }
+        finally { rotation = null; mixerConnection = null; lock.interrupt(); controls.interrupt(); }
     }
 
     private AdbStream awaitVideo(AdbConnection adb, AdbStream shell, String address) throws Exception {

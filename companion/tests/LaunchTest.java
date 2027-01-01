@@ -127,25 +127,25 @@ public class LaunchTest {
             field.setAccessible(true);
             android.widget.LinearLayout bar = (android.widget.LinearLayout)field.get(viewer);
             assertEquals(6, bar.getChildCount());
-            assertEquals("Press power button", bar.getChildAt(3).getContentDescription());
+            assertEquals("Exit", ((TextView)bar.getChildAt(0)).getText().toString());
+            assertEquals("Press power button", bar.getChildAt(2).getContentDescription());
             for (int i = 0; i < 3; i++) {
-                TextView icon = (TextView)bar.getChildAt(i);
+                TextView icon = (TextView)bar.getChildAt(3 + i);
                 assertEquals("", icon.getText().toString());
                 assertEquals(new String[]{"Back","Home","Recents"}[i], icon.getContentDescription());
             }
-            assertEquals("Exit", ((TextView)bar.getChildAt(5)).getText().toString());
-            assertEquals(View.GONE, bar.getChildAt(4).getVisibility());
+            assertEquals(View.GONE, bar.getChildAt(1).getVisibility());
             field = FullPreview.class.getDeclaredField("direct");
             field.setAccessible(true);
             DirectVideo stream = (DirectVideo)field.get(viewer);
             stream.lockChanged.accept(new DirectKeys(null));
-            assertEquals(View.VISIBLE, bar.getChildAt(4).getVisibility());
+            assertEquals(View.VISIBLE, bar.getChildAt(1).getVisibility());
             controller.pause();
             assertEquals(View.GONE, bar.getVisibility());
             assertFalse(activity.isFinishing());
             controller.resume();
             stream.lockChanged.accept(null);
-            assertEquals(View.GONE, bar.getChildAt(4).getVisibility());
+            assertEquals(View.GONE, bar.getChildAt(1).getVisibility());
             assertEquals(View.VISIBLE, bar.getVisibility());
         }
     }
@@ -211,8 +211,10 @@ public class LaunchTest {
     }
 
     @Test public void directModeDockAndSavedChoice() {
-        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
-            MainActivity a = controller.get();
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity a = controller.get();
             String ip = "192.168.1.13";
             String key = SharingDevices.key(ip);
             android.content.SharedPreferences prefs = a.getSharedPreferences("direct", Context.MODE_PRIVATE);
@@ -222,6 +224,18 @@ public class LaunchTest {
             VideoDock dock = new VideoDock(a, stream, () -> {});
             a.setContentView(dock);
             dock.expand(true);
+            assertFalse(find(dock, "Rotate 90°").isEnabled());
+            assertFalse(find(dock, "Restore").isEnabled());
+            stream.rotation = new RemoteRotation(a, null);
+            dock.expand(true);
+            assertTrue(find(dock, "Rotate 90°").isEnabled());
+            assertFalse(find(dock, "Restore").isEnabled());
+            stream.rotation.changed = true;
+            dock.expand(true);
+            assertTrue(find(dock, "Restore").isEnabled());
+            stream.rotation = null;
+            dock.expand(true);
+            assertFalse(find(dock, "Rotate 90°").isEnabled());
             find(dock, "Adaptive").performClick();
             assertEquals(VideoMode.ADAPTIVE, stream.mode());
             assertEquals(VideoMode.ADAPTIVE, VideoMode.saved(prefs, key));
@@ -230,6 +244,12 @@ public class LaunchTest {
             assertEquals(VideoMode.QUALITY, VideoMode.saved(prefs, key));
             find(dock, "×").performClick();
             assertFalse(dock.expanded());
+            Intent invite = new Intent(target).putExtra("screenInvite", "test");
+            VideoDock readOnly = new VideoDock(a, new DirectVideo(a, invite), () -> {});
+            a.setContentView(readOnly);
+            readOnly.expand(true);
+            assertNull(find(readOnly, "Rotate 90°"));
+            assertNull(find(readOnly, "Restore"));
         }
     }
 
@@ -242,6 +262,40 @@ public class LaunchTest {
         for (int i = 1; i <= 5; i++) assertEquals(2, rate.sample(6080+i*1000, 1080+i*1000));
         assertEquals(3, rate.sample(12080, 7080));
         assertEquals(3, rate.sample(30000, 25000));
+    }
+
+    @Test public void rotationCancelsTouchesAndRemapsTheNewFrame() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity a = controller.get();
+            java.lang.reflect.Field field = VideoActivity.class.getDeclaredField("preview");
+            field.setAccessible(true);
+            FullPreview viewer = (FullPreview)field.get(a);
+            field = FullPreview.class.getDeclaredField("ready");
+            field.setAccessible(true);
+            field.setBoolean(viewer, true);
+            field = FullPreview.class.getDeclaredField("video");
+            field.setAccessible(true);
+            View surface = (View)field.get(viewer);
+            surface.layout(0, 0, 1000, 1000);
+            field = FullPreview.class.getDeclaredField("events");
+            field.setAccessible(true);
+            java.util.Queue<?> events = (java.util.Queue<?>)field.get(viewer);
+            viewer.resize(1000, 500);
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 1, 0, 250f, 375f, 0));
+            assertEquals("0 1000 500 0 2500 2500", events.remove());
+            viewer.resize(500, 1000);
+            assertEquals("cancel", events.remove());
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 2, 1, 250f, 375f, 0));
+            assertTrue(events.isEmpty());
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0, 3, 0, 375f, 250f, 0));
+            assertEquals("0 500 1000 0 2500 2500", events.remove());
+            viewer.background(true);
+            assertEquals("cancel", events.remove());
+            viewer.resize(1000, 500);
+            assertTrue(events.isEmpty());
+        }
     }
 
     @Test public void directVideoRotationAndTouchPackets() throws Exception {

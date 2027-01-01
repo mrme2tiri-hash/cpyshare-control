@@ -39,4 +39,5 @@ screenview	Scan or paste the sender’s screen invite for a view-only connection
 screenshare	Show your screen to one trusted viewer. Android asks what to share.
 pcdashboard	Pair with Linux to manage PC mirroring sessions. Direct viewing and sharing work without pairing.
 videomode	Choose Latency for quick responses, Adaptive for changing networks or Quality for detail.
+rotation	Rotate the remote display by 90°. Restore returns to its previous setting. Some apps force their own orientation.
 linuxview	Paste a screen invite from Android. No ADB profile or pairing is required.

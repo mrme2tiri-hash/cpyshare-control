@@ -68,7 +68,8 @@ final class FullPreview extends Dialog {
     }
 
     static Button nav(Activity owner, String name, Palette c) {
-        boolean icon = !name.equals("Mixer") && !name.equals("Audio streaming") && !name.equals("Video mode") && !name.equals("×") && !name.equals("Unlock") && !name.equals("Exit");
+        boolean icon = name.equals("Home") || name.equals("Recents") || name.equals("Back")
+                || name.equals("Power") || name.equals("PiP");
         Button button = icon ? new Button(owner) {
             @Override protected void onDraw(android.graphics.Canvas canvas) {
                 super.onDraw(canvas);
@@ -369,6 +370,11 @@ final class FullPreview extends Dialog {
     }
 
     void resize(int w, int h) {
+        if (w != width || h != height) {
+            resetHold();
+            if (touching) send("cancel");
+            touching = false;
+        }
         width = w;
         height = h;
         fit(video, w, h);

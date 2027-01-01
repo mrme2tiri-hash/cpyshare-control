@@ -7,6 +7,7 @@ import android.widget.*;
 final class VideoDock extends LinearLayout {
     private final DirectVideo stream;
     private final Button toggle;
+    private Button turn, restore;
     private final TextView stats;
     private final RemoteMixer levels;
     private final LinearLayout settings;
@@ -19,6 +20,7 @@ final class VideoDock extends LinearLayout {
         public void run() {
             if (!expanded() || !isShown()) return;
             stats.setText(stream.statistics());
+            updateRotation();
             postDelayed(this, 1000);
         }
     };
@@ -65,6 +67,23 @@ final class VideoDock extends LinearLayout {
         stats.setTextColor(c.ink);
         stats.setPadding(dp(4), dp(6), 0, 0);
         settings.addView(stats);
+        if (!stream.viewOnly()) {
+            LinearLayout actions = new LinearLayout(owner);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+            turn = FullPreview.nav(owner, "Rotate 90°", c);
+            turn.setContentDescription("Rotate remote device 90 degrees");
+            restore = FullPreview.nav(owner, "Restore", c);
+            restore.setContentDescription("Restore original remote rotation");
+            turn.setOnClickListener(v -> rotate(false));
+            restore.setOnClickListener(v -> rotate(true));
+            actions.addView(turn, new LayoutParams(0, dp(48), 1.3f));
+            LayoutParams size = new LayoutParams(0, dp(48), 1);
+            size.setMarginStart(dp(6));
+            actions.addView(restore, size);
+            Help.question(owner, actions, "rotation", c.accent);
+            settings.addView(actions);
+            updateRotation();
+        }
         LayoutParams lp = new LayoutParams(-1, -2, 1);
         lp.bottomMargin = dp(6);
         addView(panel, lp);
@@ -90,6 +109,27 @@ final class VideoDock extends LinearLayout {
         addView(row, -1, dp(48));
         panel.setVisibility(GONE);
         label();
+    }
+
+    private void updateRotation() {
+        if (turn == null) return;
+        RemoteRotation session = stream.rotation;
+        boolean ready = session != null && !session.busy();
+        turn.setEnabled(ready);
+        turn.setAlpha(ready ? 1f : .45f);
+        restore.setEnabled(ready && session.changed);
+        restore.setAlpha(restore.isEnabled() ? 1f : .45f);
+    }
+
+    private void rotate(boolean reset) {
+        RemoteRotation session = stream.rotation;
+        if (session == null || stream.viewOnly()) return;
+        session.request(reset, ok -> post(() -> {
+            updateRotation();
+            if (!ok && session == stream.rotation && isAttachedToWindow())
+                Toast.makeText(getContext(), "The device could not confirm rotation.", Toast.LENGTH_SHORT).show();
+        }));
+        updateRotation();
     }
 
     private int dp(int n) { return Math.round(n * scale); }
