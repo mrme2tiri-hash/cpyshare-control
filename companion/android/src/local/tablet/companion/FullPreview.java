@@ -34,11 +34,67 @@ final class FullPreview extends Dialog {
     private DirectKeys channel;
     private ManualKeys keypad;
     private android.app.AlertDialog warning;
-    private boolean background;
+    private boolean background, manuallyHidden;
+    private Button toolbarToggle;
+
+    private void updateToggle() {
+        if (toolbarToggle == null) return;
+        boolean visible = bar.getVisibility() == View.VISIBLE;
+        toolbarToggle.setVisibility(background ? View.GONE : View.VISIBLE);
+        toolbarToggle.setContentDescription(visible ? "Hide controls" : "Show controls");
+        toolbarToggle.setRotation(visible ? 0f : 180f);
+        toolbarToggle.setAlpha(visible ? .92f : .65f);
+    }
+
+    private void addToggle(Activity owner, FrameLayout root) {
+        int size = Math.round(48 * owner.getResources().getDisplayMetrics().density);
+        toolbarToggle = new Button(owner) {
+            private final android.graphics.Paint pen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                float u = getWidth() / 48f;
+                canvas.save();
+                canvas.scale(u, u);
+                pen.setStyle(android.graphics.Paint.Style.FILL);
+                pen.setColor(isPressed() || isFocused() ? 0xff426182 : 0xe624354b);
+                canvas.drawCircle(24, 24, 18, pen);
+                pen.setColor(0xffe6f1ff);
+                pen.setStrokeWidth(2.2f);
+                pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                canvas.drawLine(18, 22, 24, 28, pen);
+                canvas.drawLine(24, 28, 30, 22, pen);
+                canvas.restore();
+            }
+        };
+        toolbarToggle.setBackground(null);
+        toolbarToggle.setStateListAnimator(null);
+        toolbarToggle.setOnClickListener(v -> {
+            manuallyHidden = bar.getVisibility() == View.VISIBLE;
+            bar.removeCallbacks(hide);
+            if (manuallyHidden) hide.run();
+            else reveal();
+        });
+        // Leave the opposite corner accessible even on an edge-to-edge mirror.
+        toolbarToggle.setOnLongClickListener(v -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)v.getLayoutParams();
+            lp.gravity = Gravity.TOP | ((lp.gravity & Gravity.RIGHT) == Gravity.RIGHT ? Gravity.LEFT : Gravity.RIGHT);
+            v.setLayoutParams(lp);
+            return true;
+        });
+        root.addView(toolbarToggle, new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.RIGHT));
+        toolbarToggle.setOnApplyWindowInsetsListener((view, insets) -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)toolbarToggle.getLayoutParams();
+            lp.setMargins(insets.getStableInsetLeft(), insets.getStableInsetTop(),
+                    insets.getStableInsetRight(), 0);
+            toolbarToggle.setLayoutParams(lp);
+            return insets;
+        });
+        updateToggle();
+    }
     private SurfaceTexture retained;
 
     void background(boolean value) {
         background = value;
+        updateToggle();
         if (value) {
             resetHold();
             if (touching) send("cancel");
@@ -166,6 +222,7 @@ final class FullPreview extends Dialog {
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         hide = () -> {
             bar.setVisibility(View.GONE);
+            updateToggle();
             if (dock != null) {
                 dock.setVisibility(View.GONE);
                 if (dock.expanded()) dock.expand(false);
@@ -202,6 +259,7 @@ final class FullPreview extends Dialog {
             bar.addView(button, lp);
         }
         root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        if (!tv) addToggle(owner, root);
         if (direct == null) {
             setContentView(root);
             getWindow().getDecorView().setSystemUiVisibility(5894);
@@ -366,12 +424,13 @@ final class FullPreview extends Dialog {
     }
 
     private void reveal() {
-        if (closed || background || (tv && !controls)) return;
+        if (closed || background || manuallyHidden || (tv && !controls)) return;
         if (dock != null) {
             dock.updateRotation();
             dock.setVisibility(View.VISIBLE);
         }
         bar.setVisibility(View.VISIBLE);
+        updateToggle();
         bar.removeCallbacks(hide);
         if (!tv && channel == null && (dock == null || !dock.expanded())) bar.postDelayed(hide, 3500);
     }

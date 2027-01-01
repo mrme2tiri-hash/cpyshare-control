@@ -45,6 +45,43 @@ public class LaunchTest {
             assertNull(shadow.getNextStartedActivity());
         }
     }
+    @Test public void floatingToggleStaysLocalAndRespectsPip() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (var controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            var field = VideoActivity.class.getDeclaredField("preview");
+            field.setAccessible(true);
+            FullPreview preview = (FullPreview)field.get(controller.get());
+            field = FullPreview.class.getDeclaredField("toolbarToggle");
+            field.setAccessible(true);
+            View toggle = (View)field.get(preview);
+            field = FullPreview.class.getDeclaredField("bar");
+            field.setAccessible(true);
+            View bar = (View)field.get(preview);
+            preview.background(false);
+            toggle.performClick();
+            assertEquals(View.GONE, bar.getVisibility());
+            assertEquals("Show controls", toggle.getContentDescription());
+            preview.background(true);
+            assertEquals(View.GONE, toggle.getVisibility());
+            preview.background(false);
+            assertEquals(View.VISIBLE, toggle.getVisibility());
+            assertEquals(View.GONE, bar.getVisibility());
+            var lp = (android.widget.FrameLayout.LayoutParams)toggle.getLayoutParams();
+            int corner = lp.gravity;
+            toggle.performLongClick();
+            assertNotEquals(corner, lp.gravity);
+            toggle.performClick();
+            assertEquals(View.VISIBLE, bar.getVisibility());
+            assertEquals("Hide controls", toggle.getContentDescription());
+            ShadowLooper.idleMainLooper(3600, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertEquals(View.GONE, bar.getVisibility());
+            field = FullPreview.class.getDeclaredField("events");
+            field.setAccessible(true);
+            assertTrue(((java.util.Queue<?>)field.get(preview)).isEmpty());
+        }
+    }
+
     @Test public void pipHoldDoesNotSendRemoteInput() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
                 .putExtra("tvAddress", "127.0.0.1");
