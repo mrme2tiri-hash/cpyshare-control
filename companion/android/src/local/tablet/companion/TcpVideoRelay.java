@@ -8,8 +8,8 @@ import javax.net.ssl.SSLSocket;
 /** Runs under app_process. TCP goes toward the source, but the viewer owns
  * the Android Keystore certificate, so the source initiates TLS. */
 public final class TcpVideoRelay {
-    static final int SOCKET_BYTES = 8 * 1024 * 1024;
-    static final int BURST_BYTES = 512 * 1024;
+    static final int SOCKET_BYTES = 16 * 1024 * 1024;
+    static final int BURST_BYTES = 1024 * 1024;
 
     public static void main(String[] args) throws Exception {
         if (args.length != 1 || !args[0].matches("[0-9a-f]{8}")) return;

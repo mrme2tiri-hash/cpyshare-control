@@ -22,7 +22,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 final class FullPreview extends Dialog {
     private final TextureView video;
     private final DirectVideo direct;
-    private final ArrayBlockingQueue<String> events = new ArrayBlockingQueue<>(64);
+    private final ArrayBlockingQueue<String> events = new ArrayBlockingQueue<>(128);
     private volatile boolean closed, ready;
     private volatile Socket connection;
     private int width, height;
@@ -68,7 +68,7 @@ final class FullPreview extends Dialog {
     }
 
     static Button nav(Activity owner, String name, Palette c) {
-        boolean icon = !name.equals("Video mode") && !name.equals("×") && !name.equals("Unlock") && !name.equals("Exit");
+        boolean icon = !name.equals("Mixer") && !name.equals("Audio streaming") && !name.equals("Video mode") && !name.equals("×") && !name.equals("Unlock") && !name.equals("Exit");
         Button button = icon ? new Button(owner) {
             @Override protected void onDraw(android.graphics.Canvas canvas) {
                 super.onDraw(canvas);

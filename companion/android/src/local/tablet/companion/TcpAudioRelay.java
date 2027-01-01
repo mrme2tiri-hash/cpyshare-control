@@ -9,6 +9,15 @@ import javax.net.ssl.SSLSocket;
 /** Short-lived app_process entry point on the authorized source. It forwards
  * the existing scrcpy byte stream without decoding or modifying it. */
 public final class TcpAudioRelay {
+    static final int SOCKET_BYTES = 256 * 1024;
+
+    static void tune(java.net.Socket socket) {
+        try {
+            if (socket.getSendBufferSize() < SOCKET_BYTES) socket.setSendBufferSize(SOCKET_BYTES);
+            if (socket.getReceiveBufferSize() < SOCKET_BYTES) socket.setReceiveBufferSize(SOCKET_BYTES);
+        } catch (java.net.SocketException ignored) { /* Leave system defaults in place. */ }
+    }
+
     static String readInvite(InputStream input) throws IOException {
         StringBuilder text = new StringBuilder();
         while (text.length() <= 150) {
@@ -37,7 +46,7 @@ public final class TcpAudioRelay {
     }
 
     static void copy(InputStream input, OutputStream output) throws IOException {
-        byte[] buffer = new byte[8192];
+        byte[] buffer = new byte[65536];
         int n;
         while ((n = input.read(buffer)) != -1) output.write(buffer, 0, n);
     }
@@ -48,6 +57,7 @@ public final class TcpAudioRelay {
         if (!code.startsWith("cpy1/")) return;
         AudioInvite invite = new AudioInvite(code);
         try (SSLSocket tls = (SSLSocket)Link.socket(invite.pin)) {
+            tune(tls);
             tls.connect(new InetSocketAddress(invite.address, invite.port), 3000);
             tls.setSoTimeout(5000);
             tls.setTcpNoDelay(true);

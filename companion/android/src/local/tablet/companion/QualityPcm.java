@@ -28,7 +28,7 @@ final class QualityPcm {
         default boolean speed(float multiplier) { return false; }
     }
 
-    static final int CAPACITY = 375; // One second, including the largest prime and burst margin.
+    static final int CAPACITY = 750; // Two seconds, including the largest prime and burst margin.
     private static final int FRAMES = LivePcm.BLOCK_BYTES / LivePcm.FRAME_BYTES;
     private static final int RATE = LivePcm.RATE;
     private final Output out;

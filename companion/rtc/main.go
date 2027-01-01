@@ -49,7 +49,7 @@ func check(err error) {
 func pipe(dc *webrtc.DataChannel, r io.Reader) {
 	// The channel is ordered and reliable. Pause capture reads when the
 	// queue fills instead of discarding H.264 dependencies or exiting.
-	const high = 2 << 20
+	const high = 4 << 20
 	const low = 512 << 10
 	drained := make(chan struct{}, 1)
 	dc.SetBufferedAmountLowThreshold(low)
@@ -89,10 +89,10 @@ func main() {
 	}
 	udp, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip})
 	setup("bind", err)
-	_ = udp.SetReadBuffer(8 << 20)
-	_ = udp.SetWriteBuffer(8 << 20)
+	_ = udp.SetReadBuffer(16 << 20)
+	_ = udp.SetWriteBuffer(16 << 20)
 	se := webrtc.SettingEngine{}
-	se.SetSCTPMaxReceiveBufferSize(8 << 20)
+	se.SetSCTPMaxReceiveBufferSize(16 << 20)
 	// Use just the explicitly bound candidate. The default stdnet.NewNet
 	// enumerates interfaces via netlink, which Android may deny to apps.
 	bound := &stdnet.Net{}

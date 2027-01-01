@@ -22,7 +22,7 @@ final class CapturePcm {
             return STANDARD;
         }
         int bufferBytes(int minimum) {
-            return Math.max(minimum, this == CINEMA ? 48000 / 4 * LivePcm.FRAME_BYTES : 16384);
+            return Math.max(minimum, this == CINEMA ? 48000 / 2 * LivePcm.FRAME_BYTES : 32768);
         }
     }
 

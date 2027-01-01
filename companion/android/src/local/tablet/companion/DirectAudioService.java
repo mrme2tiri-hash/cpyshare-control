@@ -229,7 +229,7 @@ public final class DirectAudioService extends Service {
         Peer(int index, boolean receiving, boolean large) {
             this.index = index;
             queue = receiving ? new PcmQueue(QualityPcm.CAPACITY, LivePcm.BLOCK_BYTES)
-                    : large ? new PcmQueue(48, PcmQueue.BYTES) : new PcmQueue();
+                    : large ? new PcmQueue(96, PcmQueue.BYTES) : new PcmQueue();
         }
 
         void close() {
@@ -1183,6 +1183,7 @@ public final class DirectAudioService extends Service {
         try (SSLSocket client = (SSLSocket)Link.socket(invite.pin)) {
             peer.connection = client;
             if (stopped || peer.closed) return;
+            TcpAudioRelay.tune(client);
             ShareNetwork.connect(this, client, invite.address, invite.port, 6000);
             client.setSoTimeout(6000);
             client.setTcpNoDelay(true);

@@ -165,13 +165,13 @@ public class QualityPcmTest {
     @Test public void lateBurstRetainsFullCapacityAfterWraparound() throws Exception {
         byte[] block = new byte[LivePcm.BLOCK_BYTES];
         PcmQueue q = incoming();
-        for (int i = 0; i < 488; i++) {
+        for (int i = 0; i < QualityPcm.CAPACITY + 113; i++) {
             block[0] = (byte)i;
             q.offer(block, block.length);
         }
         assertEquals(113 * 128, q.droppedFrames());
-        assertEquals(375, q.depth());
-        for (int i = 113; i < 488; i++) {
+        assertEquals(750, q.depth());
+        for (int i = 113; i < QualityPcm.CAPACITY + 113; i++) {
             assertEquals(block.length, q.take(block));
             assertEquals((byte)i, block[0]);
         }
@@ -484,7 +484,7 @@ public class QualityPcmTest {
             assertEquals(i, dst[0]);
         }
         assertEquals(source.length,slow.take(dst));
-        assertEquals(88,dst[0]);
+        assertEquals(76,dst[0]);
         slow.close();
         assertEquals(-1,slow.take(dst));
         fast.offer(source, 12);
@@ -516,9 +516,9 @@ public class QualityPcmTest {
             assertEquals(1024, pcm.convert(1024));
             assertArrayEquals(original, pcm.output);
         }
-        assertEquals(16384,CapturePcm.Mode.STANDARD.bufferBytes(1024));
-        assertEquals(48000,CapturePcm.Mode.CINEMA.bufferBytes(1024));
-        assertEquals(65536,CapturePcm.Mode.CINEMA.bufferBytes(65536));
+        assertEquals(32768,CapturePcm.Mode.STANDARD.bufferBytes(1024));
+        assertEquals(96000,CapturePcm.Mode.CINEMA.bufferBytes(1024));
+        assertEquals(131072,CapturePcm.Mode.CINEMA.bufferBytes(131072));
     }
 
     @Test public void captureMonoCopiesSignedSamplesAndChecksFrameAlignment() {

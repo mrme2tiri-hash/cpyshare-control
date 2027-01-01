@@ -10,7 +10,7 @@ final class MicLink implements Closeable {
     static final String OPUS = "cpyshare-mic/1";
     static final int MAGIC = 0x4d494331;
     private final SSLSocket socket;
-    private final ArrayBlockingQueue<byte[]> blocks = new ArrayBlockingQueue<>(30);
+    private final ArrayBlockingQueue<byte[]> blocks = new ArrayBlockingQueue<>(60);
     private volatile boolean closed;
     private boolean primed;
 

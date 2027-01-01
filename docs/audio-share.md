@@ -205,9 +205,11 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. The separate Audio streaming screen requests camera access for QR scanning and audio recording permission for Android playback capture. PC listening needs neither permission.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `cc47f732c6d099254cd4e6fa0a9c1a52535ffba151cb05fddbb9535c5411510b`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `bfb01a6905507f58fad9d309e3f114c09214c6df78f056ba71864202ebc4bf76`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
-For your own builds install a JDK, zip, unzip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
+In Direct video, open **Mixer** to adjust the remote device’s media, ring and alarm volumes over the authorized ADB connection. Unsupported controls show as unavailable. Active incoming audio streams have separate playback sliders. On devices with picture-in-picture support, **Audio streaming** puts the preview in PiP and opens the audio screen.
+
+For your own builds install Go 1.24.6 or newer for the experimental arm64 WebRTC helper, a JDK, zip, unzip, Android SDK Platform 35 and Build Tools 35.0.0. With Google’s SDK command-line tools installed and licenses accepted, run the following.
 
 ```bash
 export ANDROID_HOME="$HOME/Android/Sdk"

@@ -52,7 +52,7 @@ final class TcpAudio implements Closeable {
             AppLog.event(context, "Audio TCP · " + endpoint.relayStage + " failed · slot=" + slot);
             throw failure;
         }
-        AppLog.event(context, "Audio TCP · return connection authenticated · slot=" + slot);
+        AppLog.event(context, "Audio TCP · return connection authenticated · slot=" + slot + " · receiveBufferBytes=" + tls.getReceiveBufferSize());
         tls.setTcpNoDelay(true);
         tls.setSoTimeout(0);
     }
@@ -70,7 +70,7 @@ final class TcpAudio implements Closeable {
                 if (n > 0) traffic.record(n);
                 return n;
             }
-        }, 16384);
+        }, 65536);
     }
 
     // Can run on the peer shutdown worker while the connection is opening.

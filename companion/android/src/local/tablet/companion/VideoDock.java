@@ -8,6 +8,10 @@ final class VideoDock extends LinearLayout {
     private final DirectVideo stream;
     private final Button toggle;
     private final TextView stats;
+    private final RemoteMixer levels;
+    private final LinearLayout settings;
+    private final TextView title;
+    private final Button mixer;
     private final ScrollView panel;
     private final Runnable visibility;
     private final float scale;
@@ -36,7 +40,7 @@ final class VideoDock extends LinearLayout {
         panel.addView(body);
         LinearLayout header = new LinearLayout(owner);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = new TextView(owner);
+        title = new TextView(owner);
         title.setText("Video mode");
         title.setTextColor(c.ink);
         title.setTextSize(17);
@@ -47,7 +51,12 @@ final class VideoDock extends LinearLayout {
         close.setOnClickListener(v -> expand(false));
         header.addView(close, dp(48), dp(48));
         body.addView(header);
-        body.addView(new VideoPicker(owner, stream.mode(), mode -> {
+        levels = new RemoteMixer(owner, stream, c);
+        body.addView(levels);
+        settings = new LinearLayout(owner);
+        settings.setOrientation(VERTICAL);
+        body.addView(settings);
+        settings.addView(new VideoPicker(owner, stream.mode(), mode -> {
             stream.select(mode);
             label();
         }));
@@ -55,13 +64,30 @@ final class VideoDock extends LinearLayout {
         stats.setTextSize(13);
         stats.setTextColor(c.ink);
         stats.setPadding(dp(4), dp(6), 0, 0);
-        body.addView(stats);
+        settings.addView(stats);
         LayoutParams lp = new LayoutParams(-1, -2, 1);
         lp.bottomMargin = dp(6);
         addView(panel, lp);
         toggle = FullPreview.nav(owner, "Video mode", c);
-        toggle.setOnClickListener(v -> expand(!expanded()));
-        addView(toggle, dp(124), dp(48));
+        LinearLayout row = new LinearLayout(owner);
+        row.setLayoutDirection(LAYOUT_DIRECTION_LTR);
+        mixer = FullPreview.nav(owner, "Mixer", c);
+        mixer.setOnClickListener(v -> showPanel(true));
+        row.addView(mixer, new LayoutParams(0, -1, 1));
+        VideoActivity viewer = (VideoActivity)owner;
+        if (viewer.supportsPip()) {
+            Button audio = FullPreview.nav(owner, "Audio streaming", c);
+            audio.setContentDescription("Open audio streaming with video in picture-in-picture");
+            audio.setOnClickListener(v -> viewer.enterPreview(true, true));
+            LayoutParams audioSize = new LayoutParams(0, -1, 1.45f);
+            audioSize.setMargins(dp(4), 0, 0, 0);
+            row.addView(audio, audioSize);
+        }
+        toggle.setOnClickListener(v -> showPanel(false));
+        LayoutParams modeSize = new LayoutParams(0, -1, 1.25f);
+        modeSize.leftMargin = dp(4);
+        row.addView(toggle, modeSize);
+        addView(row, -1, dp(48));
         panel.setVisibility(GONE);
         label();
     }
@@ -77,8 +103,19 @@ final class VideoDock extends LinearLayout {
 
     boolean expanded() { return panel.getVisibility() == VISIBLE; }
 
+    private void showPanel(boolean audio) {
+        boolean open = !expanded() || (levels.getVisibility() == VISIBLE) != audio;
+        levels.setVisibility(audio ? VISIBLE : GONE);
+        settings.setVisibility(audio ? GONE : VISIBLE);
+        title.setText(audio ? "Remote mixer" : "Video mode");
+        if (open && audio) levels.showLevels();
+        expand(open);
+    }
+
     private void label() {
-        toggle.setText(stream.mode().label + (expanded() ? "  ▾" : "  ▴"));
+        boolean mixing = expanded() && levels.getVisibility() == VISIBLE;
+        mixer.setText(mixing ? "Mixer  ▾" : "Mixer  ▴");
+        toggle.setText(stream.mode().label + (expanded() && !mixing ? "  ▾" : "  ▴"));
         toggle.setContentDescription("Video mode, " + stream.mode().label);
     }
 
@@ -88,7 +125,7 @@ final class VideoDock extends LinearLayout {
         removeCallbacks(refresh);
         if (open) {
             panel.scrollTo(0, 0);
-            refresh.run();
+            if (settings.getVisibility() == VISIBLE) refresh.run();
         }
         visibility.run();
     }

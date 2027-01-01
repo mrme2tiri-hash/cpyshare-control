@@ -108,6 +108,7 @@ final class DirectVideo {
     private volatile Socket socket = new Socket();
     private volatile boolean closed;
     private Thread worker;
+    volatile AdbConnection mixerConnection;
     java.util.function.Consumer<DirectKeys> lockChanged;
     boolean viewOnly() { return target.hasExtra("screenInvite"); }
     boolean encrypted() { return target.getBooleanExtra("adbWireless", true); }
@@ -378,8 +379,9 @@ final class DirectVideo {
         Thread lock = new Thread(() -> watchLock(adb, id, session), "direct-lock");
         lock.start();
         controls.start();
+        mixerConnection = adb;
         try { decode(data, surface, listener); }
-        finally { lock.interrupt(); controls.interrupt(); }
+        finally { mixerConnection = null; lock.interrupt(); controls.interrupt(); }
     }
 
     private AdbStream awaitVideo(AdbConnection adb, AdbStream shell, String address) throws Exception {

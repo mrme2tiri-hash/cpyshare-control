@@ -10,7 +10,7 @@ final class PcmQueue {
     private long dropped, quietDropped;
     private final boolean[] quiet;
 
-    PcmQueue() { this(12, BYTES); } // 64 ms of full capture blocks
+    PcmQueue() { this(24, BYTES); } // 128 ms of full capture blocks
 
     PcmQueue(int limit, int bytes) {
         blocks = new byte[limit][bytes];

@@ -12,7 +12,7 @@ import android.widget.Toast;
 /** Separate task so returning to audio controls doesn't replace the viewer. */
 public final class VideoActivity extends Activity {
     private FullPreview preview;
-    private boolean pip, returnToControls;
+    private boolean pip, returnToControls, openAudio;
     private final Runnable stop = () -> { if (!isFinishing() && !isDestroyed()) finishAndRemoveTask(); };
 
     @Override public void onCreate(Bundle state) {
@@ -56,9 +56,12 @@ public final class VideoActivity extends Activity {
 
     boolean supportsPip() { return pip; }
 
-    void enterPreview(boolean manual) {
+    void enterPreview(boolean manual) { enterPreview(manual, false); }
+
+    void enterPreview(boolean manual, boolean audio) {
         if (preview == null || !pip || isFinishing() || isInPictureInPictureMode()) return;
         if (returnToControls) return;
+        openAudio = audio;
         returnToControls = manual;
         preview.background(true);
         try { if (enterPictureInPictureMode(new PictureInPictureParams.Builder().build())) return; }
@@ -88,7 +91,7 @@ public final class VideoActivity extends Activity {
         if (restore && !isFinishing()) {
             // The viewer has a separate task. Manual PiP should reveal the
             // controls task, whereas Home must leave the launcher visible.
-            startActivity(new Intent(this, MainActivity.class)
+            startActivity(new Intent(this, openAudio ? DirectAudioActivity.class : MainActivity.class)
                     .putExtra("pcControls", true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
         }
