@@ -32,7 +32,11 @@ public final class TcpVideoRelay {
                 if (tls.getInputStream().read() != 1) return;
                 try (LocalSocket video = TcpAudioRelay.capture(args[0])) {
                     out.write(1); // Only now may ADB take the second (control) socket.
-                    TcpAudioRelay.copy(video.getInputStream(), out);
+                    // Drain bursts in larger reads, without waiting to fill a buffer.
+                    InputStream frames = video.getInputStream();
+                    byte[] buffer = new byte[65536];
+                    int count;
+                    while ((count = frames.read(buffer)) != -1) out.write(buffer, 0, count);
                 }
             }
         }

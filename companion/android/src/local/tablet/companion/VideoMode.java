@@ -30,6 +30,39 @@ enum VideoMode {
         return "max_size=1280 max_fps=30 video_bit_rate=" + mbps * 1000000;
     }
 
+    // A long gap alone can just be a motionless screen. Only act on
+    // growth in receiver time relative to source presentation timestamps.
+    static final class Backlog {
+        enum Action { PLAY, SKIP, RESET, RECONNECT }
+        private long resetAfter, reconnectAfter;
+        private int slow, severe, reconnects;
+        private boolean skipping;
+
+        void newSession() {
+            slow = severe = 0;
+            skipping = false;
+        }
+
+        Action sample(long now, long lag, boolean keyframe) {
+            slow = lag >= 900 ? slow + 1 : 0;
+            severe = lag >= 2500 ? severe + 1 : 0;
+            // A keyframe cannot jump ahead of seconds of queued TCP data.
+            if ((severe >= 2 || lag >= 5000) && reconnects < 2 && now >= reconnectAfter) {
+                reconnects++;
+                reconnectAfter = now + 30000;
+                resetAfter = now + 6000;
+                return Action.RECONNECT;
+            }
+            if (slow >= 3 && now >= resetAfter && !skipping) {
+                resetAfter = now + 10000;
+                skipping = true;
+                return Action.RESET;
+            }
+            if (keyframe) skipping = false;
+            return skipping ? Action.SKIP : Action.PLAY;
+        }
+    }
+
     // Relative delay cancels out clock differences between the two devices.
     static final class Rate {
         private long baseline, previous, changed;

@@ -176,6 +176,22 @@ final class WirelessAdb {
         out.flush();
     }
 
+    static final class InterruptedReply extends IOException {
+        InterruptedReply(IOException cause) { super("Interrupted ADB reply", cause); }
+    }
+
+    static byte[] readReply(InputStream input, boolean verified) throws IOException {
+        byte[] command = new byte[4];
+        try {
+            new DataInputStream(input).readFully(command);
+        } catch (IOException failure) {
+            if (verified && classify(failure) == Failure.INTERRUPTED) throw new InterruptedReply(failure);
+            throw failure;
+        }
+        if (!Arrays.equals(command, new byte[]{'C','N','X','N'})) throw new IOException("ADB authorization failed");
+        return command;
+    }
+
     static Socket upgrade(Context c, Socket socket) throws Exception {
         String address = socket.getInetAddress().getHostAddress();
         String expected = peers(c).getString(address, null);
@@ -192,9 +208,7 @@ final class WirelessAdb {
             throw failure;
         }
         AppLog.event(c, expected.isEmpty() ? "Wireless ADB · TLS established" : "Wireless ADB · saved device key verified");
-        byte[] command = new byte[4];
-        new DataInputStream(tls.getInputStream()).readFully(command);
-        if (!Arrays.equals(command, new byte[]{'C','N','X','N'})) throw new IOException("ADB authorization failed");
+        byte[] command = readReply(tls.getInputStream(), !expected.isEmpty());
         if (expected.isEmpty()) {
             String actual = pin((X509Certificate)tls.getSession().getPeerCertificates()[0]);
             peers(c).edit().putString(address, actual).apply();

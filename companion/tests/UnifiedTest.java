@@ -59,7 +59,7 @@ public class UnifiedTest {
                 assertTrue(packet.length <= limit);
                 wire.write(packet);
             });
-            if (limit == 1048576) assertEquals(3, writes);
+            if (limit == 1048576) assertEquals(1, writes);
             java.nio.ByteBuffer data = java.nio.ByteBuffer.wrap(wire.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN);
             java.io.ByteArrayOutputStream result = new java.io.ByteArrayOutputStream();
             byte[] tag = new byte[4];

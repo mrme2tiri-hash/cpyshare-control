@@ -55,7 +55,7 @@ final class LocalAdb {
     static int sendFile(InputStream jar, String path, int maxData, int modified, SyncWriter out) throws Exception {
         byte[] name = (path + ",33152").getBytes(StandardCharsets.US_ASCII);
         if (maxData < name.length + 8) throw new IOException("Invalid ADB packet limit");
-        ByteBuffer packet = ByteBuffer.allocate(Math.min(maxData, 256 * 1024));
+        ByteBuffer packet = ByteBuffer.allocate(Math.min(maxData, 1 << 20));
         packet.put(header("SEND", name.length)).put(name);
         int writes = 0;
         while (true) {

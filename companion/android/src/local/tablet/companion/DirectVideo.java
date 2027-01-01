@@ -21,6 +21,7 @@ final class DirectVideo {
     private volatile VideoMode mode;
     private volatile int requested;
     private VideoMode.Rate adaptive = new VideoMode.Rate();
+    private volatile String transport = "";
     private volatile String dimensions = "";
     private long started, receivedBytes, frames;
 
@@ -42,8 +43,13 @@ final class DirectVideo {
         AppLog.event(app, "Direct video · " + choice.label);
     }
 
+    private static final class QueuedVideo extends IOException {}
+    private final VideoMode.Backlog backlog = new VideoMode.Backlog();
+    private volatile boolean resetEncoder;
+    private long qualityStep;
+
     private long videoWindow, previousPacket, minOffset = Long.MAX_VALUE, maxLag, maxGap, windowBytes;
-    private synchronized void received(int size, long pts) {
+    private synchronized boolean received(int size, long pts, boolean keyframe) throws QueuedVideo {
         long now = android.os.SystemClock.elapsedRealtime();
         if (mode == VideoMode.ADAPTIVE) requested = adaptive.sample(now, pts / 1000);
         receivedBytes += size;
@@ -54,7 +60,8 @@ final class DirectVideo {
             previousPacket = now;
         }
         minOffset = Math.min(minOffset, offset);
-        maxLag = Math.max(maxLag, offset - minOffset);
+        long lag = offset - minOffset;
+        maxLag = Math.max(maxLag, lag);
         maxGap = Math.max(maxGap, now - previousPacket);
         previousPacket = now;
         windowBytes += size;
@@ -65,18 +72,36 @@ final class DirectVideo {
             videoWindow = now;
             windowBytes = maxLag = maxGap = 0;
         }
+        if (viewOnly()) return true;
+        VideoMode.Backlog.Action action = backlog.sample(now, lag, keyframe);
+        if (action == VideoMode.Backlog.Action.RESET || action == VideoMode.Backlog.Action.RECONNECT) {
+            requested = 1;
+            adaptive = new VideoMode.Rate(1);
+            qualityStep = now + 6000;
+            AppLog.event(app, "Direct video · backlog=" + lag + " ms · " + action);
+            if (action == VideoMode.Backlog.Action.RECONNECT) throw new QueuedVideo();
+            resetEncoder = true;
+        }
+        if (mode == VideoMode.QUALITY && requested < mode.mbps) {
+            if (lag > 150) qualityStep = now + 6000;
+            if (now >= qualityStep) {
+                requested = Math.min(requested * 2, mode.mbps);
+                qualityStep = now + 6000;
+            }
+        }
+        return action == VideoMode.Backlog.Action.PLAY;
     }
 
     synchronized String statistics() {
         if (dimensions.isEmpty()) return "Waiting for video…";
         long now = android.os.SystemClock.elapsedRealtime();
         long elapsed = now - started;
-        if (elapsed < 500) return dimensions;
+        if (elapsed < 500) return dimensions + "\n" + transport;
         String result = String.format(Locale.ROOT, "%s · %.0f FPS · %.1f Mbps",
                 dimensions, frames * 1000.0 / elapsed, receivedBytes * .008 / elapsed);
         started = now;
         receivedBytes = frames = 0;
-        return result;
+        return result + "\n" + transport;
     }
 
     private volatile Socket socket = new Socket();
@@ -167,37 +192,49 @@ final class DirectVideo {
     static boolean retry(Exception cause, int attempt, boolean changed) {
         return attempt < 3 && (changed || attempt > 0) && cause instanceof IOException
                 && !(cause instanceof javax.net.ssl.SSLException)
+                && !(cause instanceof WirelessAdb.InterruptedReply)
                 && !ShareNetwork.reason(cause).equals("ADB authorization required");
     }
 
-    // On routed networks mDNS may never answer. Only wait for discovery
-    // when the saved TCP endpoint actually fails, never after a TLS failure.
+    static boolean retryNegotiation(IOException failure, boolean pinned, int retries) {
+        return pinned && retries < 2 && (failure instanceof WirelessAdb.InterruptedReply
+                || failure instanceof javax.net.ssl.SSLHandshakeException
+                && WirelessAdb.classify(failure) == WirelessAdb.Failure.INTERRUPTED);
+    }
+
+    // Only consult discovery for an unreachable TCP endpoint. An interrupted
+    // handshake must retry the same verified identity, never legacy ADB.
     private AdbConnection connectVideo(String host, int port, boolean wireless) throws Exception {
-        try {
-            return LocalAdb.connect(app, host, socket, port, wireless);
-        } catch (javax.net.ssl.SSLHandshakeException failed) {
-            if (closed || !wireless || WirelessAdb.classify(failed) != WirelessAdb.Failure.INTERRUPTED
-                    || !WirelessAdb.pinned(app, host)) throw failed;
-            disconnect();
-            Thread.sleep(700);
-            if (closed) throw failed;
-            socket = new Socket();
-            if (closed) throw failed;
-            AppLog.event(app, "Direct video · retry interrupted TLS with saved identity");
-            return LocalAdb.connect(app, host, socket, port, true);
-        } catch (ConnectException | java.net.SocketTimeoutException failed) {
-            if (!wireless || closed || socket.isConnected()) throw failed;
-            int refreshed = SharingDevices.refresh(app, host, port);
-            if (closed || refreshed == port) throw failed;
-            disconnect();
-            socket = new Socket();
-            if (closed) throw failed;
-            AppLog.event(app, "Direct video · retry discovered connection port");
-            AdbConnection adb = LocalAdb.connect(app, host, socket, refreshed, true);
-            target.putExtra("adbPort", refreshed);
-            app.getSharedPreferences("direct", Context.MODE_PRIVATE).edit()
-                    .putInt(SharingDevices.key(host) + "TlsPort", refreshed).apply();
-            return adb;
+        int endpoint = port;
+        int retries = 0;
+        while (true) {
+            try {
+                AdbConnection adb = LocalAdb.connect(app, host, socket, endpoint, wireless);
+                if (endpoint != port) {
+                    target.putExtra("adbPort", endpoint);
+                    app.getSharedPreferences("direct", Context.MODE_PRIVATE).edit()
+                            .putInt(SharingDevices.key(host) + "TlsPort", endpoint).apply();
+                }
+                return adb;
+            } catch (IOException failure) {
+                if (!wireless || closed) throw failure;
+                if (retryNegotiation(failure, WirelessAdb.pinned(app, host), retries)) {
+                    disconnect();
+                    AppLog.event(app, "Direct video · retry interrupted "
+                            + (failure instanceof WirelessAdb.InterruptedReply ? "ADB reply" : "TLS")
+                            + " with saved identity · attempt=" + (++retries));
+                    Thread.sleep(700L * retries);
+                } else if (endpoint == port && !socket.isConnected()
+                        && (failure instanceof ConnectException || failure instanceof java.net.SocketTimeoutException)) {
+                    endpoint = SharingDevices.refresh(app, host, port);
+                    if (closed || endpoint == port) throw failure;
+                    disconnect();
+                    AppLog.event(app, "Direct video · retry discovered connection port");
+                } else throw failure;
+                if (closed) throw failure;
+                socket = new Socket();
+                if (closed) throw failure;
+            }
         }
     }
 
@@ -215,6 +252,7 @@ final class DirectVideo {
             DataInputStream data = new DataInputStream(new BufferedInputStream(client.getInputStream()));
             if (data.readInt() != 0x63707631) throw new IOException("Unexpected video protocol");
             client.setSoTimeout(0);
+            transport = "Screen share · TCP · TLS";
             stage = "viewing";
             // The sender accepts only rate requests, never device input.
             Thread rates = new Thread(() -> {
@@ -248,11 +286,14 @@ final class DirectVideo {
         while (true) try {
             return runStream(surface, events, listener);
         } catch (IOException failure) {
-            if (closed || channel == null || Thread.currentThread().isInterrupted()) throw failure;
-            fallback = !rtc;
-            rtc = false;
-            AppLog.event(app, "Direct video · " + (fallback ? "TCP " : "WebRTC ") + stage + " failed · "
-                    + failure.getClass().getSimpleName() + " · falling back to " + (fallback ? "ADB" : "TCP"));
+            if (closed || Thread.currentThread().isInterrupted()) throw failure;
+            if (!(failure instanceof QueuedVideo)) {
+                if (channel == null) throw failure;
+                fallback = !rtc;
+                rtc = false;
+                AppLog.event(app, "Direct video · " + (fallback ? "TCP " : "WebRTC ") + stage + " failed · "
+                        + failure.getClass().getSimpleName() + " · falling back to " + (fallback ? "ADB" : "TCP"));
+            }
             disconnect();
             channel = null;
             lockChanged.accept(null);
@@ -264,6 +305,8 @@ final class DirectVideo {
     }
 
     private String runStream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
+        dimensions = "";
+        resetEncoder = false;
         stage = "connection";
         String host = target.getStringExtra("tvAddress");
         if (closed || host == null || host.isEmpty() || !MirrorPreview.remote(host)) return "Choose another device.";
@@ -278,7 +321,7 @@ final class DirectVideo {
             String command = "shell:trap 'if [ -n \"$child\" ]; then kill \"$child\" 2>/dev/null; fi; rm -f "
                     + path + "' EXIT; trap 'exit 1' HUP TERM INT; CLASSPATH=" + path
                     + " app_process / com.genymobile.scrcpy.Server 5.0.1 scid=" + id
-                    + " tunnel_forward=true audio=false video_codec=h264 " + mode.options(initialRate(mode))
+                    + " tunnel_forward=true audio=false video_codec=h264 " + mode.options(requested)
                     + " control=true clipboard_autosync=false send_device_meta=false send_dummy_byte=false"
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             String address = "localabstract:scrcpy_" + id;
@@ -305,13 +348,15 @@ final class DirectVideo {
                         if (data.readInt() != 0x68323634) throw new IOException("H264 unavailable");
                         timeout.interrupt();
                         if (direct != null) direct.ready();
-                        AppLog.event(app, "Direct video · " + (direct == null ? "ADB" : rtc ? "WebRTC · DTLS" : "TCP · TLS"));
+                        transport = direct == null ? (wireless ? "ADB · TLS" : "Legacy ADB · unencrypted")
+                                : rtc ? "WebRTC · DTLS" : "TCP · TLS";
+                        AppLog.event(app, "Direct video · " + transport);
                         play(surface, events, listener, adb, id, input, data, session);
                     }
                 } catch (InterruptedException e) {
                     throw e;
                 } catch (Exception e) {
-                    if (rtc && !closed) AppLog.event(app, "WebRTC · " + e.getClass().getSimpleName()
+                    if (rtc && !closed && !(e instanceof QueuedVideo)) AppLog.event(app, "WebRTC · " + e.getClass().getSimpleName()
                             + (e.getStackTrace().length == 0 ? "" : " at " + e.getStackTrace()[0]));
                     if (direct == null || e instanceof IOException) throw e;
                     throw new IOException("Video relay failed", e);
@@ -365,6 +410,7 @@ final class DirectVideo {
                         dimensions = dim[0] + " × " + dim[1];
                         started = android.os.SystemClock.elapsedRealtime();
                         receivedBytes = frames = 0;
+                        backlog.newSession();
                         previousPacket = windowBytes = maxLag = maxGap = 0;
                         adaptive = new VideoMode.Rate(requested);
                     }
@@ -397,19 +443,20 @@ final class DirectVideo {
                 if (codec == null || size < 1 || size > 8388608) throw new IOException("Invalid video packet");
                 if (bytes.length < size) bytes = new byte[Math.max(size, 65536)];
                 data.readFully(bytes, 0, size);
+                boolean config = (flags & (1L << 62)) != 0;
+                long pts = flags & ((1L << 61) - 1);
+                if (!config && !received(size, pts, (flags & (1L << 61)) != 0)) continue;
                 int index;
                 do {
                     if (closed || !drain.isAlive()) return;
                     index = codec.dequeueInputBuffer(20000);
                 } while (index < 0);
                 codec.getInputBuffer(index).put(bytes, 0, size);
-                boolean config = (flags & (1L << 62)) != 0;
                 if (!config && firstPacket) {
                     AppLog.event(app, "Direct video · first encoded frame bytes=" + size);
                     firstPacket = false;
                 }
-                if (!config) received(size, flags & ((1L << 61) - 1));
-                codec.queueInputBuffer(index, 0, size, flags & ((1L << 61) - 1),
+                codec.queueInputBuffer(index, 0, size, pts,
                         config ? MediaCodec.BUFFER_FLAG_CODEC_CONFIG : 0);
             }
         } finally { release(drain, codec); }
@@ -463,6 +510,10 @@ final class DirectVideo {
                 if (rate != sent) {
                     input.write(new byte[]{(byte)(100 + rate)});
                     sent = rate;
+                }
+                if (resetEncoder) {
+                    resetEncoder = false;
+                    input.write(new byte[]{17}); // scrcpy TYPE_RESET_VIDEO, fresh config + keyframe
                 }
                 String event = events.poll(250, java.util.concurrent.TimeUnit.MILLISECONDS);
                 if (event == null) continue;

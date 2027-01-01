@@ -1,9 +1,17 @@
 """Run with python3 smoke.py <host-binary> on Linux."""
-import os, socket, struct, subprocess, sys, signal
+import json, os, socket, struct, subprocess, sys, signal
 
 signal.alarm(15)
 ip = os.environ.get('RTC_TEST_IP', '127.0.0.1')
 ident = os.urandom(4).hex()
+for args, expected in [
+    (['0.0.0.0'], b'RTC_ERROR address address-unavailable'),
+    ([ip, ident], b'RTC_ERROR parse failed'),
+]:
+    failed = subprocess.run([sys.argv[1], *args], input=b'invalid-private-sdp\n',
+                            capture_output=True, timeout=4)
+    assert failed.returncode == 2 and failed.stdout.strip() == expected
+    assert b'invalid-private-sdp' not in failed.stderr
 with socket.socket(socket.AF_UNIX) as capture:
     capture.bind('\0scrcpy_' + ident)
     capture.listen()
@@ -13,7 +21,12 @@ with socket.socket(socket.AF_UNIX) as capture:
     try:
         for a,b in [(viewer,source),(source,viewer)]:
             line = a.stdout.readline()
-            assert b'a=candidate:' in line
+            candidates = [s.split() for s in json.loads(line)['sdp'].splitlines()
+                          if s.startswith('a=candidate:')]
+            # Pion can advertise two components on the same socket.
+            assert candidates and all(c[2] == 'udp' and c[4] == ip and c[7] == 'host'
+                                      for c in candidates)
+            assert len({c[5] for c in candidates}) == 1
             b.stdin.write(line)
             b.stdin.flush()
         with capture.accept()[0] as c:
