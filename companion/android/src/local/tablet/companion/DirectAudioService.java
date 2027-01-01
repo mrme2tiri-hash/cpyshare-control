@@ -50,7 +50,7 @@ public final class DirectAudioService extends Service {
     static volatile int reconnectable, adbSources, opusSources;
 
     static QualityPcm.Mode savedMode(android.content.SharedPreferences prefs) {
-        if (prefs.getBoolean("stability", false)) return QualityPcm.Mode.STABILITY;
+        if (prefs.getBoolean("stability", false)) return QualityPcm.Mode.ADAPTIVE;
         if (prefs.getBoolean("cinema", false)) return QualityPcm.Mode.CINEMA;
         return prefs.getBoolean("quality", true) ? QualityPcm.Mode.QUALITY : QualityPcm.Mode.LOW;
     }
@@ -195,6 +195,11 @@ public final class DirectAudioService extends Service {
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
         boolean remotePaused, interrupted, opus, refreshTiming;
         int opusBitrate;
+        volatile OpusInput timing;
+        int desiredRate(boolean dual) {
+            if (mode != QualityPcm.Mode.ADAPTIVE) return LocalAdb.opusBitrate(dual);
+            return AdaptiveOpus.limit(retry == null ? 0 : retry.getIntExtra("opusLimit", 0), LocalAdb.opusBitrate(dual));
+        }
         AdbMedia readerInfo;
         String captureAddress;
         final java.util.concurrent.atomic.AtomicBoolean decoding = new java.util.concurrent.atomic.AtomicBoolean();
@@ -664,7 +669,7 @@ public final class DirectAudioService extends Service {
         channels = prefs.getInt("channels", ListeningPcm.STEREO);
         AppLog.event(this, "Session start · " + ("send".equals(action) ? "share" : "listen")
                 + " · mode=" + mode.label + " · autoSync=" + autoSync + " · recovery=" + option("recover", false)
-                + " · keepAwake=" + option("awake", false));
+                + " · keepAwake=" + option("awake", true));
         active = true;
         boolean send = "send".equals(intent.getAction());
         receiving = !send;
@@ -696,7 +701,7 @@ public final class DirectAudioService extends Service {
             endSession(status);
             return START_NOT_STICKY;
         }
-        if (getSharedPreferences("direct", MODE_PRIVATE).getBoolean("awake", false)) {
+        if (getSharedPreferences("direct", MODE_PRIVATE).getBoolean("awake", true)) {
             try {
                 cpu = getSystemService(PowerManager.class).newWakeLock(
                         PowerManager.PARTIAL_WAKE_LOCK, "cpyshare:direct-audio");
@@ -813,7 +818,7 @@ public final class DirectAudioService extends Service {
         peer.opus = tv != null && intent.getBooleanExtra("adbOpus", false);
         boolean dual = slots[1 - index] != null || intent.getBooleanExtra("restoreDual", false);
         intent.removeExtra("restoreDual");
-        peer.opusBitrate = LocalAdb.opusBitrate(dual);
+        peer.opusBitrate = peer.desiredRate(dual);
         logPeer(peer, "Starting");
         boolean duplicate = intent.getBooleanExtra("tvSpeakers", false);
         int minutes = additional ? 0 : intent.getIntExtra("minutes", 0);
@@ -904,8 +909,8 @@ public final class DirectAudioService extends Service {
         for (Peer source : slots) {
             if (source != null && source.connected && source.opus && source.retry != null
                     && !source.closed && !source.stopping
-                    && source.opusBitrate != LocalAdb.opusBitrate(dual)) {
-                logPeer(source, "Change Opus rate to " + LocalAdb.opusBitrate(dual));
+                    && source.opusBitrate != source.desiredRate(dual)) {
+                logPeer(source, "Change Opus rate to " + source.desiredRate(dual));
                 replace(source, 0);
                 return;
             }
@@ -1207,6 +1212,7 @@ public final class DirectAudioService extends Service {
         audioPriority();
         byte[] data = new byte[LivePcm.BLOCK_BYTES];
         try (OpusInput decoder = peer.opus ? new OpusInput(input) : null) {
+            peer.timing = decoder;
             if (decoder != null) input = new DataInputStream(decoder);
             long previousRead = 0;
             while (!stopped && !peer.closed) {
@@ -1414,6 +1420,7 @@ public final class DirectAudioService extends Service {
         if (sync) player.enableSync();
         AudioRecovery.Startup startup = new AudioRecovery.Startup();
         AudioRecovery.Periodic periodic = new AudioRecovery.Periodic();
+        AdaptiveOpus policy = new AdaptiveOpus();
         int lastRefills = 0;
         int underruns = initialUnderruns;
         float gain = 1f;
@@ -1479,10 +1486,14 @@ public final class DirectAudioService extends Service {
                 dropped = peer.queue.droppedFrames();
                 quietDropped = peer.queue.quietDroppedFrames();
             }
+            OpusInput decoder = peer.timing;
+            int[] timing = decoder == null ? null : decoder.sampleTimes();
+            boolean interrupted = total > underruns || player.refills() > lastRefills || dropped > lastDropped;
             String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + " · track=" + output.track.getPlayState() + (player.priming() ? " · Buffering" : "")
                     + " · Est. local delay " + (queued + pending) + " ms"
                     + "\nQueue " + queued + " ms · Target " + player.targetMs() + " ms · Output " + pending + " ms"
                     + adjustment
+                    + (timing == null ? "" : "\nOpus max read " + timing[0] + " ms · Decode " + timing[1] + " ms")
                     + "\nLast " + Math.round(elapsed / 1000f) + " s · " + peer.arrivals.window()
                     + "\nIn " + (incoming - received) * 1000 / elapsed
                     + " · Played " + ((played - head) & 0xffffffffL) * 1000 / elapsed + " frames/s"
@@ -1504,6 +1515,22 @@ public final class DirectAudioService extends Service {
                 if (stopped || peer.closed || peer.revision != revision || selected != mode || sync != autoSync || epoch != publishedEpoch) return;
                 logPlayback();
                 logPeer(peer, metrics);
+                if (directAdb && timing != null && (selected == QualityPcm.Mode.ADAPTIVE || (peer.retry != null && peer.retry.hasExtra("opusLimit")))
+                        && !paused && !peer.stopping && peer.connected && peer.retry != null
+                        && peer.voice == null && !peer.mix.micPending && !peer.mix.microphone) {
+                    Peer other = slots[1 - peer.index];
+                    if (other != null && !other.connected) return;
+                    int ceiling = LocalAdb.opusBitrate(slots[1 - peer.index] != null);
+                    int rate = selected != QualityPcm.Mode.ADAPTIVE ? ceiling : policy.sample(elapsed, interrupted, timing[0], peer.opusBitrate, ceiling);
+                    if (rate != peer.opusBitrate) {
+                        logPeer(peer, "Adaptive Opus reconnect at " + rate);
+                        peer.retry = new Intent(peer.retry);
+                        if (rate == ceiling) peer.retry.removeExtra("opusLimit");
+                        else peer.retry.putExtra("opusLimit", rate);
+                        replace(peer, 0);
+                        return;
+                    }
+                }
                 peer.stats = metrics;
                 refreshPeers();
             });

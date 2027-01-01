@@ -596,7 +596,7 @@ public final class DirectAudioActivity extends Activity {
         Switch awake = colors.toggle(this);
         awake.setText("Keep CPU awake during a stream");
         awake.setTextColor(ink);
-        awake.setChecked(prefs.getBoolean("awake", false));
+        awake.setChecked(prefs.getBoolean("awake", true));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
         switchRow(settings, awake, null);
         button(extras, "Backup and restore", false, v -> SettingsBackup.show(this));
@@ -816,7 +816,7 @@ public final class DirectAudioActivity extends Activity {
         LinearLayout more = box(receiver, true);
         more.setPadding(0, dp(6), 0, 0);
         cinema = button(more, "Cinema", false, v -> choose(QualityPcm.Mode.CINEMA));
-        stability = button(more, "Stability", false, v -> choose(QualityPcm.Mode.STABILITY));
+        stability = button(more, "Adaptive", false, v -> choose(QualityPcm.Mode.ADAPTIVE));
         channel = button(receiver, "", false, v -> new AppDialog(this)
                 .setTitle("Listen through both speakers")
                 .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
@@ -1087,15 +1087,16 @@ public final class DirectAudioActivity extends Activity {
     private void choose(QualityPcm.Mode selected) {
         prefs.edit().putBoolean("quality", selected != QualityPcm.Mode.LOW)
                 .putBoolean("cinema", selected == QualityPcm.Mode.CINEMA)
-                .putBoolean("stability", selected == QualityPcm.Mode.STABILITY).apply();
+                .putBoolean("stability", selected == QualityPcm.Mode.ADAPTIVE).apply();
         DirectAudioService.mode = selected;
         latency.setSelected(selected == QualityPcm.Mode.LOW);
         quality.setSelected(selected == QualityPcm.Mode.QUALITY);
         cinema.setSelected(selected == QualityPcm.Mode.CINEMA);
-        stability.setSelected(selected == QualityPcm.Mode.STABILITY);
+        stability.setSelected(selected == QualityPcm.Mode.ADAPTIVE);
         for (Button b : new Button[]{latency, quality, cinema, stability}) style(b, b.isSelected());
-        info.setText(selected == QualityPcm.Mode.CINEMA ? "Cinema · 150 ms reserve" : "Adaptive · " + selected.minMs + "–" + selected.maxMs + " ms"
-                + (selected == QualityPcm.Mode.STABILITY ? " · Test mode, adds noticeable delay." : ""));
+        info.setText(selected == QualityPcm.Mode.CINEMA ? "Cinema · 150 ms reserve"
+                : selected == QualityPcm.Mode.ADAPTIVE ? "60–650 ms buffer · ADB Opus adjusts bitrate when needed. Rate changes briefly reconnect audio."
+                : "Buffer · " + selected.minMs + "–" + selected.maxMs + " ms");
     }
 
     private TextView batteryStatus;

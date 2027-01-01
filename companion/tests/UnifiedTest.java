@@ -1118,8 +1118,8 @@ public class UnifiedTest {
             assertNull(find(root, "Start sharing"));
             find(root, "Low latency").performClick();
             assertEquals(QualityPcm.Mode.LOW, DirectAudioService.mode);
-            find(root, "Stability").performClick();
-            assertEquals(QualityPcm.Mode.STABILITY, DirectAudioService.mode);
+            find(root, "Adaptive").performClick();
+            assertEquals(QualityPcm.Mode.ADAPTIVE, DirectAudioService.mode);
             find(root, "Quality").performClick();
             assertEquals(QualityPcm.Mode.QUALITY, DirectAudioService.mode);
             assertNotNull(find(root, "Channels · Stereo"));

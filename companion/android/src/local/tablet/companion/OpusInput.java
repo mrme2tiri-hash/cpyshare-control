@@ -19,6 +19,14 @@ final class OpusInput extends InputStream {
     private final byte[] packet = new byte[8192];
     private final byte[] samples = new byte[5760 * 4];
     private int pos, end;
+    private long reading;
+    private int maxRead, maxCodec;
+
+    synchronized int[] sampleTimes() {
+        int[] times = {maxRead, maxCodec};
+        maxRead = maxCodec = 0;
+        return times;
+    }
 
     static int size(DataInputStream in, long flags, boolean config) throws IOException {
         int n = in.readInt();
@@ -60,6 +68,15 @@ final class OpusInput extends InputStream {
 
 
     private void decode() throws IOException {
+        long start = System.nanoTime();
+        reading = 0;
+        decodeBlock();
+        synchronized (this) {
+            maxCodec = Math.max(maxCodec, (int)((System.nanoTime() - start - reading) / 1000000));
+        }
+    }
+
+    private void decodeBlock() throws IOException {
         while (true) {
             if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
             int index = decoder.dequeueOutputBuffer(info, 0);
@@ -83,9 +100,13 @@ final class OpusInput extends InputStream {
             }
             int slot = decoder.dequeueInputBuffer(5000);
             if (slot < 0) continue;
+            long before = System.nanoTime();
             long flags = source.readLong();
             int n = size(source, flags, false);
             source.readFully(packet, 0, n);
+            long wait = System.nanoTime() - before;
+            reading += wait;
+            synchronized (this) { maxRead = Math.max(maxRead, (int)(wait / 1000000)); }
             ByteBuffer input = decoder.getInputBuffer(slot);
             input.clear();
             if (n > input.remaining()) throw new CodecFailure("Unsupported Opus decoder output or packet. Try PCM.");

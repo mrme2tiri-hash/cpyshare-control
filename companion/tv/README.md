@@ -189,7 +189,7 @@ During playback choose **Show diagnostics** to view the counters. The app keeps 
 
 Enable **Extra · App preferences → Connection recovery → Restore interrupted playback** to reconnect both ADB sources or a saved bridge after an unexpected service stop. If Android blocks the restart, reopen **Audio streaming**. Paused sessions and one-time invites are excluded.
 
-Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is optional and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
+Open **Battery and app settings** and check whether Android or Fire OS offers unrestricted background use for cpyshare control. **Keep CPU awake during a stream** is on by default and applies at the next start for up to four hours. It can reduce sleep interruptions at the cost of power. It cannot reserve RAM or prevent a system kill. Android 11+ may report the most recent low-memory exit, crash or unresponsive process on the audio screen. Restarting projection requires your permission again.
 
 ## Reducing listening delay
 

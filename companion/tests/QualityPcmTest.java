@@ -24,6 +24,44 @@ public class QualityPcmTest {
         for (int i = 0; i < count; i++) queue.offer(BLOCK, BLOCK.length);
     }
 
+    @Test public void adaptiveRatesRequireRepeatedReadStallsAndRecoverInSteps() {
+        for (int current : new int[]{192000, 128000}) {
+            AdaptiveOpus policy = new AdaptiveOpus();
+            for (int i = 1; i <= 22; i++)
+                assertEquals(current, policy.sample(2000, true, 300, current, 192000));
+            assertEquals(current == 192000 ? 128000 : 96000,
+                    policy.sample(2000, true, 300, current, 192000));
+        }
+        AdaptiveOpus policy = new AdaptiveOpus();
+        for (int i = 0; i < 50; i++)
+            assertEquals(192000, policy.sample(2000, true, 20, 192000, 192000));
+        for (int i = 1; i < 90; i++)
+            assertEquals(96000, policy.sample(2000, false, 40, 96000, 192000));
+        assertEquals(128000, policy.sample(2000, false, 40, 96000, 192000));
+        assertEquals(128000, policy.sample(2000, false, 40, 128000, 128000));
+        assertEquals(128000, AdaptiveOpus.limit(192000, 128000));
+        assertEquals(96000, AdaptiveOpus.limit(96000, 128000));
+    }
+
+    @Test public void adaptiveExtendsReserveOnlyAfterRepeatedStarvation() throws Exception {
+        PcmQueue q = incoming();
+        offer(q, 350);
+        Fake out = new Fake();
+        QualityPcm player = new QualityPcm(out, QualityPcm.Mode.ADAPTIVE, 0, true);
+        player.pump(q, 0, 0, 0, false);
+        out.underruns++;
+        player.pump(q, 100, 641, 0, false);
+        assertEquals(250, player.targetMs());
+        for (int i = 1; i <= 15; i++) player.pump(q, 100+i, 0, 0, false);
+        out.underruns++;
+        player.pump(q, 5000, 641, 0, false);
+        assertEquals(650, player.targetMs());
+        for (int i = 1; i <= 15; i++) player.pump(q, 5000+i, 0, 0, false);
+        player.pump(q, 15100, 100, 0, false);
+        assertEquals(610, player.targetMs());
+        assertEquals(0, q.droppedFrames());
+    }
+
     @Test public void backlogPreservesAudioUntilManualReset() throws Exception {
         for (QualityPcm.Mode mode : QualityPcm.Mode.values()) {
             Fake out = new Fake();

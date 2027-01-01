@@ -8,7 +8,7 @@ final class QualityPcm {
         LOW("Low latency", 20, 80, 16),
         QUALITY("Quality", 60, 250, 24),
         CINEMA("Cinema", 150, 150, 24),
-        STABILITY("Stability", 400, 800, 40);
+        ADAPTIVE("Adaptive", 60, 650, 24);
 
         final String label;
         final int minMs, maxMs, outputMs;
@@ -42,6 +42,9 @@ final class QualityPcm {
     private long stableSince, windowStart, blockedSince = -1;
     private boolean started, priming = true, adjustable = true;
     private int refills, warmup;
+    private long lastStarve = -60000;
+    private int recentGap;
+    private long gapWindow;
     QualityPcm(Output output, Mode mode, long now) {
         this(output, mode, now, false);
     }
@@ -106,10 +109,19 @@ final class QualityPcm {
 
     private void adapt(long now, int gapMs, int depth) {
         int count = out.underruns();
+        boolean adaptive = mode == Mode.ADAPTIVE;
+        if (now - gapWindow >= 3000) {
+            recentGap = 0;
+            gapWindow = now;
+        }
+        recentGap = Math.max(recentGap, gapMs);
         if (started && !priming && warmup == 0 && count > underruns) {
             // Let the empty track wait for a reserve. Never flush playable samples
             // merely because a large batch arrived, even after a long read gap.
-            target = Math.min(mode.maxMs, Math.max(target + 16, Math.min(gapMs, 1000) + 12));
+            boolean repeated = adaptive && now - lastStarve <= 60000;
+            int ceiling = adaptive && !repeated ? Math.max(250, target) : mode.maxMs;
+            target = Math.min(ceiling, Math.max(target + 16, (repeated ? recentGap : Math.min(gapMs, 1000)) + 12));
+            lastStarve = now;
             stableSince = windowStart = now;
             low = Integer.MAX_VALUE;
             high = 0;
@@ -120,11 +132,11 @@ final class QualityPcm {
             // starting. Give the new reserve time to reach the output.
             warmup = mode.outputMs * 48;
             if (priming) refills++;
-        } else if (directAdb && (gapMs >= 80 || count > underruns || priming || warmup > 0 || depth == 0)) {
+        } else if (directAdb && (gapMs >= (adaptive && target > 250 ? target - 40 : 80) || count > underruns || priming || warmup > 0 || depth == 0)) {
             // Keep the reserve while delivery is uneven or the track is refilling.
             stableSince = now;
         } else if (now - stableSince >= (directAdb ? 10000 : 20000) && !priming) {
-            target = Math.max(mode.minMs, target - 8);
+            target = Math.max(mode.minMs, target - (adaptive && target > 250 ? Math.min(40, target - 250) : 8));
             stableSince = now;
         }
         underruns = count;
