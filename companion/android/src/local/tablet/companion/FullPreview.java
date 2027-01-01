@@ -68,7 +68,8 @@ final class FullPreview extends Dialog {
     }
 
     static Button nav(Activity owner, String name, Palette c) {
-        boolean icon = name.equals("Home") || name.equals("Recents") || name.equals("Back")
+        boolean icon = name.equals("Rotate 90°") || name.equals("Audio streaming")
+                || name.equals("Home") || name.equals("Recents") || name.equals("Back")
                 || name.equals("Power") || name.equals("PiP");
         Button button = icon ? new Button(owner) {
             @Override protected void onDraw(android.graphics.Canvas canvas) {
@@ -82,7 +83,18 @@ final class FullPreview extends Dialog {
                 pen.setStyle(android.graphics.Paint.Style.STROKE);
                 pen.setStrokeJoin(android.graphics.Paint.Join.ROUND);
                 pen.setStrokeWidth(2);
-                if (name.equals("PiP")) {
+                pen.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+                if (name.equals("Audio streaming")) {
+                    canvas.drawArc(-9,-9,9,9,180,180,false,pen);
+                    canvas.drawRoundRect(-9,0,-4,9,2,2,pen);
+                    canvas.drawRoundRect(4,0,9,9,2,2,pen);
+                } else if (name.equals("Rotate 90°")) {
+                    canvas.drawArc(-9,-9,9,9,0,280,false,pen);
+                    canvas.drawLine(2,-9,-2,-12,pen);
+                    canvas.drawLine(2,-9,-1,-5,pen);
+                    canvas.rotate(32);
+                    canvas.drawRoundRect(-3,-4.5f,3,4.5f,1,1,pen);
+                } else if (name.equals("PiP")) {
                     canvas.drawRoundRect(-11,-8,11,8,2,2,pen);
                     pen.setStyle(android.graphics.Paint.Style.FILL);
                     canvas.drawRect(0,0,8,5,pen);
@@ -244,6 +256,7 @@ final class FullPreview extends Dialog {
                             owner.runOnUiThread(() -> {
                                 if (closed) return;
                                 ready = touching = false;
+                                dock.updateRotation();
                                 resetHold();
                                 closeKeys();
                                 status.setText("Network changed · Reconnecting…");
@@ -354,7 +367,10 @@ final class FullPreview extends Dialog {
 
     private void reveal() {
         if (closed || background || (tv && !controls)) return;
-        if (dock != null) dock.setVisibility(View.VISIBLE);
+        if (dock != null) {
+            dock.updateRotation();
+            dock.setVisibility(View.VISIBLE);
+        }
         bar.setVisibility(View.VISIBLE);
         bar.removeCallbacks(hide);
         if (!tv && channel == null && (dock == null || !dock.expanded())) bar.postDelayed(hide, 3500);

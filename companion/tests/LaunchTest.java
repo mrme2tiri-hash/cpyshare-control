@@ -210,7 +210,13 @@ public class LaunchTest {
         }
     }
 
-    @Test public void directModeDockAndSavedChoice() {
+    private static View rotationIcon(VideoDock dock) {
+        ArrayList<View> buttons = new ArrayList<>();
+        dock.findViewsWithText(buttons, "Rotate remote device", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        return buttons.isEmpty() ? null : buttons.get(0);
+    }
+
+    @Test public void directModeDockAndSavedChoice() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
                 .putExtra("tvAddress", "127.0.0.1");
         try (ActivityController<VideoActivity> controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
@@ -221,21 +227,33 @@ public class LaunchTest {
             prefs.edit().putBoolean(key + "VideoQuality", false).apply();
             DirectVideo stream = new DirectVideo(a, new Intent().putExtra("tvAddress", ip));
             assertEquals(VideoMode.LATENCY, stream.mode());
+            java.lang.reflect.Field pip = VideoActivity.class.getDeclaredField("pip");
+            pip.setAccessible(true);
+            pip.setBoolean(a, true);
             VideoDock dock = new VideoDock(a, stream, () -> {});
             a.setContentView(dock);
             dock.expand(true);
-            assertFalse(find(dock, "Rotate 90°").isEnabled());
-            assertFalse(find(dock, "Restore").isEnabled());
+            assertFalse(rotationIcon(dock).isEnabled());
+            assertFalse(find(dock, "Restore rotation").isEnabled());
+            android.view.ViewGroup row = (android.view.ViewGroup)rotationIcon(dock).getParent();
+            assertEquals(4, row.getChildCount());
+            assertSame(rotationIcon(dock), row.getChildAt(2));
+            assertTrue(row.getChildAt(1).getContentDescription().toString().contains("audio streaming"));
+            for (int i = 1; i <= 2; i++) {
+                assertEquals("", ((TextView)row.getChildAt(i)).getText().toString());
+                assertEquals(Math.round(48 * a.getResources().getDisplayMetrics().density),
+                        row.getChildAt(i).getLayoutParams().width);
+            }
             stream.rotation = new RemoteRotation(a, null);
             dock.expand(true);
-            assertTrue(find(dock, "Rotate 90°").isEnabled());
-            assertFalse(find(dock, "Restore").isEnabled());
+            assertTrue(rotationIcon(dock).isEnabled());
+            assertFalse(find(dock, "Restore rotation").isEnabled());
             stream.rotation.changed = true;
             dock.expand(true);
-            assertTrue(find(dock, "Restore").isEnabled());
+            assertTrue(find(dock, "Restore rotation").isEnabled());
             stream.rotation = null;
             dock.expand(true);
-            assertFalse(find(dock, "Rotate 90°").isEnabled());
+            assertFalse(rotationIcon(dock).isEnabled());
             find(dock, "Adaptive").performClick();
             assertEquals(VideoMode.ADAPTIVE, stream.mode());
             assertEquals(VideoMode.ADAPTIVE, VideoMode.saved(prefs, key));
@@ -248,8 +266,8 @@ public class LaunchTest {
             VideoDock readOnly = new VideoDock(a, new DirectVideo(a, invite), () -> {});
             a.setContentView(readOnly);
             readOnly.expand(true);
-            assertNull(find(readOnly, "Rotate 90°"));
-            assertNull(find(readOnly, "Restore"));
+            assertNull(rotationIcon(readOnly));
+            assertNull(find(readOnly, "Restore rotation"));
         }
     }
 

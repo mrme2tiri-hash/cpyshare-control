@@ -74,11 +74,15 @@ final class VideoDock extends LinearLayout {
             turn.setContentDescription("Rotate remote device 90 degrees");
             restore = FullPreview.nav(owner, "Restore", c);
             restore.setContentDescription("Restore original remote rotation");
-            turn.setOnClickListener(v -> rotate(false));
+            turn.setTooltipText("Rotate remote device 90°");
+            turn.setOnClickListener(v -> {
+                visibility.run();
+                rotate(false);
+            });
             restore.setOnClickListener(v -> rotate(true));
-            actions.addView(turn, new LayoutParams(0, dp(48), 1.3f));
+            restore.setText("Restore rotation");
             LayoutParams size = new LayoutParams(0, dp(48), 1);
-            size.setMarginStart(dp(6));
+
             actions.addView(restore, size);
             Help.question(owner, actions, "rotation", c.accent);
             settings.addView(actions);
@@ -98,9 +102,14 @@ final class VideoDock extends LinearLayout {
             Button audio = FullPreview.nav(owner, "Audio streaming", c);
             audio.setContentDescription("Open audio streaming with video in picture-in-picture");
             audio.setOnClickListener(v -> viewer.enterPreview(true, true));
-            LayoutParams audioSize = new LayoutParams(0, -1, 1.45f);
+            LayoutParams audioSize = new LayoutParams(dp(48), -1);
             audioSize.setMargins(dp(4), 0, 0, 0);
             row.addView(audio, audioSize);
+        }
+        if (turn != null) {
+            LayoutParams rotateSize = new LayoutParams(dp(48), -1);
+            rotateSize.leftMargin = dp(4);
+            row.addView(turn, rotateSize);
         }
         toggle.setOnClickListener(v -> showPanel(false));
         LayoutParams modeSize = new LayoutParams(0, -1, 1.25f);
@@ -111,7 +120,7 @@ final class VideoDock extends LinearLayout {
         label();
     }
 
-    private void updateRotation() {
+    void updateRotation() {
         if (turn == null) return;
         RemoteRotation session = stream.rotation;
         boolean ready = session != null && !session.busy();
@@ -126,6 +135,12 @@ final class VideoDock extends LinearLayout {
         if (session == null || stream.viewOnly()) return;
         session.request(reset, ok -> post(() -> {
             updateRotation();
+            if (ok && !reset && session == stream.rotation && turn.isShown()) {
+                turn.animate().cancel();
+                turn.setRotation(-90f);
+                turn.animate().rotation(0f).setDuration(220)
+                        .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+            }
             if (!ok && session == stream.rotation && isAttachedToWindow())
                 Toast.makeText(getContext(), "The device could not confirm rotation.", Toast.LENGTH_SHORT).show();
         }));
