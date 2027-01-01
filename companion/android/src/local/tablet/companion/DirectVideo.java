@@ -217,15 +217,18 @@ final class DirectVideo {
     private String stage;
     private volatile TcpVideo channel;
     private boolean fallback;
+    private boolean rtc;
 
     private String stream(Surface surface, BlockingQueue<String> events, MirrorPreview.Listener listener) throws Exception {
-        try {
+        rtc = !fallback && encrypted() && app.getSharedPreferences("direct", Context.MODE_PRIVATE).getBoolean("rtcVideo", false);
+        while (true) try {
             return runStream(surface, events, listener);
         } catch (IOException failure) {
             if (closed || channel == null || Thread.currentThread().isInterrupted()) throw failure;
-            fallback = true;
-            AppLog.event(app, "Direct video · TCP " + stage + " failed · "
-                    + failure.getClass().getSimpleName() + " · falling back to ADB");
+            fallback = !rtc;
+            rtc = false;
+            AppLog.event(app, "Direct video · " + (fallback ? "TCP " : "WebRTC ") + stage + " failed · "
+                    + failure.getClass().getSimpleName() + " · falling back to " + (fallback ? "ADB" : "TCP"));
             disconnect();
             channel = null;
             lockChanged.accept(null);
@@ -233,7 +236,6 @@ final class DirectVideo {
             events.clear();
             socket = new Socket();
             if (closed) return "";
-            return runStream(surface, events, listener);
         } finally { channel = null; }
     }
 
@@ -257,7 +259,7 @@ final class DirectVideo {
                     + " cleanup=false power_on=false & child=$!; wait \"$child\"; child=";
             String address = "localabstract:scrcpy_" + id;
             try (AdbStream shell = adb.open(command);
-                 TcpVideo direct = wireless && !fallback ? new TcpVideo() : null;
+                 TcpVideo direct = wireless && !fallback ? (rtc ? new RtcVideo() : new TcpVideo()) : null;
                  AdbStream video = direct == null ? awaitVideo(adb, shell, address) : null) {
                 channel = direct;
                 stage = "relay setup";
@@ -265,7 +267,7 @@ final class DirectVideo {
                 // Bound the ADB helper startup too, including a stalled port reply.
                 Thread timeout = new Thread(() -> {
                     try {
-                        Thread.sleep(8000);
+                        Thread.sleep(rtc ? 45000 : 8000);
                         direct.cancel();
                         session.close();
                     } catch (InterruptedException | IOException ignored) {}
@@ -279,7 +281,7 @@ final class DirectVideo {
                         if (data.readInt() != 0x68323634) throw new IOException("H264 unavailable");
                         timeout.interrupt();
                         if (direct != null) direct.ready();
-                        AppLog.event(app, "Direct video · " + (direct == null ? "ADB" : "TCP · TLS"));
+                        AppLog.event(app, "Direct video · " + (direct == null ? "ADB" : rtc ? "WebRTC · DTLS" : "TCP · TLS"));
                         play(surface, events, listener, adb, id, input, data, session);
                     }
                 } catch (InterruptedException e) {

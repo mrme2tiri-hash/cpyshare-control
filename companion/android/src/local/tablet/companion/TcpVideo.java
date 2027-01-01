@@ -10,7 +10,7 @@ import java.security.*;
 import javax.net.ssl.*;
 
 /** Single-use authenticated H.264 channel. Only encrypted ADB carries the ticket. */
-final class TcpVideo implements Closeable {
+class TcpVideo implements Closeable {
     private final Socket raw = new Socket();
     private SSLSocket tls;
     private AdbStream process;

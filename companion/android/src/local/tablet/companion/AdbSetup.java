@@ -70,6 +70,11 @@ final class AdbSetup {
             label(heading, "Video mode").setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
             Help.question(a, heading, "videomode", new Palette(a, Palette.dark(a)).accent);
             form.addView(presets);
+            CheckBox rtc = new CheckBox(a);
+            rtc.setText("Try WebRTC · wireless debugging (ARM64)");
+            rtc.setChecked(prefs.getBoolean("rtcVideo", false));
+            rtc.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean("rtcVideo", on).apply());
+            form.addView(rtc);
             host.addTextChangedListener(new TextWatcher() {
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 public void onTextChanged(CharSequence s, int start, int before, int count) {}

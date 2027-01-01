@@ -45,6 +45,7 @@ for name in conscrypt-android-2.5.3 libadb-android-3.1.1 spake2-android-2.2.1; d
     fi
 done
 mv "$work/jni" "$work/lib"
+(cd rtc && CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags="-s -w -checklinkname=0" -o "$work/lib/arm64-v8a/libvideo.so" .)
 classpath=$(IFS=:; echo "${deps[*]}")
 javac -classpath "$classpath" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
 classes=("$work"/classes/local/tablet/companion/*.class "$work"/classes/io/github/muntashirakon/adb/*.class)

@@ -85,7 +85,7 @@ final class LocalAdb {
     static void upload(Context c, AdbConnection adb, String path, String asset) throws Exception {
         long start = android.os.SystemClock.elapsedRealtime();
         try (AdbStream sync = adb.open("sync:");
-             InputStream jar = c.getAssets().open(asset)) {
+             InputStream jar = asset.equals("libvideo.so") ? new java.io.FileInputStream(new java.io.File(c.getApplicationInfo().nativeLibraryDir, asset)) : c.getAssets().open(asset)) {
             int writes = sendFile(jar, path, adb.getMaxData(), (int)(System.currentTimeMillis() / 1000), sync::write);
             byte[] response = new byte[4];
             new DataInputStream(reader(sync, null)).readFully(response);
