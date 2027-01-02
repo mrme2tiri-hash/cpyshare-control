@@ -206,6 +206,7 @@ enum Layout {
 #[derive(Clone)]
 enum Mode {
     App(String, App, Layout),
+    MainScreen,
     Desktop(bool),
     IDroid {
         display: String,
@@ -272,6 +273,10 @@ fn args(serial: &str, mode: &Mode, help: &str) -> Result<Vec<String>> {
             }
             "iDroid"
         }
+        Mode::MainScreen => {
+            args.push("--mouse=sdk".into());
+            "Main screen"
+        }
         Mode::Mirror => {
             args.extend(["--always-on-top".into(), "--window-width=360".into()]);
             "Floating mirror"
@@ -280,6 +285,7 @@ fn args(serial: &str, mode: &Mode, help: &str) -> Result<Vec<String>> {
             if !help.contains("--new-display") || !help.contains("--start-app") {
                 return Err("App windows and virtual displays require scrcpy 3 or newer.".into());
             }
+            args.push("--mouse=sdk".into());
             if matches!(mode, Mode::Desktop(_) | Mode::App(_, _, Layout::Adaptive))
                 && help.contains("--flex-display")
             {
@@ -526,6 +532,37 @@ fn monitor(target: Target, status: &gtk::Label) -> gtk::Box {
     row
 }
 
+const LAYOUT_NAMES: [&str; 4] = ["portrait", "landscape", "adaptive", "main"];
+
+fn layout_file(package: &str) -> PathBuf {
+    glib::user_config_dir()
+        .join("cpyshare-alpha")
+        .join("layouts")
+        .join(package)
+}
+fn read_layout(path: &std::path::Path) -> u32 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|v| LAYOUT_NAMES.iter().position(|name| *name == v))
+        .unwrap_or(0) as u32
+}
+fn write_layout(path: &std::path::Path, index: u32) -> std::io::Result<()> {
+    let Some(value) = LAYOUT_NAMES.get(index as usize) else {
+        return Ok(());
+    };
+    std::fs::create_dir_all(path.parent().unwrap())?;
+    gio::File::for_path(path)
+        .replace_contents(
+            value.as_bytes(),
+            None,
+            false,
+            gio::FileCreateFlags::PRIVATE | gio::FileCreateFlags::REPLACE_DESTINATION,
+            gio::Cancellable::NONE,
+        )
+        .map(|_| ())
+        .map_err(std::io::Error::other)
+}
+
 fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
     let page = column();
     let load = gtk::Button::with_label("Load apps");
@@ -548,7 +585,7 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
         label("Drag the window edges to scale the app. Try Compatibility if it opens blank.");
     hint.add_css_class("caption");
     page.append(&hint);
-    let launch_button = open.clone();
+    let launch_button = open.downgrade();
     layout.connect_selected_notify(move |choice| {
         let main = choice.selected() == 3;
         hint.set_text(match choice.selected() {
@@ -556,6 +593,9 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
             2 => "Android resizes with the window. Choose a fixed display if rotation repeats.",
             _ => "Drag the window edges to scale the app. Try Compatibility if it opens blank.",
         });
+        let Some(launch_button) = launch_button.upgrade() else {
+            return;
+        };
         launch_button.set_label(if main {
             "Open and mirror device screen"
         } else {
@@ -564,6 +604,32 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
     });
     page.append(&open);
     let catalog = Rc::new(RefCell::new(None::<(String, Vec<App>)>));
+    layout.set_sensitive(false);
+    let active = Rc::new(RefCell::new(None::<PathBuf>));
+    let current = active.clone();
+    let modes = layout.clone();
+    let entries = catalog.clone();
+    picker.connect_selected_notify(move |p| {
+        let path = entries
+            .borrow()
+            .as_ref()
+            .and_then(|(_, apps)| apps.get(p.selected() as usize))
+            .map(|app| layout_file(&app.package));
+        current.take();
+        modes.set_sensitive(path.is_some());
+        if let Some(file) = &path {
+            modes.set_selected(read_layout(file));
+        }
+        current.replace(path);
+    });
+    let feedback = status.clone();
+    layout.connect_selected_notify(move |choice| {
+        if let Some(path) = active.borrow().as_ref()
+            && let Err(e) = write_layout(path, choice.selected())
+        {
+            feedback.set_text(&format!("Could not remember display mode: {e}"));
+        }
+    });
     let data = catalog.clone();
     let other = target.clone();
     let msg = status.clone();
@@ -592,16 +658,16 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
                         .map(|a| format!("{} · {}", a.name, a.package))
                         .collect();
                     let names: Vec<_> = names.iter().map(String::as_str).collect();
-                    dropdown.set_model(Some(&gtk::StringList::new(&names)));
+                    let model = gtk::StringList::new(&names);
+                    let count = entries.len();
+                    dropdown.set_selected(gtk::INVALID_LIST_POSITION);
+                    *data.borrow_mut() = Some((serial, entries));
+                    dropdown.set_model(Some(&model));
                     dropdown.set_selected(0);
                     dropdown.set_sensitive(true);
                     launch.set_sensitive(true);
                     button.set_label("Refresh apps");
-                    msg.set_text(&format!(
-                        "{} apps · Type in the list to search.",
-                        entries.len()
-                    ));
-                    *data.borrow_mut() = Some((serial, entries));
+                    msg.set_text(&format!("{} apps · Type in the list to search.", count));
                 }
                 Ok(Err(e)) => msg.set_text(&e),
                 _ => msg.set_text("Could not load apps."),
@@ -652,12 +718,22 @@ fn geometry(w: i32, h: i32, fullscreen: bool) -> String {
 
 fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
     let page = column();
-    let kind = gtk::DropDown::from_strings(&["Android desktop", "iDroid · Desktop on a computer"]);
+    let kind = gtk::DropDown::from_strings(&[
+        "Main screen · Mirror tablet",
+        "iDroid · Desktop on a computer",
+        "Separate Android display",
+    ]);
     page.append(&kind);
     let android = column();
     let settings = gtk::CheckButton::with_label("Start with Android Settings");
+    let main = label(
+        "Mirrors your device’s main screen. Move the Linux pointer between windows and click to control each screen.",
+    );
+    page.append(&main);
+    settings.set_active(true);
+    android.set_visible(false);
     android.append(&label(
-        "Open a separate Android display. If the launcher is blank, try Settings. Resize with scrcpy 5 or newer.",
+        "Some devices have no secondary launcher. Start with Settings to avoid a blank screen.",
     ));
     android.append(&settings);
     page.append(&android);
@@ -691,13 +767,16 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
     options.append(&warning);
     options.set_visible(false);
     page.append(&options);
-    let launch = action("Open Android desktop");
+    let launch = action("Mirror main screen");
     let button = launch.clone();
     kind.connect_selected_notify(move |choice| {
         let idroid = choice.selected() == 1;
-        android.set_visible(!idroid);
+        main.set_visible(choice.selected() == 0);
+        android.set_visible(choice.selected() == 2);
         options.set_visible(idroid);
-        button.set_label(if idroid {
+        button.set_label(if choice.selected() == 0 {
+            "Mirror main screen"
+        } else if idroid {
             "Open iDroid desktop"
         } else {
             "Open Android desktop"
@@ -732,7 +811,11 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
                 fullscreen: fullscreen.is_active(),
             }
         } else {
-            Mode::Desktop(settings.is_active())
+            if kind.selected() == 0 {
+                Mode::MainScreen
+            } else {
+                Mode::Desktop(settings.is_active())
+            }
         };
         start(target.clone(), mode, &msg, b)
     });
@@ -1100,6 +1183,21 @@ mod tests {
         assert_eq!(wifi_info("Permission denied"), "Wi-Fi details unavailable");
     }
 
+    #[test]
+    fn layouts_persist_independently() {
+        let dir = std::env::temp_dir().join(glib::uuid_string_random().as_str());
+        let a = dir.join("app.a");
+        let b = dir.join("app.b");
+        write_layout(&a, 3).unwrap();
+        assert_eq!(read_layout(&b), 0);
+        write_layout(&b, 1).unwrap();
+        assert_eq!(read_layout(&a), 3);
+        assert_eq!(read_layout(&b), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+        let flags = args("tablet", &Mode::MainScreen, HELP).unwrap();
+        assert!(flags.contains(&"--mouse=sdk".into()));
+        assert!(!flags.iter().any(|a| a.starts_with("--new-display")));
+    }
     #[test]
     fn idroid_tracks_window_or_falls_back() {
         assert_eq!(geometry(2560, 1808, true), "2560x1808/420");
