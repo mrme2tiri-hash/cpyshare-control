@@ -15,7 +15,7 @@ final class SettingsBackup {
     private static final String FORMAT = "cpyshare-android-1";
     // Only portable values. Never serialize the entire preference store.
     private static final String[] FLAGS = ("clicks autoSync startupSync periodicSync pcmFallback mediaTcp "
-            + "captureAdbInfo mediaKeys interrupt pauseStop resume stallRecovery recover awake "
+            + "captureAdbInfo mediaKeys interrupt pauseStop resume stallRecovery recover awake wifiLatency "
             + "audioTcp adbFallback quality cinema stability").split(" ");
 
     static void show(Activity a) {
@@ -40,7 +40,7 @@ final class SettingsBackup {
                 .put("simple", DirectAudioActivity.audioFirst(a));
         Map<String,?> all = p.getAll();
         for (String key : FLAGS) data.put(key, all.get(key));
-        for (String key : new String[]{"channels","periodicMinutes","captureMode",ShareNetwork.KEY})
+        for (String key : new String[]{"channels","opusChoice","periodicMinutes","captureMode",ShareNetwork.KEY})
             data.put(key, all.get(key));
         SharingDevices.migrate(p);
         all = p.getAll();
@@ -71,6 +71,7 @@ final class SettingsBackup {
         SharedPreferences.Editor edit = p.edit();
         for (String key : FLAGS) if (data.has(key)) edit.putBoolean(key,(Boolean)data.get(key));
         if (data.has("channels")) edit.putInt("channels",number(data,"channels",3));
+        if (data.has("opusChoice")) edit.putInt("opusChoice",number(data,"opusChoice",3));
         if (data.has(ShareNetwork.KEY)) edit.putInt(ShareNetwork.KEY,number(data,ShareNetwork.KEY,2));
         if (data.has("periodicMinutes")) {
             int minutes = number(data,"periodicMinutes",30);

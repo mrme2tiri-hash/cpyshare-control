@@ -5,6 +5,10 @@ final class AdaptiveOpus {
     private long elapsed, clean, firstBad;
     private int bad;
 
+    static int fixed(int choice) {
+        return choice == 1 ? 96000 : choice == 2 ? 128000 : choice == 3 ? 192000 : 0;
+    }
+
     static int limit(int requested, int ceiling) {
         return requested == 96000 || requested == 128000 ? Math.min(requested, ceiling) : ceiling;
     }
@@ -16,10 +20,10 @@ final class AdaptiveOpus {
         if (interrupted && readMs >= 150) {
             if (bad++ == 0) firstBad = elapsed;
         }
-        clean = interrupted || readMs >= 250 ? 0 : clean + ms;
+        clean = interrupted || readMs >= 150 ? 0 : clean + ms;
         if (elapsed >= 45000 && bad >= 3 && current > 96000)
             return current > 128000 ? 128000 : 96000;
-        if (clean >= 180000 && current < ceiling)
+        if (clean >= 600000 && current < ceiling)
             return Math.min(ceiling, current == 96000 ? 128000 : 192000);
         return current;
     }

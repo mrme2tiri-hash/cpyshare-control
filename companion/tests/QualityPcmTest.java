@@ -35,12 +35,31 @@ public class QualityPcmTest {
         AdaptiveOpus policy = new AdaptiveOpus();
         for (int i = 0; i < 50; i++)
             assertEquals(192000, policy.sample(2000, true, 20, 192000, 192000));
-        for (int i = 1; i < 90; i++)
+        for (int i = 1; i < 300; i++)
             assertEquals(96000, policy.sample(2000, false, 40, 96000, 192000));
         assertEquals(128000, policy.sample(2000, false, 40, 96000, 192000));
         assertEquals(128000, policy.sample(2000, false, 40, 128000, 128000));
         assertEquals(128000, AdaptiveOpus.limit(192000, 128000));
         assertEquals(96000, AdaptiveOpus.limit(96000, 128000));
+    }
+
+    @Test public void fixedOpusChoicesAndInvalidFallback() {
+        assertEquals(0, AdaptiveOpus.fixed(0));
+        assertEquals(96000, AdaptiveOpus.fixed(1));
+        assertEquals(128000, AdaptiveOpus.fixed(2));
+        assertEquals(192000, AdaptiveOpus.fixed(3));
+        assertEquals(0, AdaptiveOpus.fixed(-1));
+        assertEquals(0, AdaptiveOpus.fixed(4));
+    }
+
+    @Test public void slowReadsRestartTheUpgradeTimer() {
+        AdaptiveOpus policy = new AdaptiveOpus();
+        for (int i = 0; i < 300; i++)
+            assertEquals(128000, policy.sample(2000, false, 50, 128000, 192000));
+        assertEquals(128000, policy.sample(2000, false, 150, 128000, 192000));
+        for (int i = 0; i < 299; i++)
+            assertEquals(128000, policy.sample(2000, false, 50, 128000, 192000));
+        assertEquals(192000, policy.sample(2000, false, 50, 128000, 192000));
     }
 
     @Test public void adaptiveExtendsReserveOnlyAfterRepeatedStarvation() throws Exception {

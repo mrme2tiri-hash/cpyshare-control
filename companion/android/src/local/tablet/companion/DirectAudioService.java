@@ -25,6 +25,29 @@ public final class DirectAudioService extends Service {
     static volatile long lastSignal;
     static volatile String stats = "";
     private PowerManager.WakeLock cpu;
+    private android.net.wifi.WifiManager.WifiLock wifiLock;
+    private boolean requestWifi;
+    private int fixedOpus;
+
+    private void updateWifiLock(boolean listening) {
+        try {
+            if (!listening && wifiLock != null) {
+                if (wifiLock.isHeld()) wifiLock.release();
+                wifiLock = null;
+            } else if (listening && requestWifi && wifiLock == null) {
+                android.net.wifi.WifiManager wifi = getApplicationContext()
+                        .getSystemService(android.net.wifi.WifiManager.class);
+                if (wifi == null) return;
+                wifiLock = wifi.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                        "cpyshare:audio");
+                wifiLock.acquire();
+                AppLog.event(this, "Wi-Fi low-latency lock held=" + wifiLock.isHeld());
+            }
+        } catch (RuntimeException unavailable) {
+            wifiLock = null;
+            AppLog.event(this, "Wi-Fi lock unavailable · " + unavailable.getClass().getSimpleName());
+        }
+    }
     static volatile boolean receiving, reduceClicks, autoSync;
     static volatile int channels;
     static volatile boolean paused;
@@ -194,9 +217,10 @@ public final class DirectAudioService extends Service {
         volatile boolean stopping;
         final java.util.concurrent.CountDownLatch sent = new java.util.concurrent.CountDownLatch(1);
         boolean remotePaused, interrupted, opus, refreshTiming;
-        int opusBitrate;
+        int opusBitrate, fixedRate;
         volatile OpusInput timing;
         int desiredRate(boolean dual) {
+            if (fixedRate != 0) return Math.min(fixedRate, LocalAdb.opusBitrate(dual));
             if (mode != QualityPcm.Mode.ADAPTIVE) return LocalAdb.opusBitrate(dual);
             return AdaptiveOpus.limit(retry == null ? 0 : retry.getIntExtra("opusLimit", 0), LocalAdb.opusBitrate(dual));
         }
@@ -307,6 +331,7 @@ public final class DirectAudioService extends Service {
     void setPaused(boolean value) {
         if (stopped || player == null || paused == value) return;
         paused = value;
+        updateWifiLock(receiving && !value);
         checkpoint();
         AppLog.event(this, value ? "Audio paused" : "Audio resumed");
         if (value) {
@@ -708,6 +733,10 @@ public final class DirectAudioService extends Service {
                 cpu.acquire(4 * 60 * 60 * 1000L);
             } catch (RuntimeException unavailable) { cpu = null; }
         }
+        fixedOpus = AdaptiveOpus.fixed(prefs.getInt("opusChoice", 0));
+        requestWifi = prefs.getBoolean("wifiLatency", false);
+        if (receiving) AppLog.event(this, "Listen · fixed Opus=" + fixedOpus + " · Wi-Fi lock requested=" + requestWifi);
+        updateWifiLock(receiving && !paused);
         if (restore == null) startPeer(intent, false);
         else {
             for (int n = 0; n < restore.length; n++) startPeer(restore[n], n > 0, n, 1);
@@ -780,6 +809,7 @@ public final class DirectAudioService extends Service {
     private void startPeer(Intent intent, boolean additional, int index, int attempts) {
         if (index < 0 || stopped) return;
         Peer peer = new Peer(index, receiving, captureMode == CapturePcm.Mode.CINEMA);
+        peer.fixedRate = fixedOpus;
         peer.attempts = attempts;
         if (intent.hasExtra("tvAddress") || intent.getBooleanExtra("savedBridge", false)) peer.retry = intent;
         peer.mix = slots[index] == null ? new Mix() : slots[index].mix;
@@ -1515,7 +1545,7 @@ public final class DirectAudioService extends Service {
                 if (stopped || peer.closed || peer.revision != revision || selected != mode || sync != autoSync || epoch != publishedEpoch) return;
                 logPlayback();
                 logPeer(peer, metrics);
-                if (directAdb && timing != null && (selected == QualityPcm.Mode.ADAPTIVE || (peer.retry != null && peer.retry.hasExtra("opusLimit")))
+                if (directAdb && peer.fixedRate == 0 && timing != null && (selected == QualityPcm.Mode.ADAPTIVE || (peer.retry != null && peer.retry.hasExtra("opusLimit")))
                         && !paused && !peer.stopping && peer.connected && peer.retry != null
                         && peer.voice == null && !peer.mix.micPending && !peer.mix.microphone) {
                     Peer other = slots[1 - peer.index];
@@ -1594,6 +1624,7 @@ public final class DirectAudioService extends Service {
         if (status.startsWith("Sending") || status.startsWith("Receiving") || status.contains("…")
                 || status.startsWith("Waiting")) status = stopReason != null ? stopReason : "Audio service ended unexpectedly. Save the log in FAQ & Help.";
         stats = "";
+        updateWifiLock(false);
         if (cpu != null && cpu.isHeld()) cpu.release();
         if (projection != null) projection.stop();
         super.onDestroy();

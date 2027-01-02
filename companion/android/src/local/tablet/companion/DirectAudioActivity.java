@@ -599,6 +599,13 @@ public final class DirectAudioActivity extends Activity {
         awake.setChecked(prefs.getBoolean("awake", true));
         awake.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("awake", on).apply());
         switchRow(settings, awake, null);
+        Switch wifi = colors.toggle(this);
+        wifi.setText("Low-latency Wi-Fi while listening");
+        wifi.setTextColor(ink);
+        wifi.setChecked(prefs.getBoolean("wifiLatency", false));
+        wifi.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("wifiLatency", on).apply());
+        switchRow(settings, wifi, null);
+        text(settings, "Applies next session. Wi-Fi mode needs the screen on and the app in front. May use more battery.", 14, muted);
         button(extras, "Backup and restore", false, v -> SettingsBackup.show(this));
         button(extras, "FAQ & Help", false, v -> Help.faq(this));
         batteryStatus = text(settings, "", 14, muted);
@@ -822,6 +829,16 @@ public final class DirectAudioActivity extends Activity {
                 .setItems(CHANNELS, (dialog, index) -> selectChannel(index))
                 .setNegativeButton("Cancel", null).show());
         selectChannel(prefs.getInt("channels", ListeningPcm.STEREO));
+        String[] rates = {"Auto", "96 kbps", "128 kbps", "192 kbps"};
+        int choice = prefs.getInt("opusChoice", 0);
+        Button bitrate = button(receiver, "ADB Opus · " + rates[AdaptiveOpus.fixed(choice) == 0 ? 0 : choice], false, null);
+        bitrate.setOnClickListener(v -> new AppDialog(this)
+                .setTitle("ADB Opus · Next session")
+                .setItems(rates, (dialog, index) -> {
+                    prefs.edit().putInt("opusChoice", index).apply();
+                    bitrate.setText("ADB Opus · " + rates[index]);
+                    Toast.makeText(this, "Applies next session. Two sources use at most 128 kbps each.", Toast.LENGTH_LONG).show();
+                }).setNegativeButton("Cancel", null).show());
         info = text(receiver, "", 14, muted);
         choose(DirectAudioService.savedMode(prefs));
         synchronization = box(receiver, false);
@@ -1095,7 +1112,7 @@ public final class DirectAudioActivity extends Activity {
         stability.setSelected(selected == QualityPcm.Mode.ADAPTIVE);
         for (Button b : new Button[]{latency, quality, cinema, stability}) style(b, b.isSelected());
         info.setText(selected == QualityPcm.Mode.CINEMA ? "Cinema · 150 ms reserve"
-                : selected == QualityPcm.Mode.ADAPTIVE ? "60–650 ms buffer · ADB Opus adjusts bitrate when needed. Rate changes briefly reconnect audio."
+                : selected == QualityPcm.Mode.ADAPTIVE ? "60–650 ms buffer · Auto adjusts ADB Opus bitrate when needed. Rate changes briefly reconnect audio."
                 : "Buffer · " + selected.minMs + "–" + selected.maxMs + " ms");
     }
 
