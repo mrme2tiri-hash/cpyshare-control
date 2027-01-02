@@ -14,7 +14,9 @@ final class DirectKeys {
         input = LocalAdb.reader(stream, null);
     }
 
-    synchronized String request(int key) throws Exception {
+    String request(int key) throws Exception { return request(key, null); }
+
+    synchronized String request(int key, android.content.Context context) throws Exception {
         stream.write(new byte[]{(byte)key});
         StringBuilder text = new StringBuilder();
         while (text.length() < 32) {
@@ -22,6 +24,17 @@ final class DirectKeys {
             if (b < 0) break;
             if (b == '\n') {
                 String reply = text.toString();
+                if (key == 1 && context != null) {
+                    switch (reply) {
+                        case "wake": case "swipe": case "retry":
+                            AppLog.event(context, "Unlock · " + reply);
+                            text.setLength(0);
+                            continue;
+                        case "ready": case "unknown": case "blocked": case "timeout": case "unlocked":
+                            AppLog.event(context, "Unlock · prompt check · " + reply);
+                            return reply;
+                    }
+                }
                 if (reply.equals("locked") || reply.equals("unlocked") || reply.equals("ready") || reply.equals("ok"))
                     return reply;
                 text.setLength(0);

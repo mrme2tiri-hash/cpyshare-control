@@ -115,17 +115,60 @@ public final class KeySink {
         catch (ReflectiveOperationException ignored) { return android.view.Display.STATE_UNKNOWN; }
     }
 
-    private static boolean preparePrompt() throws Exception {
-        if (!locked()) return false;
+    // SystemUI calls the credential prompt the bouncer. OEMs may omit this field.
+    static Boolean promptLine(String line) {
+        String field = line.trim();
+        for (String name : new String[]{"mBouncerShowing", "mIsBouncerShowing",
+                "mBouncerFullyShown", "mPrimaryBouncerFullyShown", "mPrimaryBouncerIsOrWillBeShowing", "mBouncerIsOrWillBeShowing"}) {
+            if (field.equals(name + "=true")) return true;
+            if (field.equals(name + "=false")) return false;
+        }
+        return null;
+    }
+
+    private static Boolean promptVisible() {
+        Process process = null;
+        try {
+            process = new ProcessBuilder("/system/bin/dumpsys", "-t", "1", "activity", "service",
+                    "com.android.systemui/.SystemUIService", "KeyguardUpdateMonitor").start();
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(process.getInputStream()))) {
+                Boolean found = null;
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    Boolean value = promptLine(line);
+                    if (Boolean.TRUE.equals(value)) return true;
+                    if (value != null) found = value;
+                }
+                return found;
+            }
+        } catch (java.io.IOException | SecurityException unavailable) {
+            return null;
+        } finally {
+            if (process != null) process.destroy();
+        }
+    }
+
+    static String decision(boolean locked, Boolean visible, int attempts) {
+        if (!locked) return "unlocked";
+        if (Boolean.TRUE.equals(visible)) return "ready";
+        if (attempts == 0) return "swipe";
+        if (visible == null) return "unknown";
+        return attempts == 1 ? "retry" : "blocked";
+    }
+
+    private static String preparePrompt(boolean direct) throws Exception {
+        if (!locked()) return "unlocked";
         Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object manager = displays.getMethod("getInstance").invoke(null);
         Method read = displays.getMethod("getDisplayInfo", int.class);
         Object display = read.invoke(manager, 0);
         Boolean awake = interactive();
         if (Boolean.FALSE.equals(awake) || displayState(display) != android.view.Display.STATE_ON) {
-            if (!locked()) return false;
+            if (!locked()) return "unlocked";
             // Only toggle power when the device is still asleep. A second press
             // during a wake transition can put the screen back to sleep.
+            if (direct) System.out.println("wake");
             int key = Boolean.FALSE.equals(awake) && Boolean.FALSE.equals(interactive())
                     ? KeyEvent.KEYCODE_POWER : KeyEvent.KEYCODE_WAKEUP;
             long downTime = SystemClock.uptimeMillis();
@@ -135,19 +178,30 @@ public final class KeySink {
             long deadline = SystemClock.uptimeMillis() + 2500;
             do {
                 SystemClock.sleep(80);
-                if (!locked()) return false;
+                if (!locked()) return "unlocked";
                 display = read.invoke(manager, 0);
                 awake = interactive();
                 int state = displayState(display);
                 if (!Boolean.FALSE.equals(awake) && (state == android.view.Display.STATE_ON
                         || state == android.view.Display.STATE_UNKNOWN)) break;
-                if (SystemClock.uptimeMillis() >= deadline) throw new IllegalStateException("Wake timed out");
+                if (SystemClock.uptimeMillis() >= deadline) return "timeout";
             } while (true);
             // Allow the keyguard animation to finish before sending touch events.
-            SystemClock.sleep(450);
+            SystemClock.sleep(direct ? 750 : 450);
             display = read.invoke(manager, 0);
         }
-        if (!locked()) return false;
+        if (!locked()) return "unlocked";
+        if (!direct) return swipe(display, 0) ? "ready" : "unlocked";
+        for (int attempts = 0; ; attempts++) {
+            Boolean visible = promptVisible();
+            String next = decision(locked(), visible, attempts);
+            if (!next.equals("swipe") && !next.equals("retry")) return next;
+            System.out.println(next);
+            if (!swipe(read.invoke(manager, 0), attempts + 1)) return "unlocked";
+        }
+    }
+
+    private static boolean swipe(Object display, int attempt) throws Exception {
         int width = display.getClass().getField("logicalWidth").getInt(display);
         int height = display.getClass().getField("logicalHeight").getInt(display);
         if (width <= 0 || height <= 0) return false;
@@ -159,13 +213,13 @@ public final class KeySink {
             int action = !active ? MotionEvent.ACTION_CANCEL : step == 0 ? MotionEvent.ACTION_DOWN
                     : step == 16 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
             MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
-                    width * .5f, height * (.82f - step * .04f), 0);
+                    width * (attempt == 2 ? .24f : .5f), height * ((attempt == 0 ? .82f : .91f) - step * .04f), 0);
             event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
             try { dispatch(event); } finally { event.recycle(); }
             if (!active) return false;
             if (step < 16) SystemClock.sleep(15);
         }
-        SystemClock.sleep(350);
+        SystemClock.sleep(attempt == 0 ? 350 : 600);
         return locked();
     }
 
@@ -186,14 +240,15 @@ public final class KeySink {
         if (touchscreen) { touch(); return; }
         boolean active = !direct;
         if (!direct) {
-            if (!preparePrompt()) return;
+            if (!preparePrompt(false).equals("ready")) return;
             System.out.println("ready");
         }
         int key;
         while ((key = System.in.read()) >= 0) {
             if (direct && key == 1) {
-                active = locked() && preparePrompt();
-                System.out.println(active ? "ready" : "unlocked");
+                String result = preparePrompt(true);
+                active = result.equals("ready") || result.equals("unknown");
+                System.out.println(result);
                 continue;
             }
             if (!locked()) {

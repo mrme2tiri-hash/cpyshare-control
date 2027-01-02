@@ -64,11 +64,32 @@ final class ManualKeys {
             return true;
         });
         dialog.show();
+        prepare(pin, port, token, id);
+    }
+
+    private void prepare(String pin, int port, String token, String id) {
         sender.execute(() -> {
             try {
                 boolean watch;
                 if (direct != null) {
-                    if (!direct.request(1).equals("ready")) { owner.runOnUiThread(this::close); return; }
+                    String result = direct.request(1, owner);
+                    if (result.equals("unlocked")) { owner.runOnUiThread(this::close); return; }
+                    if (!result.equals("ready")) {
+                        owner.runOnUiThread(() -> {
+                            if (closed) return;
+                            if (result.equals("unknown")) {
+                                message.setText("Android could not confirm the prompt. Check the remote screen before typing.");
+                                button(row(), "Prompt visible · show keypad", v -> showPad(true));
+                            } else message.setText(result.equals("timeout") ? "The screen did not wake in time."
+                                    : "The lock screen is still showing.");
+                            button(row(), "Try again", v -> {
+                                pad.removeAllViews();
+                                message.setText("Checking lock screen…");
+                                prepare(pin, port, token, id);
+                            });
+                        });
+                        return;
+                    }
                     watch = true;
                 } else {
                     Socket socket = Link.socket(pin);
@@ -80,16 +101,18 @@ final class ManualKeys {
                     socket.setSoTimeout(6000);
                     watch = hello.optBoolean("monitor");
                 }
-                owner.runOnUiThread(() -> {
-                    if (closed) return;
-                    message.setText("Enter your PIN or password. Each key sends immediately.");
-                    monitor = watch;
-                    ready = true;
-                    if (monitor) poll();
-                    layout(0);
-                });
+                owner.runOnUiThread(() -> showPad(watch));
             } catch (Exception failed) { fail(); }
         });
+    }
+
+    private void showPad(boolean watch) {
+        if (closed) return;
+        message.setText("Enter your PIN or password. Each key sends immediately.");
+        monitor = watch;
+        ready = true;
+        if (monitor) poll();
+        layout(0);
     }
 
     private LinearLayout column() {
