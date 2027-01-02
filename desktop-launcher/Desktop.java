@@ -20,6 +20,30 @@ public final class Desktop extends Activity {
     private boolean attached;
     private int display;
     private EditText search;
+    private TextView heading;
+    private int presses;
+    private boolean moving;
+
+    // Android can move the existing setup activity instead of calling onCreate again.
+    private boolean displayChanged() {
+        if (!moving && getWindowManager().getDefaultDisplay().getDisplayId() != display) {
+            moving = true;
+            recreate();
+        }
+        return moving;
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        displayChanged();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (heading != null && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            heading.setText("Display " + display + "  ·  Presses " + (++presses));
+        }
+        return super.dispatchTouchEvent(event);
+    }
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private TextView text(String title, int size) {
@@ -58,7 +82,8 @@ public final class Desktop extends Activity {
             return i;
         });
         setContentView(root);
-        root.addView(text("cpyshare Desktop",23));
+        heading = text("cpyshare Desktop  ·  Display " + display, 20);
+        root.addView(heading);
         if (display == Display.DEFAULT_DISPLAY) {
             root.addView(text("On Linux, open Desktop → Android desktop. This launcher runs on that separate display. To keep the taskbar above apps, allow Display over other apps for cpyshare Desktop.",16));
             root.addView(button("Open taskbar permissions",this::permission));
@@ -145,7 +170,7 @@ public final class Desktop extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
-        if(bar==null)return;
+        if(displayChanged() || bar==null)return;
         apps.clear();
         apps.addAll(getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0));
         apps.removeIf(r->getPackageName().equals(r.activityInfo.packageName));
