@@ -91,7 +91,7 @@ fn valid_package(s: &str) -> bool {
         })
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct App {
     name: String,
     package: String,
@@ -195,9 +195,17 @@ fn health(target: Target) -> Result<String> {
     ))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layout {
+    Portrait,
+    Landscape,
+    Adaptive,
+    Main,
+}
+
 #[derive(Clone)]
 enum Mode {
-    App(String, String),
+    App(String, App, Layout),
     Desktop(bool),
     IDroid {
         display: String,
@@ -272,17 +280,30 @@ fn args(serial: &str, mode: &Mode, help: &str) -> Result<Vec<String>> {
             if !help.contains("--new-display") || !help.contains("--start-app") {
                 return Err("App windows and virtual displays require scrcpy 3 or newer.".into());
             }
-            if help.contains("--flex-display") {
+            if matches!(mode, Mode::Desktop(_) | Mode::App(_, _, Layout::Adaptive))
+                && help.contains("--flex-display")
+            {
                 args.push("--flex-display".into());
             }
             match mode {
-                Mode::App(source, pkg) => {
+                Mode::App(source, app, layout) => {
+                    let pkg = &app.package;
                     if source != serial || !valid_package(pkg) {
                         return Err("Device changed. Reload apps before opening.".into());
                     }
-                    args.push("--new-display=600x900/240".into());
+                    match layout {
+                        Layout::Portrait | Layout::Adaptive => {
+                            args.push("--new-display=600x900/240".into())
+                        }
+                        Layout::Landscape => args.push("--new-display=1280x800/200".into()),
+                        Layout::Main => args.push("--window-height=640".into()),
+                    }
                     args.push(format!("--start-app={pkg}"));
-                    pkg.as_str()
+                    if app.name.is_empty() {
+                        pkg.as_str()
+                    } else {
+                        app.name.as_str()
+                    }
                 }
                 _ => {
                     args.push("--new-display=1280x800/160".into());
@@ -352,6 +373,14 @@ fn track(window: Window) {
     })
 }
 fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) {
+    let identity = if let Mode::App(_, app, layout) = &mode {
+        Some((
+            format!("local.cpyshare.{}", app.package),
+            format!("{} · {layout:?}", app.name),
+        ))
+    } else {
+        None
+    };
     let epoch = EPOCH.with(Cell::get);
     let other = target.clone();
     status.set_text("Checking the connection…");
@@ -372,7 +401,9 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
             let help = output(cmd, 4)?;
             let fallback = matches!(
                 mode,
-                Mode::App(..) | Mode::Desktop(_) | Mode::IDroid { adaptive: true, .. }
+                Mode::App(_, _, Layout::Adaptive)
+                    | Mode::Desktop(_)
+                    | Mode::IDroid { adaptive: true, .. }
             ) && !help.contains("--flex-display");
             Ok((args(&serial, &mode, &help)?, fallback))
         })
@@ -388,6 +419,9 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
             .unwrap_or_else(|_| Err("Could not check scrcpy.".into()))
             .and_then(|(args, fallback)| {
                 let mut command = Command::new(scrcpy());
+                if let Some((id, _)) = &identity {
+                    command.env("SDL_APP_ID", id).env("SDL_APP_NAME", id);
+                }
                 crate::fullscreen::prefer_decorated_backend(&mut command);
                 command
                     .args(args)
@@ -403,6 +437,10 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
                     child,
                     status,
                 });
+                if !fallback && let Some((_, summary)) = identity {
+                    label.set_text(&format!("Launched {summary}"));
+                    return;
+                }
                 label.set_text(if fallback {
                     "Starting at a fixed resolution. Live resizing requires scrcpy 5."
                 } else {
@@ -430,9 +468,19 @@ fn action(name: &str) -> gtk::Button {
     crate::appearance::session_action(&button, false);
     button
 }
-fn monitor(target: Target) -> gtk::Box {
+fn monitor(target: Target, status: &gtk::Label) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let history = Rc::new(RefCell::new(std::collections::VecDeque::<String>::new()));
+    let events = history.clone();
+    status.connect_label_notify(move |msg| {
+        if let Ok(now) = glib::DateTime::now_local().and_then(|d| d.format("%F %T %z")) {
+            let mut log = events.borrow_mut();
+            if log.len() >= 120 {
+                log.pop_front();
+            }
+            log.push_back(format!("{now}  {}", msg.text()));
+        }
+    });
     let save = gtk::Button::from_icon_name("document-save-symbolic");
     save.set_tooltip_text(Some("Save recent connection checks as text"));
     let data = history.clone();
@@ -489,6 +537,31 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
     open.set_sensitive(false);
     page.append(&load);
     page.append(&picker);
+    let layout = gtk::DropDown::from_strings(&[
+        "Portrait · Fixed display",
+        "Landscape · Fixed display",
+        "Adaptive · Follow window",
+        "Compatibility · Use device screen",
+    ]);
+    page.append(&layout);
+    let hint =
+        label("Drag the window edges to scale the app. Try Compatibility if it opens blank.");
+    hint.add_css_class("caption");
+    page.append(&hint);
+    let launch_button = open.clone();
+    layout.connect_selected_notify(move |choice| {
+        let main = choice.selected() == 3;
+        hint.set_text(match choice.selected() {
+            3 => "Opens the app on the physical device and mirrors its entire screen.",
+            2 => "Android resizes with the window. Choose a fixed display if rotation repeats.",
+            _ => "Drag the window edges to scale the app. Try Compatibility if it opens blank.",
+        });
+        launch_button.set_label(if main {
+            "Open and mirror device screen"
+        } else {
+            "Open in a new window"
+        });
+    });
     page.append(&open);
     let catalog = Rc::new(RefCell::new(None::<(String, Vec<App>)>));
     let data = catalog.clone();
@@ -542,7 +615,16 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
         {
             start(
                 target.clone(),
-                Mode::App(s.clone(), app.package.clone()),
+                Mode::App(
+                    s.clone(),
+                    app.clone(),
+                    match layout.selected() {
+                        1 => Layout::Landscape,
+                        2 => Layout::Adaptive,
+                        3 => Layout::Main,
+                        _ => Layout::Portrait,
+                    },
+                ),
                 &status,
                 b,
             )
@@ -660,8 +742,8 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
 pub fn panel(target: Target) -> gtk::Box {
     let card = column();
     card.add_css_class("cp-panel");
-    card.append(&monitor(target.clone()));
     let status = label("Audio stays separate unless you enable iDroid audio forwarding.");
+    card.append(&monitor(target.clone(), &status));
     status.add_css_class("caption");
     let stack = gtk::Stack::new();
     stack.set_vhomogeneous(false);
@@ -965,7 +1047,29 @@ mod tests {
             serials("List of devices attached\na device\nb unauthorized\nc offline\n"),
             ["a"]
         );
-        let mode = Mode::App("a".into(), "com.example.app".into());
+        let app = App {
+            name: "Example".into(),
+            package: "com.example.app".into(),
+        };
+        for layout in [
+            Layout::Main,
+            Layout::Portrait,
+            Layout::Landscape,
+            Layout::Adaptive,
+        ] {
+            let parts = args("a", &Mode::App("a".into(), app.clone(), layout), HELP).unwrap();
+            assert!(parts.contains(&"--window-title=cpyshare · Example".into()));
+            assert!(!parts.contains(&"--fullscreen".into()));
+            assert_eq!(
+                parts.contains(&"--flex-display".into()),
+                layout == Layout::Adaptive
+            );
+            assert_eq!(
+                parts.iter().any(|a| a.starts_with("--new-display")),
+                layout != Layout::Main
+            );
+        }
+        let mode = Mode::App("a".into(), app, Layout::Adaptive);
         assert!(args("b", &mode, HELP).is_err());
         assert!(args("a", &mode, "").is_err());
         for mode in [mode, Mode::Desktop(true), Mode::Mirror] {

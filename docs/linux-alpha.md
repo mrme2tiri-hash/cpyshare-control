@@ -15,10 +15,10 @@ Adaptive opens in a regular window at 75% of the monitor dimensions by default. 
 
 ## Other Android windows
 
-- **Apps** loads launchable apps on demand. Search by name or package. An app can reuse its existing task or disallow secondary displays. Save work before closing virtual windows, since Android can destroy their contents.
+- **Apps** loads launchable apps on demand. Search by name or package. Portrait and Landscape scale a fixed display to avoid repeated app layout changes. Adaptive resizes the Android display. Compatibility opens the app on the device and mirrors the entire physical screen. An app can reuse its existing task or disallow secondary displays. Save work before closing virtual windows, since Android can destroy their contents.
 - **Desktop** creates an independent virtual display. If Android does not supply a launcher, try starting with Settings.
 - **Floating** requests a small always-on-top mirror. Some Wayland compositors require you to pin it from the window menu. Drag the separate navigation strip by its handle. It controls the device’s main screen.
-- The save icon exports the last 120 connection checks for the current panel. ADB response time includes shell startup. Device Wi-Fi strength and link speed describe the Android radio even when the mirror uses USB. Some devices withhold those metrics.
+- The save icon exports the last 120 connection checks and window events for the current panel. ADB response time includes shell startup. Device Wi-Fi strength and link speed describe the Android radio even when the mirror uses USB. Some devices withhold those metrics.
 - Closing the Alpha launcher closes its extra windows and relay. The launcher shares the local ADB server and authorizations with other ADB clients. It does not install a service or change stable profiles.
 
 ## Share a RustDesk session to Android
