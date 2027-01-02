@@ -9,6 +9,7 @@ import android.widget.*;
 
 /** Keep native dialog semantics, including secure windows and list navigation. */
 final class AppDialog extends AlertDialog.Builder {
+    static final Object PRIMARY = new Object();
     private final Activity owner;
     private final boolean dark;
     private final Palette colors;
@@ -137,7 +138,7 @@ final class AppDialog extends AlertDialog.Builder {
             ((CompoundButton)view).setButtonTintList(ColorStateList.valueOf(accent));
             text.setMinHeight(dp(view, 48));
         } else if (view instanceof Button || view instanceof EditText) {
-            boolean primary = view.getId() == android.R.id.button1;
+            boolean primary = view.getId() == android.R.id.button1 || view.getTag() == PRIMARY;
             boolean secondary = view.getId() == android.R.id.button2 || view.getId() == android.R.id.button3;
             Palette.Action action = view instanceof Button ? Palette.action(text.getText(), primary) : null;
             int color = action != null ? action.ink(dark) : primary ? colors.onAccent : secondary ? accent : ink;
@@ -151,7 +152,7 @@ final class AppDialog extends AlertDialog.Builder {
             text.setBackground(new RippleDrawable(ColorStateList.valueOf(accent == Color.WHITE ? 0x33ffffff : 0x3386beff),
                     surface(view, action != null ? action.surface(dark) : primary ? accent : secondary ? Color.TRANSPARENT : fill, view instanceof Button ? 24 : 12), null));
             text.setPadding(dp(view, 12), dp(view, 8), dp(view, 12), dp(view, 8));
-            if (!primary && !secondary && view.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            if (view.getId() != android.R.id.button1 && !secondary && view.getLayoutParams() instanceof LinearLayout.LayoutParams) {
                 LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)view.getLayoutParams();
                 lp.topMargin = dp(view, 6);
                 view.setLayoutParams(lp);

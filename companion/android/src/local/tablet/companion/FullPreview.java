@@ -28,26 +28,37 @@ final class FullPreview extends Dialog {
     private int width, height;
     private boolean touching;
     private VideoDock dock;
-    private final LinearLayout bar;
+    private final PreviewBar bar;
     private final Runnable hide;
     private Runnable exit;
     private DirectKeys channel;
     private ManualKeys keypad;
     private android.app.AlertDialog warning;
-    private boolean background, manuallyHidden;
+    private boolean background;
+    private LinearLayout compact;
     private Button toolbarToggle;
 
     private void updateToggle() {
         if (toolbarToggle == null) return;
-        boolean visible = bar.getVisibility() == View.VISIBLE;
-        toolbarToggle.setVisibility(background ? View.GONE : View.VISIBLE);
-        toolbarToggle.setContentDescription(visible ? "Hide controls" : "Show controls");
-        toolbarToggle.setRotation(visible ? 0f : 180f);
-        toolbarToggle.setAlpha(visible ? .92f : .65f);
+        boolean show = !background && bar.getVisibility() != View.VISIBLE;
+        compact.setVisibility(show ? View.VISIBLE : View.GONE);
+        toolbarToggle.setVisibility(compact.getVisibility());
+    }
+
+    private Button quietNav(Activity owner, String name) {
+        Button b = nav(owner, name, new Palette(owner, true));
+        b.setAlpha(.28f);
+        b.setOnClickListener(v -> send(name));
+        return b;
     }
 
     private void addToggle(Activity owner, FrameLayout root) {
         int size = Math.round(48 * owner.getResources().getDisplayMetrics().density);
+        int gap = Math.round(6 * owner.getResources().getDisplayMetrics().density);
+        compact = new LinearLayout(owner);
+        compact.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        boolean interactive = direct == null || !direct.viewOnly();
+        if (interactive) compact.addView(quietNav(owner, "Back"), size, size);
         toolbarToggle = new Button(owner) {
             private final android.graphics.Paint pen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(android.graphics.Canvas canvas) {
@@ -67,27 +78,15 @@ final class FullPreview extends Dialog {
         };
         toolbarToggle.setBackground(null);
         toolbarToggle.setStateListAnimator(null);
-        toolbarToggle.setOnClickListener(v -> {
-            manuallyHidden = bar.getVisibility() == View.VISIBLE;
-            bar.removeCallbacks(hide);
-            if (manuallyHidden) hide.run();
-            else reveal();
-        });
-        // Leave the opposite corner accessible even on an edge-to-edge mirror.
-        toolbarToggle.setOnLongClickListener(v -> {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)v.getLayoutParams();
-            lp.gravity = Gravity.TOP | ((lp.gravity & Gravity.RIGHT) == Gravity.RIGHT ? Gravity.LEFT : Gravity.RIGHT);
-            v.setLayoutParams(lp);
-            return true;
-        });
-        root.addView(toolbarToggle, new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.RIGHT));
-        toolbarToggle.setOnApplyWindowInsetsListener((view, insets) -> {
-            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams)toolbarToggle.getLayoutParams();
-            lp.setMargins(insets.getStableInsetLeft(), insets.getStableInsetTop(),
-                    insets.getStableInsetRight(), 0);
-            toolbarToggle.setLayoutParams(lp);
-            return insets;
-        });
+        toolbarToggle.setRotation(180f);
+        toolbarToggle.setAlpha(.65f);
+        toolbarToggle.setContentDescription("Show controls");
+        toolbarToggle.setOnClickListener(v -> reveal());
+        LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(size, size);
+        slot.setMargins(gap, 0, gap, 0);
+        compact.addView(toolbarToggle, slot);
+        if (interactive) compact.addView(quietNav(owner, "Home"), size, size);
+        root.addView(compact, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         updateToggle();
     }
     private SurfaceTexture retained;
@@ -273,7 +272,7 @@ final class FullPreview extends Dialog {
             status.setGravity(Gravity.CENTER);
             root.addView(status, -1, -1);
         }
-        bar = new LinearLayout(owner);
+        bar = new PreviewBar(owner);
         bar.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         hide = () -> {
             bar.setVisibility(View.GONE);
@@ -284,8 +283,7 @@ final class FullPreview extends Dialog {
             }
         };
         Palette colors = new Palette(owner, Palette.dark(owner));
-        int dp = Math.max(1, Math.round(owner.getResources().getDisplayMetrics().density));
-        bar.setPadding(4*dp,4*dp,4*dp,4*dp);
+        float density = owner.getResources().getDisplayMetrics().density;
         for (String name : new String[]{"Exit","PiP","Unlock","Power","Back","Home","Recents"}) {
             if (direct != null && direct.viewOnly() && !name.equals("PiP") && !name.equals("Exit")) continue;
             if (name.equals("PiP") && (direct == null || !((VideoActivity)owner).supportsPip())) continue;
@@ -316,37 +314,37 @@ final class FullPreview extends Dialog {
                 else if (name.equals("Unlock")) unlock(owner);
                 else { send(name); reveal(); }
             });
-            float weight = name.equals("Unlock") ? 1.5f : name.equals("Exit") ? 1.15f : 1f;
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,48*dp,weight);
-            lp.setMargins(3*dp,0,3*dp,0);
-            bar.addView(button, lp);
+            bar.add(name, button);
         }
-        root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        LinearLayout tray = new LinearLayout(owner);
+        tray.setOrientation(LinearLayout.VERTICAL);
+        tray.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        root.addView(tray, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        tray.addView(bar, -1, -2);
         if (!tv) addToggle(owner, root);
+        int pad = Math.round((tv ? 24 : 6) * density);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (compact != null) compact.setPadding(insets.getStableInsetLeft(), 0,
+                    insets.getStableInsetRight(), pad + insets.getStableInsetBottom());
+            tray.setPadding(insets.getStableInsetLeft(), insets.getSystemWindowInsetTop(),
+                    insets.getStableInsetRight(), insets.getStableInsetBottom());
+            return insets;
+        });
         if (direct == null) {
             setContentView(root);
             getWindow().getDecorView().setSystemUiVisibility(5894);
         } else {
             exit = done;
             if (tv) {
-                int inset = Math.round(24 * owner.getResources().getDisplayMetrics().density);
-                ((FrameLayout.LayoutParams)bar.getLayoutParams()).setMargins(inset,0,inset,inset);
+                bar.setPadding(pad, pad, pad, pad);
                 bar.setVisibility(View.GONE);
             }
             dock = new VideoDock(owner, direct, this::reveal);
-            FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(-2, -2, 1);
+            placement.setMargins(pad, 0, pad, 0);
             dock.setVisibility(bar.getVisibility());
-            root.addView(dock, placement);
+            tray.addView(dock, 0, placement);
             owner.setContentView(root);
-            root.setOnApplyWindowInsetsListener((view, insets) -> {
-                int pad = tv ? Math.round(24 * owner.getResources().getDisplayMetrics().density) : 6*dp;
-                placement.setMargins(insets.getSystemWindowInsetLeft() + pad, insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight() + pad, insets.getSystemWindowInsetBottom() + 56*dp + pad);
-                dock.setLayoutParams(placement);
-                bar.setPadding(4*dp + insets.getSystemWindowInsetLeft(),4*dp,
-                        4*dp + insets.getSystemWindowInsetRight(),4*dp + insets.getSystemWindowInsetBottom());
-                return insets;
-            });
         }
         video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> resize(width, height));
         video.setOnTouchListener((v,e) -> floating == null && direct != null && !tv && ((VideoActivity)owner).supportsPip()
@@ -490,7 +488,7 @@ final class FullPreview extends Dialog {
     }
 
     private void reveal() {
-        if (closed || background || manuallyHidden || (tv && !controls)) return;
+        if (closed || background || (tv && !controls)) return;
         if (dock != null) {
             dock.updateRotation();
             dock.setVisibility(View.VISIBLE);

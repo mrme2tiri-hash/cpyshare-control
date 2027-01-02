@@ -57,40 +57,134 @@ public class LaunchTest {
             assertNull(shadow.getNextStartedActivity());
         }
     }
-    @Test public void floatingToggleStaysLocalAndRespectsPip() throws Exception {
+    @Test public void bottomControlsOnlyRevealOnArrowAndStayOutOfPip() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
                 .putExtra("tvAddress", "127.0.0.1");
         try (var controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
-            var field = VideoActivity.class.getDeclaredField("preview");
-            field.setAccessible(true);
-            FullPreview preview = (FullPreview)field.get(controller.get());
-            field = FullPreview.class.getDeclaredField("toolbarToggle");
-            field.setAccessible(true);
-            View toggle = (View)field.get(preview);
-            field = FullPreview.class.getDeclaredField("bar");
-            field.setAccessible(true);
-            View bar = (View)field.get(preview);
+            FullPreview preview = (FullPreview)member(controller.get(), "preview");
+            var ready = FullPreview.class.getDeclaredField("ready");
+            ready.setAccessible(true);
+            ready.setBoolean(preview, true);
+            var events = (java.util.Queue<?>)member(preview, "events");
+            View toggle = (View)member(preview, "toolbarToggle");
+            View bar = (View)member(preview, "bar");
+            var compact = (android.view.ViewGroup)member(preview, "compact");
+            var lp = (android.widget.FrameLayout.LayoutParams)compact.getLayoutParams();
+            assertEquals(android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL, lp.gravity);
             preview.background(false);
-            toggle.performClick();
-            assertEquals(View.GONE, bar.getVisibility());
-            assertEquals("Show controls", toggle.getContentDescription());
-            preview.background(true);
-            assertEquals(View.GONE, toggle.getVisibility());
-            preview.background(false);
-            assertEquals(View.VISIBLE, toggle.getVisibility());
-            assertEquals(View.GONE, bar.getVisibility());
-            var lp = (android.widget.FrameLayout.LayoutParams)toggle.getLayoutParams();
-            int corner = lp.gravity;
-            toggle.performLongClick();
-            assertNotEquals(corner, lp.gravity);
-            toggle.performClick();
-            assertEquals(View.VISIBLE, bar.getVisibility());
-            assertEquals("Hide controls", toggle.getContentDescription());
+            assertEquals(View.GONE, compact.getVisibility());
             ShadowLooper.idleMainLooper(3600, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertEquals(View.GONE, bar.getVisibility());
-            field = FullPreview.class.getDeclaredField("events");
-            field.setAccessible(true);
-            assertTrue(((java.util.Queue<?>)field.get(preview)).isEmpty());
+            assertEquals(View.VISIBLE, compact.getVisibility());
+            assertSame(toggle, compact.getChildAt(1));
+            assertEquals("Show controls", toggle.getContentDescription());
+            for (int i : new int[]{0, 2}) {
+                View key = compact.getChildAt(i);
+                assertTrue(key.getAlpha() < .35f);
+                key.performClick();
+                assertEquals(i == 0 ? "Back" : "Home", events.remove());
+                assertEquals(View.GONE, bar.getVisibility());
+            }
+            toggle.performClick();
+            assertEquals(View.VISIBLE, bar.getVisibility());
+            assertEquals(View.GONE, compact.getVisibility());
+            preview.background(true);
+            assertEquals(View.GONE, compact.getVisibility());
+            assertEquals(View.GONE, bar.getVisibility());
+            assertTrue(events.isEmpty());
+        }
+    }
+
+    @Test public void previewBarKeepsTargetsAndGapsWhenLocked() {
+        var config = new android.content.res.Configuration();
+        config.fontScale = 1.5f;
+        Context c = RuntimeEnvironment.getApplication().createConfigurationContext(config);
+        float density = c.getResources().getDisplayMetrics().density;
+        int target = Math.round(48 * density), gap = Math.round(6 * density);
+        PreviewBar bar = new PreviewBar(c);
+        for (String action : new String[]{"Exit", "PiP", "Unlock", "Power", "Back", "Home", "Recents"})
+            bar.add(action, new android.widget.Button(c));
+        for (int width : new int[]{320, 360, 440, 640}) {
+            int pixels = Math.round(width * density);
+            bar.measure(View.MeasureSpec.makeMeasureSpec(pixels, View.MeasureSpec.EXACTLY), 0);
+            bar.layout(0, 0, pixels, bar.getMeasuredHeight());
+            assertTrue(bar.getChildAt(2).getWidth() >= 2 * target);
+            assertEquals(width < 440, bar.getChildAt(2).getTop() < bar.getChildAt(0).getTop());
+            for (int i = 0; i < bar.getChildCount(); i++) {
+                View v = bar.getChildAt(i);
+                assertTrue(v.getWidth() >= target && v.getHeight() >= target);
+                assertTrue(v.getRight() <= pixels && v.getBottom() <= bar.getHeight());
+                for (int j = 0; j < i; j++) {
+                    View other = bar.getChildAt(j);
+                    assertTrue(v.getLeft() >= other.getRight() + gap || v.getTop() >= other.getBottom() + gap
+                            || other.getTop() >= v.getBottom() + gap);
+                }
+            }
+        }
+    }
+
+    @Test public void previewTrayRespectsGestureInsetsAndShortLandscapeWindows() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (var controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            FullPreview preview = (FullPreview)member(controller.get(), "preview");
+            ((DirectVideo)member(preview, "direct")).lockChanged.accept(new DirectKeys(null));
+            VideoDock dock = (VideoDock)member(preview, "dock");
+            View bar = (View)member(preview, "bar");
+            View tray = (View)bar.getParent();
+            View root = (View)tray.getParent();
+            View compact = (View)member(preview, "compact");
+            float density = root.getResources().getDisplayMetrics().density;
+            int inset = Math.round(24 * density);
+            root.dispatchApplyWindowInsets(new android.view.WindowInsets.Builder()
+                    .setStableInsets(android.graphics.Insets.of(0,0,0,inset)).build());
+            assertTrue(compact.getPaddingBottom() >= inset);
+            dock.expand(true);
+            for (int w : new int[]{320, 640}) {
+                int width = Math.round(w * density), height = Math.round((960 - w) * density);
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                root.layout(0,0,width,height);
+                assertTrue(dock.getHeight() >= Math.round(48 * density));
+                assertTrue(dock.getBottom() <= bar.getTop());
+                assertTrue(tray.getTop() + bar.getBottom() <= height - inset);
+                assertTrue(bar.getHeight() >= Math.round(48 * density));
+            }
+        }
+    }
+
+    @Test public void diagnosticsExpandOnlyTheRequestedSource() throws Exception {
+        try (var screen = Robolectric.buildActivity(DirectAudioActivity.class).setup()) {
+            var a = screen.get();
+            DirectAudioService.active = DirectAudioService.receiving = true;
+            DirectAudioService.occupied = DirectAudioService.ready = 3;
+            for (int i = 0; i < 2; i++) {
+                var mix = new DirectAudioService.Mix();
+                mix.name = i == 0 ? "Living room · 192.168.1.1" : "Tablet";
+                mix.health = "Steady · 145 ms local delay";
+                mix.counters = "Underruns " + i;
+                DirectAudioService.mixes[i] = mix;
+            }
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            View root = a.findViewById(android.R.id.content);
+            find(root, "Show diagnostics").performClick();
+            TextView[] details = (TextView[])member(a, "counters");
+            assertEquals(View.GONE, details[0].getVisibility());
+            find(root, "1 · Living room · Steady · 145 ms local delay  ▾").performClick();
+            assertEquals("Underruns 0", details[0].getText().toString());
+            assertTrue(details[0].isShown());
+            assertFalse(details[1].isShown());
+            assertTrue(find(root, "Stop both").isShown());
+            assertFalse(((TextView)member(a, "status")).getText().toString().contains("Underruns"));
+            DirectAudioService.ready = 2;
+            ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertFalse(details[0].isShown());
+            find(root, "Hide diagnostics").performClick();
+            assertFalse(((View)member(a, "networkInfo")).isShown());
+        } finally {
+            DirectAudioService.active = DirectAudioService.receiving = false;
+            DirectAudioService.occupied = DirectAudioService.ready = 0;
+            DirectAudioService.mixes[0] = DirectAudioService.mixes[1] = null;
         }
     }
 
@@ -369,6 +463,16 @@ public class LaunchTest {
             assertFalse(window.acceptsTouch());
             ((View)member(window, "bubble")).performClick();
             assertFalse(window.acceptsTouch());
+            assertEquals(0, ((TextView)member(window, "resize")).length());
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,5,0,125f,125f,0));
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,6,1,125f,125f,0));
+            assertTrue(events.isEmpty());
+            ((View)member(window, "input")).performClick();
+            assertEquals("Touch on", ((TextView)member(window, "resize")).getText().toString());
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,7,0,125f,125f,0));
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,8,1,125f,125f,0));
+            assertEquals("0 1000 500 0 2500 5000", events.remove());
+            assertEquals("1 1000 500 0 2500 5000", events.remove());
             viewer.fullscreen();
             assertSame(original, surface.getParent());
             assertFalse(viewer.floating());

@@ -174,6 +174,9 @@ public class UnifiedTest {
         try {
             for (int i = 0; i < 2; i++) {
                 slots[i] = new DirectAudioService.Peer(i, true, false);
+                slots[i].mix = new DirectAudioService.Mix();
+                slots[i].mix.health = "Steady · 125 ms local delay";
+                slots[i].mix.counters = "Underruns 0";
                 slots[i].opus = true;
                 slots[i].retry = new Intent();
                 slots[i].opusBitrate = LocalAdb.opusBitrate(i == 1);
@@ -184,6 +187,9 @@ public class UnifiedTest {
             slots[1].connected = true;
             adjust.invoke(service);
             assertTrue(slots[0].closed);
+            assertEquals("Buffering…", slots[0].mix.health);
+            assertEquals("", slots[0].mix.counters);
+            assertEquals("Underruns 0", slots[1].mix.counters);
             assertFalse(slots[1].closed);
             adjust.invoke(service);
             assertFalse(slots[1].closed);
@@ -223,6 +229,53 @@ public class UnifiedTest {
         assertEquals(0xff0e1621, new Palette(c, true).page);
         assertEquals(0xff9ecbff, new Palette(c, true).accent);
         assertEquals(0xff135ea8, new Palette(c, false).accent);
+    }
+
+    @Test public void addressSuggestionDoesNotMoveOrReplaceManualInput() throws Exception {
+        try (var screen = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = screen.get();
+            ConnectivityManager manager = activity.getSystemService(ConnectivityManager.class);
+            ShadowConnectivityManager cm = Shadows.shadowOf(manager);
+            Network network = manager.getActiveNetwork();
+            NetworkCapabilities caps = ShadowNetworkCapabilities.newInstance();
+            Shadows.shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET);
+            Shadows.shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+            cm.setNetworkCapabilities(network, caps);
+            LinkProperties links = new LinkProperties();
+            links.setLinkAddresses(java.util.Collections.singletonList(LinkAddress.class
+                    .getConstructor(java.net.InetAddress.class, int.class)
+                    .newInstance(java.net.InetAddress.getByName("192.168.8.2"), 24)));
+            cm.setLinkProperties(network, links);
+            new AdbSetup(activity, "", intent -> {});
+            var dialog = ShadowAlertDialog.getLatestAlertDialog();
+            View root = dialog.getWindow().getDecorView();
+            View chip = find(root, "Use 192.168.8.");
+            assertNotNull(chip);
+            LinearLayout header = (LinearLayout)chip.getParent();
+            LinearLayout form = (LinearLayout)header.getParent();
+            EditText host = (EditText)form.getChildAt(form.indexOfChild(header) + 1);
+            assertEquals("", host.getText().toString());
+            int width = Math.round(280 * activity.getResources().getDisplayMetrics().density);
+            int spec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY);
+            form.measure(spec, 0);
+            form.layout(0, 0, width, form.getMeasuredHeight());
+            int top = host.getTop();
+            host.setText("10.4.3.2");
+            assertEquals(View.INVISIBLE, chip.getVisibility());
+            chip.performClick();
+            assertEquals("10.4.3.2", host.getText().toString());
+            form.measure(spec, 0);
+            form.layout(0, 0, width, form.getMeasuredHeight());
+            assertEquals(top, host.getTop());
+            host.setText("");
+            chip.performClick();
+            assertEquals("192.168.8.", host.getText().toString());
+            assertEquals(host.length(), host.getSelectionStart());
+            View pair = find(root, "Pair with code"), qr = find(root, "Pair with QR code");
+            assertSame(pair.getParent(), qr.getParent());
+            assertTrue(qr.getLeft() > pair.getRight());
+            dialog.dismiss();
+        }
     }
 
     @Test public void inviteUsesWifiBehindVpn() throws Exception {

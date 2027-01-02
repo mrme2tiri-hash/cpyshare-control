@@ -66,7 +66,7 @@ final class VideoDock extends LinearLayout {
         stats.setTextSize(13);
         stats.setTextColor(c.ink);
         stats.setPadding(dp(4), dp(6), 0, 0);
-        settings.addView(stats);
+
         if (((VideoActivity)owner).supportsFloating()) {
             Button floating = FullPreview.nav(owner, "Floating window", c);
             floating.setOnClickListener(v -> {
@@ -106,6 +106,7 @@ final class VideoDock extends LinearLayout {
             settings.addView(actions);
             updateRotation();
         }
+        settings.addView(stats);
         LayoutParams lp = new LayoutParams(-1, -2, 1);
         lp.bottomMargin = dp(6);
         addView(panel, lp);
@@ -153,7 +154,8 @@ final class VideoDock extends LinearLayout {
         if (session == null || stream.viewOnly()) return;
         session.request(reset, ok -> post(() -> {
             updateRotation();
-            if (ok && !reset && session == stream.rotation && turn.isShown()) {
+            if (ok && !reset && session == stream.rotation && turn.isShown()
+                    && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 turn.animate().cancel();
                 turn.setRotation(-90f);
                 turn.animate().rotation(0f).setDuration(220)
@@ -169,7 +171,7 @@ final class VideoDock extends LinearLayout {
 
     @Override protected void onMeasure(int width, int height) {
         int w = Math.min(dp(392), MeasureSpec.getSize(width));
-        int h = Math.min(dp(290), MeasureSpec.getSize(height));
+        int h = Math.min(dp(380), MeasureSpec.getSize(height));
         super.onMeasure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(h, MeasureSpec.AT_MOST));
     }

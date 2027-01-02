@@ -15,6 +15,8 @@ final class FloatingPreview {
     private final LinearLayout body;
     private final Button bubble, input;
     private final TextView message;
+    private final Button resize;
+    private final Runnable clearFeedback = () -> showFeedback("");
     private final float density;
     private boolean minimized, enabled, added;
     private int requestedWidth, videoWidth, videoHeight;
@@ -40,13 +42,19 @@ final class FloatingPreview {
         body.setOrientation(LinearLayout.VERTICAL);
         frame.addView(body, -1, -1);
         LinearLayout tools = new LinearLayout(context);
-        body.addView(tools, -1, dp(44));
+        body.addView(tools, -1, dp(48));
         Button grip = icon("Move window", 0);
         drag(grip, false);
         tools.addView(grip, slot());
+        resize = icon("Drag to resize", 5);
         input = icon("Enable remote touch", 1);
         if (!viewOnly) {
-            input.setOnClickListener(v -> setInput(!enabled));
+            input.setOnClickListener(v -> {
+                setInput(!enabled);
+                showFeedback(enabled ? "Touch on" : "Touch off");
+                resize.removeCallbacks(clearFeedback);
+                resize.postDelayed(clearFeedback, 1400);
+            });
             tools.addView(input, slot());
         }
         Button minimize = icon("Minimize to bubble", 2);
@@ -58,9 +66,8 @@ final class FloatingPreview {
         Button close = icon("Stop video", 4);
         close.setOnClickListener(v -> preview.dismiss());
         tools.addView(close, slot());
-        Button resize = icon("Drag to resize", 5);
         drag(resize, true);
-        body.addView(resize, -1, dp(26));
+        body.addView(resize, -1, dp(48));
         message = new TextView(context);
         message.setTextColor(Color.WHITE);
         message.setGravity(Gravity.CENTER);
@@ -95,13 +102,21 @@ final class FloatingPreview {
     void close() {
         if (!added) return;
         added = false;
+        resize.removeCallbacks(clearFeedback);
         try { manager.removeViewImmediate(frame); }
         catch (IllegalArgumentException alreadyRemoved) { /* Overlay permission revoked. */ }
     }
 
     boolean acceptsTouch() { return enabled && !minimized && added; }
 
+    private void showFeedback(String label) {
+        resize.setText(label);
+        resize.invalidate();
+    }
+
     private void setInput(boolean on) {
+        resize.removeCallbacks(clearFeedback);
+        showFeedback("");
         if (!on) preview.cancelTouch();
         enabled = on;
         input.setSelected(on);
@@ -143,9 +158,9 @@ final class FloatingPreview {
             maxW = m.getBounds().width() - safe.left - safe.right;
             maxH = m.getBounds().height() - safe.top - safe.bottom;
         }
-        int chrome = dp(44) + dp(26);
+        int chrome = dp(48) + dp(48);
         int fit = Math.round((maxH - chrome) * (float)videoWidth / videoHeight);
-        params.width = minimized ? dp(56) : Math.min(maxW, Math.max(dp(220), Math.min(fit, requestedWidth)));
+        params.width = minimized ? dp(56) : Math.min(maxW, Math.max(dp(240), Math.min(fit, requestedWidth)));
         params.height = minimized ? dp(56) : Math.min(maxH, chrome + Math.round(params.width * (float)videoHeight / videoWidth));
         params.x = Math.max(0, Math.min(params.x, maxW - params.width));
         params.y = Math.max(0, Math.min(params.y, maxH - params.height));
@@ -179,7 +194,7 @@ final class FloatingPreview {
                         moved = true;
                         if (resizing) {
                             int delta = Math.abs(dx) > Math.abs(dy) ? dx : Math.round(dy * (float)videoWidth / videoHeight);
-                            requestedWidth = Math.max(dp(220), startWidth + delta);
+                            requestedWidth = Math.max(dp(240), startWidth + delta);
                         } else {
                             params.x = startX + dx;
                             params.y = startY + dy;
@@ -233,7 +248,17 @@ final class FloatingPreview {
                         c.drawLine(-6,-6,6,6,pen);
                         c.drawLine(-6,6,6,-6,pen);
                         break;
-                    case 5: pen.setStrokeWidth(4); c.drawLine(-19,0,19,0,pen); break;
+                    case 5:
+                        if (length() == 0) {
+                            pen.setStrokeWidth(4);
+                            c.drawLine(-19,0,19,0,pen);
+                        } else {
+                            pen.setTextSize(14);
+                            pen.setStyle(Paint.Style.FILL);
+                            pen.setTextAlign(Paint.Align.CENTER);
+                            c.drawText(getText().toString(), 0, 5, pen);
+                        }
+                        break;
                     case 6:
                         c.drawRoundRect(-12,-9,12,8,3,3,pen);
                         c.drawLine(-5,12,5,12,pen);

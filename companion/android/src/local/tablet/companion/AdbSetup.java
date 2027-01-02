@@ -43,29 +43,18 @@ final class AdbSetup {
         form = column();
         scroll.addView(form);
         if (!local) action("Find nearby", v -> discover(start));
-        host = local ? null : input(form, "Sharing device IPv4 address", InputType.TYPE_CLASS_PHONE);
-        if (!local) {
-            host.setText(address);
-            if (address.isEmpty()) {
-                String suggestion = localPrefix(a);
-                if (!suggestion.isEmpty()) {
-                    Button use = action("Use " + suggestion, v -> {
-                        if (host.length() != 0) return;
-                        host.setText(suggestion);
-                        host.requestFocus();
-                        host.setSelection(suggestion.length());
-                        a.getSystemService(android.view.inputmethod.InputMethodManager.class)
-                                .showSoftInput(host, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-                    });
-                    host.addTextChangedListener(new TextWatcher() {
-                        public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                        public void onTextChanged(CharSequence s, int start, int before, int count) {}
-                        public void afterTextChanged(Editable s) {
-                            use.setVisibility(s.length() == 0 ? View.VISIBLE : View.GONE);
-                        }
-                    });
+        String suggestion = !local && address.isEmpty() ? localPrefix(a) : "";
+        Button use = suggestion.isEmpty() ? null : button("Use " + suggestion, v -> applyPrefix(suggestion));
+        host = local ? null : input(form, "Sharing device IPv4 address", InputType.TYPE_CLASS_PHONE, use);
+        if (!local) host.setText(address);
+        if (use != null) {
+            host.addTextChangedListener(new TextWatcher() {
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                public void afterTextChanged(Editable s) {
+                    use.setVisibility(s.length() == 0 ? View.VISIBLE : View.INVISIBLE);
                 }
-            }
+            });
         }
         EditText name = local ? null : input(form, "Device name (optional)", InputType.TYPE_CLASS_TEXT);
         if (!local) {
@@ -79,8 +68,20 @@ final class AdbSetup {
         form.addView(group);
         hint = new TextView(a);
         form.addView(hint);
-        pair = action("Pair with code", v -> pairing());
-        qr = local ? null : action("Pair with QR code", v -> qrPairing());
+        LinearLayout pairing = new LinearLayout(a);
+        form.addView(pairing);
+        pair = button("Pair with code", v -> pairing());
+        pair.setTag(AppDialog.PRIMARY);
+        qr = local ? null : button("Pair with QR code", v -> qrPairing());
+        boolean stack = a.getResources().getConfiguration().fontScale > 1.25f;
+        pairing.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        pairing.addView(pair, stack ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1));
+        if (qr != null) {
+            LinearLayout.LayoutParams size = stack ? new LinearLayout.LayoutParams(-1, -2)
+                    : new LinearLayout.LayoutParams(0, -1, 1);
+            if (!stack) size.setMarginStart(Math.round(6 * a.getResources().getDisplayMetrics().density));
+            pairing.addView(qr, size);
+        }
         port = input(form, "Connection port", InputType.TYPE_CLASS_NUMBER);
         action("Test connection", v -> testConnection());
         VideoPicker presets = video ? new VideoPicker(a, VideoMode.saved(prefs, prefix), null) : null;
@@ -144,6 +145,7 @@ final class AdbSetup {
             duplicate.setOnCheckedChangeListener((v, on) -> warning.setVisibility(on ? View.VISIBLE : View.GONE));
             form.addView(warning);
         }
+        label(form, "Advanced");
         if (!local) action("Manage legacy ADB", this::toggleLegacy);
         enable = action("Enable legacy port 5555", v -> confirm(true));
         disable = action("Disable legacy ADB", v -> confirm(false));
@@ -157,10 +159,9 @@ final class AdbSetup {
         group.setOnCheckedChangeListener((g, id) -> {
             boolean tls = wireless.isChecked();
             hint.setText(tls
-                    ? "Pair once in Developer options → Wireless debugging. Use the connection port beside IP address & port. It can change."
+                    ? "Pair once in Wireless debugging. To connect, use the port beside IP address & port. The pairing port is temporary."
                     : "Use a trusted private network only. Approve only your own devices. The usual legacy port is 5555.");
-            if (qr != null) qr.setVisibility(tls ? View.VISIBLE : View.GONE);
-            pair.setVisibility(tls ? View.VISIBLE : View.GONE);
+            pairing.setVisibility(tls ? View.VISIBLE : View.GONE);
             port.setHint(tls ? "Wireless connection port" : "Current legacy port");
             int remembered = saved ? prefs.getInt(prefix + (tls ? "TlsPort" : "LegacyPort"), 0) : 0;
             if (tls && discoveredPort > 0) remembered = discoveredPort;
@@ -271,9 +272,33 @@ final class AdbSetup {
     }
 
     private EditText input(LinearLayout parent, String label, int type) {
+        return input(parent, label, type, null);
+    }
+
+    private void applyPrefix(String suggestion) {
+        if (host.length() != 0) return;
+        host.setText(suggestion);
+        host.requestFocus();
+        host.setSelection(suggestion.length());
+        activity.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .showSoftInput(host, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+    }
+
+    private EditText input(LinearLayout parent, String label, int type, Button accessory) {
         EditText field = new EditText(activity);
         field.setId(View.generateViewId());
-        label(parent, label).setLabelFor(field.getId());
+        if (accessory == null) label(parent, label).setLabelFor(field.getId());
+        else {
+            LinearLayout row = new LinearLayout(activity);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            parent.addView(row);
+            TextView title = label(row, "Device IP");
+            title.setPadding(0, 0, 0, 0);
+            title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1));
+            title.setLabelFor(field.getId());
+            accessory.setTextSize(13);
+            row.addView(accessory, new LinearLayout.LayoutParams(-2, -2));
+        }
         if (label.contains("IPv4")) field.setHint("192.168.1.10");
         field.setContentDescription(label);
         field.setSingleLine(true);
@@ -293,11 +318,16 @@ final class AdbSetup {
     }
 
     private Button action(String label, View.OnClickListener listener) {
+        Button b = button(label, listener);
+        form.addView(b);
+        return b;
+    }
+
+    private Button button(String label, View.OnClickListener listener) {
         Button b = new Button(activity);
         b.setText(label);
         b.setAllCaps(false);
         b.setOnClickListener(listener);
-        form.addView(b);
         return b;
     }
 

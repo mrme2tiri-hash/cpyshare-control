@@ -34,7 +34,11 @@ public final class DirectAudioActivity extends Activity {
     private final Button[] codec = new Button[2];
     private final Button[] disconnect = new Button[2];
     private LinearLayout tabs, bridgeSection, codecs, peers;
-    private LinearLayout mixer, synchronization;
+    private LinearLayout mixer, synchronization, healthPanel;
+    private TextView networkInfo, captureInfo;
+    private final Button[] healthSummary = new Button[2];
+    private final TextView[] counters = new TextView[2];
+    private final int[] healthIds = new int[2];
     private final SourceRow[] sources = new SourceRow[2];
 
     private final class SourceRow {
@@ -480,7 +484,22 @@ public final class DirectAudioActivity extends Activity {
         diagnostics = button(body, "Show diagnostics", false, v -> {
             showStats = !showStats;
             diagnostics.setText(showStats ? "Hide diagnostics" : "Show diagnostics");
+            updateHealth(DirectAudioService.receiving, DirectAudioService.ready);
         });
+        healthPanel = card(body);
+        networkInfo = text(healthPanel, "", 14, muted);
+        captureInfo = text(healthPanel, "", 14, ink);
+        for (int i = 0; i < healthSummary.length; i++) {
+            int index = i;
+            healthSummary[i] = button(healthPanel, "", false, v -> {
+                TextView details = counters[index];
+                details.setVisibility(details.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+                updateHealth(DirectAudioService.receiving, DirectAudioService.ready);
+            });
+            counters[i] = text(healthPanel, "", 14, ink);
+            counters[i].setVisibility(View.GONE);
+        }
+        healthPanel.setVisibility(View.GONE);
         codecs = box(body, true);
         peers = box(body, true);
         codecs.setPadding(0, dp(6), 0, 0);
@@ -1271,6 +1290,44 @@ public final class DirectAudioActivity extends Activity {
         }
     }
 
+    private static void updateText(TextView view, String value) {
+        if (!value.contentEquals(view.getText())) view.setText(value);
+    }
+
+    private void updateHealth(boolean listening, int live) {
+        boolean visible = showStats && live != 0;
+        healthPanel.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (!visible) return;
+        updateText(networkInfo, ConnectionHealth.snapshot(this));
+        captureInfo.setVisibility(listening ? View.GONE : View.VISIBLE);
+        if (!listening) updateText(captureInfo, DirectAudioService.captureStats);
+        for (int i = 0; i < healthSummary.length; i++) {
+            DirectAudioService.Mix mix = DirectAudioService.mixes[i];
+            boolean connected = listening && mix != null && (live & (1 << i)) != 0;
+            Button summary = healthSummary[i];
+            summary.setVisibility(connected ? View.VISIBLE : View.GONE);
+            if (!connected || healthIds[i] != mix.id) counters[i].setVisibility(View.GONE);
+            if (!connected) continue;
+            healthIds[i] = mix.id;
+            String name = mix.name;
+            int separator = name.indexOf(" · ");
+            if (separator > 0) name = name.substring(0, separator);
+            if (name.isEmpty()) name = "Source " + (i + 1);
+            else if (live == 3) name = (i + 1) + " · " + name;
+            String state = DirectAudioService.paused ? "Paused" : mix.health;
+            boolean expanded = counters[i].getVisibility() == View.VISIBLE;
+            caption(summary, name + " · " + state + (expanded ? "  ▴" : "  ▾"));
+            int color = state.startsWith("Steady") ? Palette.Action.START.ink(dark)
+                    : state.startsWith("Interrupted") || state.startsWith("Uneven") ? (dark ? 0xffffce89 : 0xff794600) : ink;
+            if (summary.getCurrentTextColor() != color) summary.setTextColor(color);
+            if (expanded) {
+                NowPlaying media = mix.info;
+                String details = mix.counters.isEmpty() ? "Waiting for playback data…" : mix.counters;
+                updateText(counters[i], details + (media == null ? "" : "\nMedia · " + media.diagnostic));
+            }
+        }
+    }
+
     private final Runnable refresh = new Runnable() {
         public void run() {
             boolean active = DirectAudioService.active;
@@ -1308,16 +1365,10 @@ public final class DirectAudioActivity extends Activity {
                 long age = (SystemClock.elapsedRealtime() - last) / 1000;
                 value = (live == 3 ? "2 listeners · " : "1 listener · ") + (last == 0 ? "Connected · No audio detected yet" : age < 2
                         ? "Audio detected" : "Last audio detected " + age + " seconds ago")
-                        + (showStats ? "\n" + DirectAudioService.captureStats : "")
                         + (tv ? "\nPress Home to play a video. Reopen this app to stop." : "");
-            } else if (active && showStats && !DirectAudioService.stats.isEmpty()) value += "\n" + DirectAudioService.stats;
-            if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";
-            if (listening && showStats) {
-                for (int i = 0; i < 2; i++) {
-                    DirectAudioService.Mix mix = DirectAudioService.mixes[i];
-                    if (mix != null && mix.info != null) value += "\nMedia " + (i + 1) + " · " + mix.info.diagnostic;
-                }
             }
+            if (listening && DirectAudioService.paused) value = "Paused · Play returns to live audio";
+            updateHealth(listening, active ? live : 0);
             if (active && !DirectAudioService.notice.isEmpty()) value += "\n" + DirectAudioService.notice;
             if (!value.contentEquals(status.getText())) status.setText(value);
             if (pendingWireless != null && live != 0) pendingWireless = null;

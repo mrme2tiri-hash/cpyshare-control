@@ -72,7 +72,7 @@ final class VideoPicker extends LinearLayout {
             pill.setLayoutParams(lp);
         }
         pill.animate().cancel();
-        if (animate) pill.animate().translationX(selected.getLeft()).setDuration(180).start();
+        if (animate && android.animation.ValueAnimator.areAnimatorsEnabled()) pill.animate().translationX(selected.getLeft()).setDuration(180).start();
         else pill.setTranslationX(selected.getLeft());
     }
 
