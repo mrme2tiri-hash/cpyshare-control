@@ -67,6 +67,17 @@ final class VideoDock extends LinearLayout {
         stats.setTextColor(c.ink);
         stats.setPadding(dp(4), dp(6), 0, 0);
         settings.addView(stats);
+        if (((VideoActivity)owner).supportsFloating()) {
+            Button floating = FullPreview.nav(owner, "Floating window", c);
+            floating.setOnClickListener(v -> {
+                expand(false);
+                ((VideoActivity)owner).floatPreview();
+            });
+            LinearLayout windowRow = new LinearLayout(owner);
+            windowRow.addView(floating, new LayoutParams(0, dp(48), 1));
+            Help.question(owner, windowRow, "floating", c.accent);
+            settings.addView(windowRow);
+        }
         if (!stream.viewOnly()) {
             LinearLayout actions = new LinearLayout(owner);
             actions.setGravity(Gravity.CENTER_VERTICAL);

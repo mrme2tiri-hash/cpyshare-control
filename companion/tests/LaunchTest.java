@@ -319,6 +319,72 @@ public class LaunchTest {
         assertEquals(3, rate.sample(30000, 25000));
     }
 
+    private static Object member(Object target, String name) throws Exception {
+        java.lang.reflect.Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
+    }
+
+    @Test public void floatingInputIsOptInAndCancelsOnMinimize() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (var controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity a = controller.get();
+            FullPreview viewer = (FullPreview)member(a, "preview");
+            assertFalse(viewer.floatVideo(a));
+            var ready = FullPreview.class.getDeclaredField("ready");
+            ready.setAccessible(true);
+            ready.setBoolean(viewer, true);
+            viewer.resize(1000, 500);
+            View surface = (View)member(viewer, "video");
+            var original = surface.getParent();
+            var events = (java.util.Queue<?>)member(viewer, "events");
+            assertTrue(viewer.floatVideo(a));
+            assertNotSame(original, surface.getParent());
+            FloatingPreview window = (FloatingPreview)member(viewer, "floating");
+            surface.layout(0,0,500,250);
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,1,0,125f,125f,0));
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,2,1,125f,125f,0));
+            assertTrue(events.isEmpty());
+            ((View)member(window, "input")).performClick();
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,3,0,125f,125f,0));
+            assertEquals("0 1000 500 0 2500 5000", events.remove());
+            surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,4,2,250f,125f,0));
+            assertEquals("2 1000 500 0 5000 5000", events.remove());
+            var tools = (android.view.ViewGroup)((android.view.ViewGroup)member(window, "body")).getChildAt(0);
+            tools.getChildAt(2).performClick();
+            assertEquals("cancel", events.remove());
+            assertFalse(window.acceptsTouch());
+            ((View)member(window, "bubble")).performClick();
+            assertFalse(window.acceptsTouch());
+            viewer.fullscreen();
+            assertSame(original, surface.getParent());
+            assertFalse(viewer.floating());
+            assertTrue(events.isEmpty());
+        }
+    }
+
+    @Test public void viewOnlyOverlayOmitsInputAndClosesWithSession() throws Exception {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1").putExtra("screenInvite", "test");
+        try (var controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            VideoActivity a = controller.get();
+            FullPreview viewer = (FullPreview)member(a, "preview");
+            var ready = FullPreview.class.getDeclaredField("ready");
+            ready.setAccessible(true);
+            ready.setBoolean(viewer, true);
+            viewer.resize(500, 1000);
+            assertTrue(viewer.floatVideo(a));
+            FloatingPreview window = (FloatingPreview)member(viewer, "floating");
+            assertNull(((View)member(window, "input")).getParent());
+            window.size(1000, 500);
+            assertFalse(window.acceptsTouch());
+            viewer.dismiss();
+            assertFalse(viewer.floating());
+            assertFalse(((View)member(window, "frame")).isAttachedToWindow());
+        }
+    }
+
     @Test public void rotationCancelsTouchesAndRemapsTheNewFrame() throws Exception {
         Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
                 .putExtra("tvAddress", "127.0.0.1");

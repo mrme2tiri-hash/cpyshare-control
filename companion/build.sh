@@ -16,7 +16,7 @@ done
 manifest=android/AndroidManifest.xml
 output=build/cpyshare-companion.apk
 sources=(android/src/local/tablet/companion/*.java android/src/io/github/muntashirakon/adb/*.java)
-if (( $# > 1 )) || [[ $# == 1 && $1 != --unsigned ]]; then echo "Usage: ./build.sh [--unsigned]" >&2; exit 1; fi
+if (( $# > 1 )) || [[ $# == 1 && $1 != --unsigned && $1 != --alpha ]]; then echo "Usage: ./build.sh [--unsigned|--alpha]" >&2; exit 1; fi
 # https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar
 zxing=../third_party/zxing-core-3.5.3.jar
 echo "8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  $zxing" | sha256sum -c -
@@ -27,6 +27,27 @@ echo "2739c7259de9f5e448eddbd39fd4b41c24afb0156fdbfc6d90981e8dc774ff30  android/
 mkdir -p build
 work=$(mktemp -d "$PWD/build/tmp.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+assets=android/assets
+res=android/res
+if [[ ${1:-} == --alpha ]]; then
+    # Keep Java component names intact while isolating the app UID and video task.
+    sed -e 's/package="local.tablet.companion"/package="local.tablet.companion.alpha"/' \
+        -e 's/android:name="\./android:name="local.tablet.companion./g' \
+        -e 's/local.tablet.companion.preview/local.tablet.companion.alpha.preview/' \
+        -e 's/android:label="cpyshare control"/android:label="cpyshare Alpha"/' \
+        -e 's/android:versionCode="[^"]*" android:versionName="[^"]*"/android:versionCode="110" android:versionName="0.15.0-alpha.1"/' \
+        -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>' \
+        "$manifest" > "$work/AndroidManifest.xml"
+    manifest="$work/AndroidManifest.xml"
+    assets="$work/alpha-assets"
+    cp -R android/assets "$assets"
+    printf 'floating\tHow do I use the floating window?\tIn fullscreen direct video, open the video mode menu and choose Floating window. Allow display over other apps for cpyshare Alpha. Drag the dots to move and the lower bar to resize. Tap the touch icon to enable remote taps and swipes. Touch turns off when minimized or reconnecting. View-only shares stay view-only. Tap minus to minimize, the bubble to reopen, the corners to return to fullscreen or × to stop. Android may hide overlays on sensitive screens. Native PiP remains available without this permission.\n' >> "$assets/help.tsv"
+    printf 'floating\tMove with the dots and resize with the bottom bar. The touch icon enables remote taps and swipes on supported streams.\n' >> "$assets/brief.tsv"
+    res="$work/res"
+    cp -R android/res "$res"
+    sed -i 's/#1266C5/#7041BA/' "$res/values/colors.xml"
+    output=build/cpyshare-alpha.apk
+fi
 mkdir "$work/classes" "$work/dex" "$work/media" "$work/assets"
 mkdir "$work/keypad"
 javac -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/keypad" ../keypad/src/local/tablet/keypad/KeySink.java
@@ -50,8 +71,8 @@ classpath=$(IFS=:; echo "${deps[*]}")
 javac -classpath "$classpath" -encoding UTF-8 -source 8 -target 8 -Xlint:-options -bootclasspath "$tools/core-lambda-stubs.jar:$platform" -d "$work/classes" "${sources[@]}"
 classes=("$work"/classes/local/tablet/companion/*.class "$work"/classes/io/github/muntashirakon/adb/*.class)
 "$tools/d8" --min-api 29 --lib "$platform" --output "$work/dex" "${classes[@]}" "${deps[@]}"
-"$tools/aapt2" compile --dir android/res -o "$work/res.zip"
-"$tools/aapt2" link "$work/res.zip" -A android/assets -A "$work/assets" -I "$platform" --manifest "$manifest" -o "$work/base.apk"
+"$tools/aapt2" compile --dir "$res" -o "$work/res.zip"
+"$tools/aapt2" link "$work/res.zip" -A "$assets" -A "$work/assets" -I "$platform" --manifest "$manifest" -o "$work/base.apk"
 zip -qj "$work/base.apk" "$work"/dex/classes*.dex ../LICENSE ../NOTICE ../third_party/adblib-LICENSE ../third_party/scrcpy-LICENSE \
     "$wireless"/{GPL-3,LGPL-3,bcprov-LICENSE,boringssl-LICENSE,conscrypt-NOTICE}
 (cd "$work" && zip -q base.apk lib/*/*.so)
@@ -59,6 +80,21 @@ zip -qj "$work/base.apk" "$work"/dex/classes*.dex ../LICENSE ../NOTICE ../third_
 if [[ ${1:-} == --unsigned ]]; then
     mv "$work/aligned.apk" build/cpyshare-unsigned.apk
     sha256sum build/cpyshare-unsigned.apk
+    exit 0
+fi
+if [[ ${1:-} == --alpha ]]; then
+    keys="${XDG_DATA_HOME:-$HOME/.local/share}/cpyshare-alpha"
+    mkdir -p "$keys"
+    if [[ ! -e "$keys/alpha.p12" && ! -e "$keys/password" ]]; then
+        openssl rand -hex 32 > "$keys/password"
+        keytool -genkeypair -storetype PKCS12 -keystore "$keys/alpha.p12" -storepass:file "$keys/password" \
+            -alias alpha -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=cpyshare Alpha"
+    fi
+    "$tools/apksigner" sign --ks "$keys/alpha.p12" --ks-pass "file:$keys/password" --ks-key-alias alpha \
+        --out "$work/signed.apk" "$work/aligned.apk"
+    "$tools/apksigner" verify --print-certs "$work/signed.apk"
+    mv "$work/signed.apk" "$output"
+    sha256sum "$output"
     exit 0
 fi
 # Keep the development signing key off Git and reuse it for local updates.

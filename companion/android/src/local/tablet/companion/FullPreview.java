@@ -18,7 +18,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ArrayBlockingQueue;
 
-/** Only the fullscreen surface has a remote input listener. */
+/** One video surface and input queue, shared between fullscreen and floating mode. */
 final class FullPreview extends Dialog {
     private final TextureView video;
     private final DirectVideo direct;
@@ -91,6 +91,60 @@ final class FullPreview extends Dialog {
         updateToggle();
     }
     private SurfaceTexture retained;
+    private FrameLayout fullscreen;
+    private FloatingPreview floating;
+
+    boolean floating() { return floating != null; }
+
+    void cancelTouch() {
+        resetHold();
+        if (touching) send("cancel");
+        touching = false;
+    }
+
+    // Detaching retains the decoder's SurfaceTexture. Rebind it before the next
+    // attach so the codec and ADB connection survive both window transitions.
+    private void detachVideo() {
+        android.view.ViewGroup parent = (android.view.ViewGroup)video.getParent();
+        if (parent != null) parent.removeView(video);
+        if (retained != null) {
+            video.setSurfaceTexture(retained);
+            retained = null;
+        }
+    }
+
+    boolean floatVideo(VideoActivity owner) {
+        if (floating != null || closed || !ready || width <= 0 || height <= 0) return false;
+        background(true);
+        try {
+            floating = new FloatingPreview(owner, this, direct.viewOnly());
+            floating.open(width, height);
+            detachVideo();
+            floating.attach(video);
+            return true;
+        } catch (RuntimeException error) {
+            AppLog.event(owner, "Floating preview unavailable · " + error.getClass().getSimpleName());
+            fullscreen();
+            background(false);
+            return false;
+        }
+    }
+
+    void fullscreen() {
+        if (floating == null) return;
+        cancelTouch();
+        if (video.getParent() != fullscreen) {
+            detachVideo();
+            fullscreen.addView(video, 0, new FrameLayout.LayoutParams(-1, -1));
+        }
+        floating.close();
+        floating = null;
+    }
+
+    void displayChanged() {
+        if (floating != null) floating.layout();
+    }
+
 
     void background(boolean value) {
         background = value;
@@ -208,6 +262,7 @@ final class FullPreview extends Dialog {
         direct = stream;
         tv = stream != null && DirectAudioActivity.isTV(owner);
         FrameLayout root = new FrameLayout(owner);
+        fullscreen = root;
         video = new TextureView(owner);
         video.setOpaque(false);
         video.setKeepScreenOn(true);
@@ -286,7 +341,7 @@ final class FullPreview extends Dialog {
             });
         }
         video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> resize(width, height));
-        video.setOnTouchListener((v,e) -> direct != null && !tv && ((VideoActivity)owner).supportsPip()
+        video.setOnTouchListener((v,e) -> floating == null && direct != null && !tv && ((VideoActivity)owner).supportsPip()
                 ? pipTouch((VideoActivity)owner, e) : touch(e));
         video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             public void onSurfaceTextureAvailable(SurfaceTexture texture, int w, int h) {
@@ -302,6 +357,7 @@ final class FullPreview extends Dialog {
                             owner.runOnUiThread(() -> {
                                 if (closed) return;
                                 resize(x, y);
+                                if (floating != null) floating.size(x, y);
                                 ((VideoActivity)owner).aspect(x, y);
                                 if (!ready && tv) Toast.makeText(owner,
                                         "Hold OK for controls · Hold Back to exit", Toast.LENGTH_LONG).show();
@@ -314,6 +370,7 @@ final class FullPreview extends Dialog {
                             owner.runOnUiThread(() -> {
                                 if (closed) return;
                                 ready = touching = false;
+                                if (floating != null) floating.reconnecting();
                                 dock.updateRotation();
                                 resetHold();
                                 closeKeys();
@@ -363,6 +420,7 @@ final class FullPreview extends Dialog {
             events.offer("end");
             closeKeys();
             restore.run();
+            if (floating != null) { floating.close(); floating = null; }
             if (retained != null) retained.release();
             if (exit != null) exit.run();
             Socket socket = connection;
@@ -514,7 +572,8 @@ final class FullPreview extends Dialog {
     private boolean touch(MotionEvent e) {
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN && bar.getVisibility() == View.VISIBLE) reveal();
-        if (background || !ready || closed || (direct != null && direct.viewOnly())) return true;
+        if (!ready || closed || (direct != null && direct.viewOnly())) return true;
+        if (floating != null ? !floating.acceptsTouch() : background) return true;
         StringBuilder data = new StringBuilder();
         float w = video.getWidth(), h = video.getHeight();
         float scale = Math.min(w / width, h / height);

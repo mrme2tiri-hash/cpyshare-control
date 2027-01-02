@@ -12,7 +12,58 @@ import android.widget.Toast;
 /** Separate task so returning to audio controls doesn't replace the viewer. */
 public final class VideoActivity extends Activity {
     private FullPreview preview;
-    private boolean pip, returnToControls, openAudio;
+    private boolean pip, returnToControls, openAudio, requestingOverlay;
+    private static final int OVERLAY = 74;
+
+    boolean supportsFloating() {
+        return "local.tablet.companion.alpha".equals(getPackageName()) && !DirectAudioActivity.isTV(this);
+    }
+
+    void floatPreview() {
+        if (!supportsFloating() || preview == null || preview.floating() || isFinishing()) return;
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            new AppDialog(this).setTitle("Floating window")
+                    .setMessage("Allow cpyshare Alpha to display over other apps. Drag the dots to move, use the lower bar to resize, and tap the touch icon to control a supported device. Native PiP works without this permission.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Open settings", (d, i) -> {
+                        requestingOverlay = true;
+                        try {
+                            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    android.net.Uri.parse("package:" + getPackageName())), OVERLAY);
+                        } catch (RuntimeException unavailable) {
+                            requestingOverlay = false;
+                            Toast.makeText(this, "Overlay settings unavailable. Try PiP.", Toast.LENGTH_SHORT).show();
+                        }
+                    }).show();
+            return;
+        }
+        if (!preview.floatVideo(this)) {
+            Toast.makeText(this, "Could not float the preview. Check that video is playing.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!moveTaskToBack(true)) {
+            preview.fullscreen();
+            preview.background(false);
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != OVERLAY) return;
+        requestingOverlay = false;
+        if (android.provider.Settings.canDrawOverlays(this)) getWindow().getDecorView().post(this::floatPreview);
+        else Toast.makeText(this, "Floating window needs display over other apps permission.", Toast.LENGTH_SHORT).show();
+    }
+
+    void restoreViewer() {
+        if (isFinishing() || isDestroyed()) return;
+        startActivity(new Intent(this, VideoActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (preview != null) preview.displayChanged();
+    }
     private final Runnable stop = () -> { if (!isFinishing() && !isDestroyed()) finishAndRemoveTask(); };
 
     @Override public void onCreate(Bundle state) {
@@ -60,7 +111,7 @@ public final class VideoActivity extends Activity {
 
     void enterPreview(boolean manual, boolean audio) {
         if (preview == null || !pip || isFinishing() || isInPictureInPictureMode()) return;
-        if (returnToControls) return;
+        if (returnToControls || requestingOverlay || preview.floating()) return;
         openAudio = audio;
         returnToControls = manual;
         preview.background(true);
@@ -80,6 +131,7 @@ public final class VideoActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (preview != null && preview.floating()) preview.fullscreen();
         if (preview != null) preview.background(isInPictureInPictureMode());
     }
 
@@ -99,7 +151,7 @@ public final class VideoActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused && preview != null && !isInPictureInPictureMode()) preview.background(false);
+        if (focused && preview != null && !preview.floating() && !isInPictureInPictureMode()) preview.background(false);
     }
 
     @Override protected void onDestroy() {
