@@ -45,7 +45,10 @@ final class FloatingPreview {
         body.addView(tools, -1, dp(48));
         Button grip = icon("Move window", 0);
         drag(grip, false);
-        tools.addView(grip, slot());
+        tools.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+        Button minimize = icon("Minimize to bubble", 2);
+        minimize.setOnClickListener(v -> minimize(true));
+        tools.addView(minimize, slot());
         resize = icon("Drag to resize", 5);
         input = icon("Enable remote touch", 1);
         if (!viewOnly) {
@@ -56,10 +59,8 @@ final class FloatingPreview {
                 resize.postDelayed(clearFeedback, 1400);
             });
             tools.addView(input, slot());
-        }
-        Button minimize = icon("Minimize to bubble", 2);
-        minimize.setOnClickListener(v -> minimize(true));
-        tools.addView(minimize, slot());
+        } else tools.addView(new android.widget.Space(context), slot());
+        tools.addView(grip, slot());
         Button expand = icon("Return to fullscreen", 3);
         expand.setOnClickListener(v -> owner.restoreViewer());
         tools.addView(expand, slot());

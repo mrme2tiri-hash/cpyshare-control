@@ -35,7 +35,7 @@ if [[ ${1:-} == --alpha ]]; then
         -e 's/android:name="\./android:name="local.tablet.companion./g' \
         -e 's/local.tablet.companion.preview/local.tablet.companion.alpha.preview/' \
         -e 's/android:label="cpyshare control"/android:label="cpyshare Alpha"/' \
-        -e 's/android:versionCode="[^"]*" android:versionName="[^"]*"/android:versionCode="113" android:versionName="0.15.0-alpha.4"/' \
+        -e 's/android:versionCode="[^"]*" android:versionName="[^"]*"/android:versionCode="114" android:versionName="0.15.0-alpha.5"/' \
         -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>' \
         -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>' \
         "$manifest" > "$work/AndroidManifest.xml"

@@ -154,10 +154,10 @@ public final class KeySink {
         if (Boolean.TRUE.equals(visible)) return "ready";
         if (attempts == 0) return "swipe";
         if (visible == null) return "unknown";
-        return attempts == 1 ? "retry" : "blocked";
+        return "blocked";
     }
 
-    private static String preparePrompt(boolean direct) throws Exception {
+    private static String preparePrompt(boolean direct, boolean retry) throws Exception {
         if (!locked()) return "unlocked";
         Class<?> displays = Class.forName("android.hardware.display.DisplayManagerGlobal");
         Object manager = displays.getMethod("getInstance").invoke(null);
@@ -196,8 +196,8 @@ public final class KeySink {
             Boolean visible = promptVisible();
             String next = decision(locked(), visible, attempts);
             if (!next.equals("swipe") && !next.equals("retry")) return next;
-            System.out.println(next);
-            if (!swipe(read.invoke(manager, 0), attempts + 1)) return "unlocked";
+            System.out.println(retry ? "retry" : next);
+            if (!swipe(read.invoke(manager, 0), retry ? 2 : 1)) return "unlocked";
         }
     }
 
@@ -213,7 +213,7 @@ public final class KeySink {
             int action = !active ? MotionEvent.ACTION_CANCEL : step == 0 ? MotionEvent.ACTION_DOWN
                     : step == 16 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
             MotionEvent event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
-                    width * (attempt == 2 ? .24f : .5f), height * ((attempt == 0 ? .82f : .91f) - step * .04f), 0);
+                    width * (attempt == 2 ? .24f : .5f), height * ((attempt == 0 ? .82f : attempt == 2 ? .86f : .91f) - step * .04f), 0);
             event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
             try { dispatch(event); } finally { event.recycle(); }
             if (!active) return false;
@@ -240,13 +240,13 @@ public final class KeySink {
         if (touchscreen) { touch(); return; }
         boolean active = !direct;
         if (!direct) {
-            if (!preparePrompt(false).equals("ready")) return;
+            if (!preparePrompt(false, false).equals("ready")) return;
             System.out.println("ready");
         }
         int key;
         while ((key = System.in.read()) >= 0) {
-            if (direct && key == 1) {
-                String result = preparePrompt(true);
+            if (direct && (key == 1 || key == 2)) {
+                String result = preparePrompt(true, key == 2);
                 active = result.equals("ready") || result.equals("unknown");
                 System.out.println(result);
                 continue;

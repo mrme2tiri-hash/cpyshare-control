@@ -9,7 +9,7 @@ public final class PromptTest {
     public static void main(String[] args) {
         check("ready", true, KeySink.promptLine("  mBouncerShowing=true"), 0);
         check("swipe", true, null, 0);
-        check("retry", true, KeySink.promptLine("mPrimaryBouncerIsOrWillBeShowing=false"), 1);
+        check("blocked", true, KeySink.promptLine("mPrimaryBouncerIsOrWillBeShowing=false"), 1);
         check("blocked", true, false, 2);
         check("ready", true, true, 2);
         check("unknown", true, KeySink.promptLine("unrelated=true"), 1);

@@ -2,7 +2,7 @@ package local.tablet.companion;
 
 import static org.junit.Assert.*;
 import android.app.Activity;
-import android.view.ViewGroup;
+import java.util.concurrent.TimeUnit;
 import android.widget.LinearLayout;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -16,38 +16,64 @@ import org.robolectric.shadows.ShadowLooper;
 public class UnlockUiTest {
     @Implements(value = DirectKeys.class, isInAndroidSdk = false)
     public static class Channel {
-        static volatile String reply;
+        static volatile String initial;
+        static volatile int requests;
         @Implementation protected String request(int key, android.content.Context context) {
-            assertEquals(1, key);
-            return reply;
+            requests++;
+            if (key == 1) return initial;
+            if (key == 2) return "unknown";
+            throw new AssertionError(key);
+        }
+        @Implementation protected String request(int key) {
+            return key == 127 ? "locked" : "ok";
         }
     }
 
-    private void awaitRows(LinearLayout pad, int rows) throws Exception {
-        for (int i = 0; i < 50 && pad.getChildCount() == 0; i++) {
+    private void awaitUi(ManualKeys keys, String fieldName) throws Exception {
+        var field = ManualKeys.class.getDeclaredField(fieldName);
+        field.setAccessible(true);
+        for (int i = 0; i < 100 && !field.getBoolean(keys); i++) {
             Thread.sleep(10);
             ShadowLooper.idleMainLooper();
         }
-        assertEquals(rows, pad.getChildCount());
+        assertTrue(field.getBoolean(keys));
     }
 
-    @Test public void timeoutAndManualConfirmation() throws Exception {
+    @Test public void automaticRecoveryIsBounded() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
-            Channel.reply = "timeout";
-            ManualKeys keys = new ManualKeys(controller.get(), new DirectKeys(null));
-            try {
-                var field = ManualKeys.class.getDeclaredField("pad");
-                field.setAccessible(true);
-                LinearLayout pad = (LinearLayout)field.get(keys);
-                awaitRows(pad, 1);
-                Channel.reply = "unknown";
-                ((ViewGroup)pad.getChildAt(0)).getChildAt(0).performClick();
-                awaitRows(pad, 2);
-                ((ViewGroup)pad.getChildAt(0)).getChildAt(0).performClick();
-                assertEquals(5, pad.getChildCount());
-            } finally {
-                keys.close();
+            for (String initial : new String[]{"timeout", "blocked", "unknown", "ready"}) {
+                Channel.initial = initial;
+                Channel.requests = 0;
+                ManualKeys keys = new ManualKeys(controller.get(), new DirectKeys(null));
+                try {
+                    boolean confirmed = initial.equals("ready");
+                    awaitUi(keys, confirmed ? "ready" : "retryPending");
+                    var field = ManualKeys.class.getDeclaredField("pad");
+                    field.setAccessible(true);
+                    LinearLayout pad = (LinearLayout)field.get(keys);
+                    assertEquals(confirmed || initial.equals("unknown") ? 5 : 0, pad.getChildCount());
+                    assertEquals(1, Channel.requests);
+                    ShadowLooper.idleMainLooper(4600, TimeUnit.MILLISECONDS);
+                    awaitUi(keys, "ready");
+                    assertEquals(5, pad.getChildCount());
+                    ShadowLooper.idleMainLooper(6000, TimeUnit.MILLISECONDS);
+                    assertEquals(confirmed ? 1 : 2, Channel.requests);
+                } finally {
+                    keys.close();
+                }
             }
+        }
+    }
+
+    @Test public void closingCancelsRecovery() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Channel.initial = "unknown";
+            Channel.requests = 0;
+            ManualKeys keys = new ManualKeys(controller.get(), new DirectKeys(null));
+            awaitUi(keys, "retryPending");
+            keys.close();
+            ShadowLooper.idleMainLooper(6000, TimeUnit.MILLISECONDS);
+            assertEquals(1, Channel.requests);
         }
     }
 }

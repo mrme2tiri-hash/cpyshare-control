@@ -64,33 +64,45 @@ final class ManualKeys {
             return true;
         });
         dialog.show();
-        prepare(pin, port, token, id);
+        prepare(pin, port, token, id, false);
     }
 
-    private void prepare(String pin, int port, String token, String id) {
+    private boolean retryPending;
+    private final Runnable checkLock = () -> { if (!closed && ready) send(127); };
+    private final Runnable recovery = this::recover;
+
+    private void recover() {
+        if (closed || !retryPending) return;
+        retryPending = false;
+        ready = false;
+        count = 0;
+        pad.removeCallbacks(checkLock);
+        pad.removeAllViews();
+        message.setText("Checking the lock screen again…");
+        prepare(null, 0, null, null, true);
+    }
+
+    private void prepare(String pin, int port, String token, String id, boolean retry) {
         sender.execute(() -> {
             try {
                 boolean watch;
                 if (direct != null) {
-                    String result = direct.request(1, owner);
-                    if (result.equals("unlocked")) { owner.runOnUiThread(this::close); return; }
-                    if (!result.equals("ready")) {
-                        owner.runOnUiThread(() -> {
-                            if (closed) return;
-                            if (result.equals("unknown")) {
-                                message.setText("Android could not confirm the prompt. Check the remote screen before typing.");
-                                button(row(), "Prompt visible · show keypad", v -> showPad(true));
-                            } else message.setText(result.equals("timeout") ? "The screen did not wake in time."
-                                    : "The lock screen is still showing.");
-                            button(row(), "Try again", v -> {
-                                pad.removeAllViews();
-                                message.setText("Checking lock screen…");
-                                prepare(pin, port, token, id);
-                            });
-                        });
-                        return;
-                    }
-                    watch = true;
+                    if (closed) return;
+                    String result = direct.request(retry ? 2 : 1, owner);
+                    owner.runOnUiThread(() -> {
+                        if (closed) return;
+                        if (result.equals("unlocked")) { close(); return; }
+                        boolean usable = result.equals("ready") || result.equals("unknown");
+                        if (usable) showPad(true);
+                        if (!retry && !result.equals("ready")) {
+                            retryPending = true;
+                            if (!usable) message.setText("Waiting for the lock screen…");
+                            pad.postDelayed(recovery, usable ? 4500 : 2000);
+                        } else if (!usable) {
+                            message.setText("The device is still locked. Check its screen.");
+                        }
+                    });
+                    return;
                 } else {
                     Socket socket = Link.socket(pin);
                     connection = socket;
@@ -188,11 +200,17 @@ final class ManualKeys {
 
     private boolean monitor;
     private void poll() {
-        pad.postDelayed(() -> { if (!closed && ready) send(127); }, 500);
+        pad.removeCallbacks(checkLock);
+        pad.postDelayed(checkLock, 500);
     }
 
     private void send(int key) {
         if (closed || !ready) return;
+        // Only repeat the gesture, never a credential. Let ongoing typing finish.
+        if (retryPending && key != 127) {
+            pad.removeCallbacks(recovery);
+            pad.postDelayed(recovery, 5000);
+        }
         // Acknowledge in order on one socket. Closing discards unsent events.
         if (key == 13 && !monitor) ready = false;
         sender.execute(() -> {
@@ -219,7 +237,7 @@ final class ManualKeys {
                 if (!accepted) throw new IOException();
                 owner.runOnUiThread(() -> {
                     if (closed) return;
-                    if (key == 127) { poll(); return; }
+                    if (key == 127) { if (ready) poll(); return; }
                     if (key == 13) {
                         if (!monitor) close();
                         else { count = 0; message.setText("Waiting for unlock…"); }

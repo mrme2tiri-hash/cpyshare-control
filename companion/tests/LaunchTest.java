@@ -458,7 +458,9 @@ public class LaunchTest {
             surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,4,2,250f,125f,0));
             assertEquals("2 1000 500 0 5000 5000", events.remove());
             var tools = (android.view.ViewGroup)((android.view.ViewGroup)member(window, "body")).getChildAt(0);
-            tools.getChildAt(2).performClick();
+            assertEquals("Minimize to bubble", tools.getChildAt(0).getContentDescription());
+            assertEquals("Move window", tools.getChildAt(2).getContentDescription());
+            tools.getChildAt(0).performClick();
             assertEquals("cancel", events.remove());
             assertFalse(window.acceptsTouch());
             ((View)member(window, "bubble")).performClick();
@@ -493,6 +495,9 @@ public class LaunchTest {
             assertTrue(viewer.floatVideo(a));
             FloatingPreview window = (FloatingPreview)member(viewer, "floating");
             assertNull(((View)member(window, "input")).getParent());
+            var tools = (android.view.ViewGroup)((android.view.ViewGroup)member(window, "body")).getChildAt(0);
+            assertEquals("Minimize to bubble", tools.getChildAt(0).getContentDescription());
+            assertEquals("Move window", tools.getChildAt(2).getContentDescription());
             window.size(1000, 500);
             assertFalse(window.acceptsTouch());
             viewer.dismiss();

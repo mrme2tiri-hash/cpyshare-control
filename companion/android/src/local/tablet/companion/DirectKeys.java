@@ -24,7 +24,7 @@ final class DirectKeys {
             if (b < 0) break;
             if (b == '\n') {
                 String reply = text.toString();
-                if (key == 1 && context != null) {
+                if ((key == 1 || key == 2) && context != null) {
                     switch (reply) {
                         case "wake": case "swipe": case "retry":
                             AppLog.event(context, "Unlock · " + reply);
