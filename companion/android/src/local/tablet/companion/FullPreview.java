@@ -58,7 +58,6 @@ final class FullPreview extends Dialog {
         compact = new LinearLayout(owner);
         compact.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         boolean interactive = direct == null || !direct.viewOnly();
-        if (interactive) compact.addView(quietNav(owner, "Back"), size, size);
         toolbarToggle = new Button(owner) {
             private final android.graphics.Paint pen = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(android.graphics.Canvas canvas) {
@@ -83,12 +82,75 @@ final class FullPreview extends Dialog {
         toolbarToggle.setContentDescription("Show controls");
         toolbarToggle.setOnClickListener(v -> reveal());
         LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(size, size);
-        slot.setMargins(gap, 0, gap, 0);
+        slot.rightMargin = interactive ? gap : 0;
         compact.addView(toolbarToggle, slot);
-        if (interactive) compact.addView(quietNav(owner, "Home"), size, size);
+        if (interactive) {
+            LinearLayout.LayoutParams back = new LinearLayout.LayoutParams(size, size);
+            back.rightMargin = gap;
+            compact.addView(quietNav(owner, "Back"), back);
+            compact.addView(quietNav(owner, "Home"), size, size);
+        }
+        compact.setMotionEventSplittingEnabled(false);
+        CompactDrag drag = new CompactDrag(root, compact);
+        for (int i = 0; i < compact.getChildCount(); i++)
+            compact.getChildAt(i).setOnTouchListener(drag);
         root.addView(compact, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         updateToggle();
     }
+
+    // Keep the group at the same relative position across rotation and window resizing.
+    private static final class CompactDrag implements View.OnTouchListener {
+        private final View root, group;
+        private final int slop;
+        private float x = .5f, y = 1f, downX, downY, startX, startY;
+        private boolean moved;
+
+        CompactDrag(View root, View group) {
+            this.root = root;
+            this.group = group;
+            slop = android.view.ViewConfiguration.get(root.getContext()).getScaledTouchSlop();
+            group.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> position());
+            root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> position());
+        }
+
+        private void position() {
+            group.setX(x * Math.max(0, root.getWidth() - group.getWidth()));
+            group.setY(y * Math.max(0, root.getHeight() - group.getHeight()));
+        }
+
+        @Override public boolean onTouch(View button, MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                downX = event.getRawX();
+                downY = event.getRawY();
+                startX = group.getX();
+                startY = group.getY();
+                moved = false;
+                button.setPressed(true);
+                return true;
+            }
+            if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN) {
+                moved = true;
+                button.setPressed(false);
+                return true;
+            }
+            float dx = event.getRawX() - downX, dy = event.getRawY() - downY;
+            if (dx * dx + dy * dy > slop * slop) moved = true;
+            if (moved && action == MotionEvent.ACTION_MOVE) {
+                button.setPressed(false);
+                int w = root.getWidth() - group.getWidth(), h = root.getHeight() - group.getHeight();
+                if (w > 0) x = Math.max(0, Math.min(1, (startX + dx) / w));
+                if (h > 0) y = Math.max(0, Math.min(1, (startY + dy) / h));
+                position();
+            }
+            if (action == MotionEvent.ACTION_UP) {
+                button.setPressed(false);
+                if (!moved) button.performClick();
+            }
+            return true;
+        }
+    }
+
     private SurfaceTexture retained;
     private FrameLayout fullscreen;
     private FloatingPreview floating;
@@ -324,7 +386,7 @@ final class FullPreview extends Dialog {
         if (!tv) addToggle(owner, root);
         int pad = Math.round((tv ? 24 : 6) * density);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
-            if (compact != null) compact.setPadding(insets.getStableInsetLeft(), 0,
+            if (compact != null) compact.setPadding(insets.getStableInsetLeft(), pad + insets.getStableInsetTop(),
                     insets.getStableInsetRight(), pad + insets.getStableInsetBottom());
             tray.setPadding(insets.getStableInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getStableInsetRight(), insets.getStableInsetBottom());

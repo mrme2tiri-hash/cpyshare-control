@@ -76,13 +76,31 @@ public class LaunchTest {
             ShadowLooper.idleMainLooper(3600, java.util.concurrent.TimeUnit.MILLISECONDS);
             assertEquals(View.GONE, bar.getVisibility());
             assertEquals(View.VISIBLE, compact.getVisibility());
-            assertSame(toggle, compact.getChildAt(1));
+            assertSame(toggle, compact.getChildAt(0));
+            View root = (View)compact.getParent();
+            root.measure(View.MeasureSpec.makeMeasureSpec(1100, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1400, View.MeasureSpec.EXACTLY));
+            root.layout(0, 0, 1100, 1400);
+            for (int i = 0; i < 3; i++) {
+                View targetButton = compact.getChildAt(i);
+                float before = compact.getY();
+                float destination = i == 1 ? 4000 : -4000;
+                targetButton.dispatchTouchEvent(android.view.MotionEvent.obtain(0,1,0,20,20,0));
+                targetButton.dispatchTouchEvent(android.view.MotionEvent.obtain(0,2,2,destination,destination,0));
+                targetButton.dispatchTouchEvent(android.view.MotionEvent.obtain(0,3,1,destination,destination,0));
+                assertNotEquals(before, compact.getY(), 1f);
+                assertTrue(compact.getX() >= 0 && compact.getX() + compact.getWidth() <= root.getWidth());
+                assertTrue(compact.getY() >= 0 && compact.getY() + compact.getHeight() <= root.getHeight());
+                assertTrue(events.isEmpty());
+                assertEquals(View.GONE, bar.getVisibility());
+            }
             assertEquals("Show controls", toggle.getContentDescription());
-            for (int i : new int[]{0, 2}) {
+            for (int i : new int[]{1, 2}) {
                 View key = compact.getChildAt(i);
                 assertTrue(key.getAlpha() < .35f);
-                key.performClick();
-                assertEquals(i == 0 ? "Back" : "Home", events.remove());
+                key.dispatchTouchEvent(android.view.MotionEvent.obtain(0,1,0,20,20,0));
+                key.dispatchTouchEvent(android.view.MotionEvent.obtain(0,2,1,21,20,0));
+                assertEquals(i == 1 ? "Back" : "Home", events.remove());
                 assertEquals(View.GONE, bar.getVisibility());
             }
             toggle.performClick();
