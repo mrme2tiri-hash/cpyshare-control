@@ -205,7 +205,7 @@ To stop only the optional services from a terminal, run `systemctl --user stop c
 
 The bundled [APK](../companion/cpyshare-companion.apk) targets Android 15 and requires Android 10 or later. It is a development build. Its signing key is private and is excluded from Git. The app uses the Internet permission for its loopback socket and media playback and notification permissions for background listening. The separate Audio streaming screen requests camera access for QR scanning and audio recording permission for Android playback capture. PC listening needs neither permission.
 
-The source is in [companion/android](../companion/android). The included APK has SHA-256 `c6c4ac6b17c4e419a086045dd7960ab21d5ece6de48eff5839413f4ce7332afd`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
+The source is in [companion/android](../companion/android). The included APK has SHA-256 `0a54c5b517b0ff35669a4397512dde69586e5c66f3cff77238111c680c5f66ef`. You can verify it from the project root using `sha256sum companion/cpyshare-companion.apk`.
 
 In Direct video, open **Mixer** to adjust the remote device’s media, ring and alarm volumes over the authorized ADB connection. Unsupported controls show as unavailable. Active incoming audio streams have separate playback sliders. On devices with picture-in-picture support, **Audio streaming** puts the preview in PiP and opens the audio screen.
 
