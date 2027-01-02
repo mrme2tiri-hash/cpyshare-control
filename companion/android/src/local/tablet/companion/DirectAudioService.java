@@ -1521,6 +1521,7 @@ public final class DirectAudioService extends Service {
             boolean interrupted = total > underruns || player.refills() > lastRefills || dropped > lastDropped;
             String metrics = (peer.opus ? "Opus · " : directAdb ? "PCM · " : "") + signal + " · track=" + output.track.getPlayState() + (player.priming() ? " · Buffering" : "")
                     + " · Est. local delay " + (queued + pending) + " ms"
+                    + "\nPlayback · " + ConnectionHealth.playback(interrupted, unstable) + "\n" + ConnectionHealth.snapshot(this)
                     + "\nQueue " + queued + " ms · Target " + player.targetMs() + " ms · Output " + pending + " ms"
                     + adjustment
                     + (timing == null ? "" : "\nOpus max read " + timing[0] + " ms · Decode " + timing[1] + " ms")

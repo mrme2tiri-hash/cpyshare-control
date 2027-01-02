@@ -20,6 +20,18 @@ import org.robolectric.shadows.ShadowLooper;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = {29, 30, 34, 35})
 public class LaunchTest {
+    @Test public void localAddressSuggestionsAndNetworkHealth() throws Exception {
+        assertEquals("192.168.8.", AdbSetup.prefix(java.net.InetAddress.getByName("192.168.8.4"),24));
+        assertEquals("10.2.", AdbSetup.prefix(java.net.InetAddress.getByName("10.2.4.3"),20));
+        assertEquals("", AdbSetup.prefix(java.net.InetAddress.getByName("127.0.0.1"),8));
+        assertEquals("", AdbSetup.prefix(java.net.InetAddress.getByName("192.168.1.1"),32));
+        assertEquals("Wi-Fi 5 GHz · -79 dBm (weak) · Link 400 Mbps", ConnectionHealth.wifi(-79,5180,400));
+        assertEquals("Wi-Fi", ConnectionHealth.wifi(-127,0,-1));
+        assertEquals("Interrupted", ConnectionHealth.playback(true,true));
+        assertEquals("Uneven", ConnectionHealth.playback(false,true));
+        assertEquals("Steady", ConnectionHealth.playback(false,false));
+    }
+
     @Test public void onlyManualPipReturnsToControlsOnce() throws Exception {
         org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication())
                 .grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);

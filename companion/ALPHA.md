@@ -20,8 +20,11 @@ again. No uninstall is required.
 ## Try the floating window
 
 1. On Android, open a direct video session and wait for the first frame.
-2. Open the video mode menu, select **Floating window**, then allow display
-   over other apps for **cpyshare Alpha**. Return to the viewer.
+2. Hold **PiP** or select **Floating window** in the video mode menu.
+   If Android blocks the permission, open App info → ⋮ → Allow restricted
+   settings, return and enable Display over other apps for cpyshare Alpha.
+   Skip the first step if no restriction applies. A short tap still opens native PiP.
+   Tap Rotate to turn the device 90° or hold it to restore the original rotation.
 3. Drag the dots to reposition and the lower bar to resize. Enable the
    touch icon for remote taps and swipes. View-only sessions have no touch
    toggle. Ordinary Android picture-in-picture remains available.

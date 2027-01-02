@@ -46,6 +46,26 @@ final class AdbSetup {
         host = local ? null : input(form, "Sharing device IPv4 address", InputType.TYPE_CLASS_PHONE);
         if (!local) {
             host.setText(address);
+            if (address.isEmpty()) {
+                String suggestion = localPrefix(a);
+                if (!suggestion.isEmpty()) {
+                    Button use = action("Use " + suggestion, v -> {
+                        if (host.length() != 0) return;
+                        host.setText(suggestion);
+                        host.requestFocus();
+                        host.setSelection(suggestion.length());
+                        a.getSystemService(android.view.inputmethod.InputMethodManager.class)
+                                .showSoftInput(host, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                    });
+                    host.addTextChangedListener(new TextWatcher() {
+                        public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                        public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                        public void afterTextChanged(Editable s) {
+                            use.setVisibility(s.length() == 0 ? View.VISIBLE : View.GONE);
+                        }
+                    });
+                }
+            }
         }
         EditText name = local ? null : input(form, "Device name (optional)", InputType.TYPE_CLASS_TEXT);
         if (!local) {
@@ -279,6 +299,33 @@ final class AdbSetup {
         b.setOnClickListener(listener);
         form.addView(b);
         return b;
+    }
+
+    static String prefix(java.net.InetAddress ip, int bits) {
+        if (!(ip instanceof java.net.Inet4Address) || !ip.isSiteLocalAddress() || bits < 8 || bits >= 32) return "";
+        StringBuilder text = new StringBuilder();
+        byte[] bytes = ip.getAddress();
+        for (int i = 0; i < bits / 8; i++) text.append(bytes[i] & 255).append('.');
+        return text.toString();
+    }
+
+    private static String localPrefix(Context context) {
+        try {
+            android.net.ConnectivityManager cm = context.getSystemService(android.net.ConnectivityManager.class);
+            for (android.net.Network network : cm.getAllNetworks()) {
+                android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        || !(caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
+                android.net.LinkProperties links = cm.getLinkProperties(network);
+                if (links == null) continue;
+                for (android.net.LinkAddress link : links.getLinkAddresses()) {
+                    String result = prefix(link.getAddress(), link.getPrefixLength());
+                    if (!result.isEmpty()) return result;
+                }
+            }
+        } catch (RuntimeException unavailable) { /* Manual entry still works. */ }
+        return "";
     }
 
     private String address() {

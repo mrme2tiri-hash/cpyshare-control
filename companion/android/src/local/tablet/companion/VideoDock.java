@@ -76,16 +76,23 @@ final class VideoDock extends LinearLayout {
             LinearLayout windowRow = new LinearLayout(owner);
             windowRow.addView(floating, new LayoutParams(0, dp(48), 1));
             Help.question(owner, windowRow, "floating", c.accent);
-            settings.addView(windowRow);
+            LayoutParams windowSize = new LayoutParams(-1, -2);
+            windowSize.bottomMargin = dp(6);
+            settings.addView(windowRow, windowSize);
         }
         if (!stream.viewOnly()) {
             LinearLayout actions = new LinearLayout(owner);
             actions.setGravity(Gravity.CENTER_VERTICAL);
             turn = FullPreview.nav(owner, "Rotate 90°", c);
-            turn.setContentDescription("Rotate remote device 90 degrees");
+            turn.setContentDescription("Rotate remote device 90 degrees. Hold to restore rotation");
             restore = FullPreview.nav(owner, "Restore", c);
             restore.setContentDescription("Restore original remote rotation");
-            turn.setTooltipText("Rotate remote device 90°");
+            turn.setOnLongClickListener(v -> {
+                visibility.run();
+                if (restore.isEnabled()) rotate(true);
+                else Toast.makeText(owner, "Already at original rotation", Toast.LENGTH_SHORT).show();
+                return true;
+            });
             turn.setOnClickListener(v -> {
                 visibility.run();
                 rotate(false);
@@ -114,17 +121,17 @@ final class VideoDock extends LinearLayout {
             audio.setContentDescription("Open audio streaming with video in picture-in-picture");
             audio.setOnClickListener(v -> viewer.enterPreview(true, true));
             LayoutParams audioSize = new LayoutParams(dp(48), -1);
-            audioSize.setMargins(dp(4), 0, 0, 0);
+            audioSize.setMargins(dp(6), 0, 0, 0);
             row.addView(audio, audioSize);
         }
         if (turn != null) {
             LayoutParams rotateSize = new LayoutParams(dp(48), -1);
-            rotateSize.leftMargin = dp(4);
+            rotateSize.leftMargin = dp(6);
             row.addView(turn, rotateSize);
         }
         toggle.setOnClickListener(v -> showPanel(false));
         LayoutParams modeSize = new LayoutParams(0, -1, 1.25f);
-        modeSize.leftMargin = dp(4);
+        modeSize.leftMargin = dp(6);
         row.addView(toggle, modeSize);
         addView(row, -1, dp(48));
         panel.setVisibility(GONE);

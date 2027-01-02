@@ -44,6 +44,7 @@ final class DirectVideo {
     }
 
     private static final class QueuedVideo extends IOException {}
+    private String health = "Measuring…";
     private final VideoMode.Backlog backlog = new VideoMode.Backlog();
     private volatile boolean resetEncoder;
     private long qualityStep;
@@ -66,9 +67,10 @@ final class DirectVideo {
         previousPacket = now;
         windowBytes += size;
         if (now - videoWindow >= 3000) {
+            health = "Video · " + (maxLag >= 150 ? "Delayed" : "Steady") + " · Peak backlog " + maxLag + " ms";
             AppLog.event(app, "Video · targetMbps=" + requested + " · receivedKbps="
                     + windowBytes * 8 / (now - videoWindow) + " · peakRelativeDelayMs=" + maxLag
-                    + " · maxFrameGapMs=" + maxGap);
+                    + " · maxFrameGapMs=" + maxGap + " · " + ConnectionHealth.snapshot(app));
             videoWindow = now;
             windowBytes = maxLag = maxGap = 0;
         }
@@ -102,7 +104,7 @@ final class DirectVideo {
                 dimensions, frames * 1000.0 / elapsed, receivedBytes * .008 / elapsed);
         started = now;
         receivedBytes = frames = 0;
-        return result + "\n" + transport;
+        return result + "\n" + transport + "\n" + health + "\n" + ConnectionHealth.snapshot(app);
     }
 
     private volatile Socket socket = new Socket();

@@ -292,6 +292,14 @@ final class FullPreview extends Dialog {
             if (direct == null && name.equals("Power")) continue;
             Button button = nav(owner, name, colors);
             if (tv) AppDialog.navigation(button, Palette.dark(owner));
+            if (name.equals("PiP") && ((VideoActivity)owner).supportsFloating()) {
+                button.setTooltipText(null);
+                button.setContentDescription("Picture-in-picture. Hold for floating window");
+                button.setOnLongClickListener(v -> {
+                    ((VideoActivity)owner).floatPreview();
+                    return true;
+                });
+            }
             if (name.equals("Unlock")) {
                 button.setVisibility(View.GONE);
                 if (direct != null) direct.lockChanged = keys -> owner.runOnUiThread(() -> {
@@ -310,7 +318,7 @@ final class FullPreview extends Dialog {
             });
             float weight = name.equals("Unlock") ? 1.5f : name.equals("Exit") ? 1.15f : 1f;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,48*dp,weight);
-            lp.setMargins(2*dp,0,2*dp,0);
+            lp.setMargins(3*dp,0,3*dp,0);
             bar.addView(button, lp);
         }
         root.addView(bar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));

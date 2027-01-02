@@ -13,7 +13,7 @@ import android.widget.Toast;
 public final class VideoActivity extends Activity {
     private FullPreview preview;
     private boolean pip, returnToControls, openAudio, requestingOverlay;
-    private static final int OVERLAY = 74;
+    private static final int OVERLAY = 74, APP_INFO = 75;
 
     boolean supportsFloating() {
         return "local.tablet.companion.alpha".equals(getPackageName()) && !DirectAudioActivity.isTV(this);
@@ -22,19 +22,7 @@ public final class VideoActivity extends Activity {
     void floatPreview() {
         if (!supportsFloating() || preview == null || preview.floating() || isFinishing()) return;
         if (!android.provider.Settings.canDrawOverlays(this)) {
-            new AppDialog(this).setTitle("Floating window")
-                    .setMessage("Allow cpyshare Alpha to display over other apps. Drag the dots to move, use the lower bar to resize, and tap the touch icon to control a supported device. Native PiP works without this permission.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Open settings", (d, i) -> {
-                        requestingOverlay = true;
-                        try {
-                            startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    android.net.Uri.parse("package:" + getPackageName())), OVERLAY);
-                        } catch (RuntimeException unavailable) {
-                            requestingOverlay = false;
-                            Toast.makeText(this, "Overlay settings unavailable. Try PiP.", Toast.LENGTH_SHORT).show();
-                        }
-                    }).show();
+            showOverlayGuide(android.os.Build.VERSION.SDK_INT >= 33);
             return;
         }
         if (!preview.floatVideo(this)) {
@@ -47,12 +35,41 @@ public final class VideoActivity extends Activity {
         }
     }
 
+    private void showOverlayGuide(boolean restrictions) {
+        AppDialog dialog = new AppDialog(this);
+        if (restrictions) {
+            dialog.setTitle("Allow restricted settings")
+                    .setMessage("If Android restricts sideloaded apps, open App info → ⋮ → Allow restricted settings. Only do this if you trust this build. Return here for the overlay switch. If the option is missing, try the overlay switch first.")
+                    .setPositiveButton("App info", (d, i) -> openSettings(APP_INFO))
+                    .setNeutralButton("Skip", (d, i) -> showOverlayGuide(false));
+        } else {
+            dialog.setTitle("Display over other apps")
+                    .setMessage("Select cpyshare Alpha and enable Display over other apps. Return here to float the video. Native PiP works without this permission.")
+                    .setPositiveButton("Open settings", (d, i) -> openSettings(OVERLAY));
+        }
+        dialog.setNegativeButton("Cancel", null).show();
+    }
+
+    private void openSettings(int step) {
+        requestingOverlay = true;
+        String action = step == APP_INFO ? android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                : android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION;
+        try {
+            startActivityForResult(new Intent(action, android.net.Uri.parse("package:" + getPackageName())), step);
+        } catch (RuntimeException unavailable) {
+            requestingOverlay = false;
+            Toast.makeText(this, "Settings unavailable. Try PiP.", Toast.LENGTH_SHORT).show();
+        }
+    }
+
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != OVERLAY) return;
+        if (request != OVERLAY && request != APP_INFO) return;
         requestingOverlay = false;
         if (android.provider.Settings.canDrawOverlays(this)) getWindow().getDecorView().post(this::floatPreview);
-        else Toast.makeText(this, "Floating window needs display over other apps permission.", Toast.LENGTH_SHORT).show();
+        else if (request == APP_INFO) showOverlayGuide(false);
+        else if (android.os.Build.VERSION.SDK_INT >= 33) showOverlayGuide(true);
+        else Toast.makeText(this, "Display over other apps is still off.", Toast.LENGTH_SHORT).show();
     }
 
     void restoreViewer() {

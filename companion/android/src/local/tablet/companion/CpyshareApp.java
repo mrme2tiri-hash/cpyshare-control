@@ -38,6 +38,7 @@ public final class CpyshareApp extends Application implements Application.Activi
                     new ConnectivityManager.NetworkCallback() {
                 private String last;
                 @Override public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    ConnectionHealth.changed(caps);
                     String type = "Default network"
                             + (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ? " Wi-Fi" : "")
                             + (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ? " cellular" : "")
@@ -49,6 +50,7 @@ public final class CpyshareApp extends Application implements Application.Activi
                     last = type;
                 }
                 @Override public void onLost(Network network) {
+                    ConnectionHealth.changed(null);
                     ShareNetwork.lastChange = android.os.SystemClock.elapsedRealtime();
                     last = null;
                     AppLog.event(CpyshareApp.this, "Default network lost");

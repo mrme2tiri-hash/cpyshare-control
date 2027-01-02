@@ -35,13 +35,14 @@ if [[ ${1:-} == --alpha ]]; then
         -e 's/android:name="\./android:name="local.tablet.companion./g' \
         -e 's/local.tablet.companion.preview/local.tablet.companion.alpha.preview/' \
         -e 's/android:label="cpyshare control"/android:label="cpyshare Alpha"/' \
-        -e 's/android:versionCode="[^"]*" android:versionName="[^"]*"/android:versionCode="110" android:versionName="0.15.0-alpha.1"/' \
+        -e 's/android:versionCode="[^"]*" android:versionName="[^"]*"/android:versionCode="111" android:versionName="0.15.0-alpha.2"/' \
         -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>' \
+        -e '/<uses-sdk/a\    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>' \
         "$manifest" > "$work/AndroidManifest.xml"
     manifest="$work/AndroidManifest.xml"
     assets="$work/alpha-assets"
     cp -R android/assets "$assets"
-    printf 'floating\tHow do I use the floating window?\tIn fullscreen direct video, open the video mode menu and choose Floating window. Allow display over other apps for cpyshare Alpha. Drag the dots to move and the lower bar to resize. Tap the touch icon to enable remote taps and swipes. Touch turns off when minimized or reconnecting. View-only shares stay view-only. Tap minus to minimize, the bubble to reopen, the corners to return to fullscreen or × to stop. Android may hide overlays on sensitive screens. Native PiP remains available without this permission.\n' >> "$assets/help.tsv"
+    printf 'floating\tHow do I use the floating window?\tHold PiP or open the video mode menu and choose Floating window. If blocked, open App info → ⋮ → Allow restricted settings, then enable Display over other apps for cpyshare Alpha. Hold Rotate to restore the original rotation. Drag the dots to move and the lower bar to resize. Tap the touch icon to enable remote taps and swipes. Touch turns off when minimized or reconnecting. View-only shares stay view-only. Tap minus to minimize, the bubble to reopen, the corners to return to fullscreen or × to stop. Android may hide overlays on sensitive screens. Native PiP remains available without this permission.\n' >> "$assets/help.tsv"
     printf 'floating\tMove with the dots and resize with the bottom bar. The touch icon enables remote taps and swipes on supported streams.\n' >> "$assets/brief.tsv"
     res="$work/res"
     cp -R android/res "$res"
