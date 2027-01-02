@@ -11,7 +11,7 @@ The archive includes upstream scrcpy 5.0.1 and its matching server. You can also
 3. Select the device, open **Desktop**, choose **iDroid · Desktop on a computer**, and leave **Adaptive** selected. Open the desktop. Right Alt releases the mouse. Right Alt + F toggles fullscreen. Resize the window to check that Android reflows.
 4. Try H.264 at 8 Mbps if HEVC at 40 Mbps produces a blank window or lags. The 2560 × 1808 preset matches the example iDroid command. Fixed presets disable live resizing. Forward audio only if you want Android playback redirected to this computer. It can interrupt another capture.
 
-Adaptive starts with the size of the monitor displaying the launcher, capped at 3840 pixels on its longest edge, and follows the scrcpy window using flex display. Android may limit the available sizes. Older scrcpy builds can only apply the initial resolution. iDroid requires UHID support for physical keyboard and mouse input.
+Adaptive opens in a regular window at 75% of the monitor dimensions by default. It uses the full monitor dimensions when you select **Start in fullscreen**. The initial size calculation caps the longest edge at 3840 pixels. The display follows the scrcpy window using flex display. Android may limit the available sizes. Older scrcpy builds can only apply the initial resolution. iDroid requires UHID support for physical keyboard and mouse input.
 
 ## Other Android windows
 

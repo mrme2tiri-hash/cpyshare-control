@@ -387,7 +387,9 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
         match job
             .unwrap_or_else(|_| Err("Could not check scrcpy.".into()))
             .and_then(|(args, fallback)| {
-                Command::new(scrcpy())
+                let mut command = Command::new(scrcpy());
+                crate::fullscreen::prefer_decorated_backend(&mut command);
+                command
                     .args(args)
                     .env("ADB", crate::adb_path())
                     .stdin(Stdio::null())
@@ -549,13 +551,21 @@ fn launcher(target: Target, status: &gtk::Label) -> gtk::Box {
     page
 }
 
-fn geometry(w: i32, h: i32) -> String {
+fn geometry(w: i32, h: i32, fullscreen: bool) -> String {
     // Keep the aspect ratio on high-DPI monitors within typical encoder limits.
     let ratio = (3840.0 / w.max(h).max(1) as f64).min(1.0);
     let even = |v: i32| ((v as f64 * ratio) as i32).max(16) & !1;
     let (w, h) = (even(w), even(h));
     let dpi = (w.min(h) * 420 / 1808).clamp(120, 480);
-    format!("{w}x{h}/{dpi}")
+    // Leave room for title bar, panels and resize handles without changing density.
+    let initial = |n: i32| {
+        if fullscreen {
+            n
+        } else {
+            (n * 3 / 4).max(16) & !1
+        }
+    };
+    format!("{}x{}/{dpi}", initial(w), initial(h))
 }
 
 fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
@@ -586,8 +596,7 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
         "H.264 · 8 Mbps · Compatibility",
     ]);
     options.append(&codec);
-    let fullscreen = gtk::CheckButton::with_label("Fullscreen");
-    fullscreen.set_active(true);
+    let fullscreen = gtk::CheckButton::with_label("Start in fullscreen");
     options.append(&fullscreen);
     let audio = gtk::CheckButton::with_label("Forward device audio to this PC");
     options.append(&audio);
@@ -628,6 +637,7 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
                         geometry(
                             m.geometry().width() * m.scale_factor(),
                             m.geometry().height() * m.scale_factor(),
+                            fullscreen.is_active(),
                         )
                     })
                     .unwrap_or_else(|| "1920x1080/240".into()),
@@ -988,21 +998,26 @@ mod tests {
 
     #[test]
     fn idroid_tracks_window_or_falls_back() {
-        assert_eq!(geometry(2560, 1808), "2560x1808/420");
-        assert_eq!(geometry(7680, 4320), "3840x2160/480");
+        assert_eq!(geometry(2560, 1808, true), "2560x1808/420");
+        assert_eq!(geometry(7680, 4320, true), "3840x2160/480");
         for (adaptive, hevc, audio) in [(true, true, false), (false, false, true)] {
             let mode = Mode::IDroid {
-                display: geometry(1920, 1080),
+                display: geometry(1920, 1080, !adaptive),
                 adaptive,
                 hevc,
                 audio,
-                fullscreen: true,
+                fullscreen: !adaptive,
             };
             let parts = args("tablet", &mode, HELP).unwrap();
             assert!(parts.contains(&"--start-app=dev.idroid.panel".into()));
             assert!(parts.contains(&"--keyboard=uhid".into()));
             assert!(parts.contains(&"--mouse=uhid".into()));
             assert_eq!(parts.contains(&"--flex-display".into()), adaptive);
+            assert_eq!(parts.contains(&"--fullscreen".into()), !adaptive);
+            if adaptive {
+                assert!(parts.contains(&"--new-display=1440x810/250".into()));
+                assert!(!parts.contains(&"--window-borderless".into()));
+            }
             assert_eq!(parts.contains(&"--video-bit-rate=40M".into()), hevc);
             assert_eq!(parts.contains(&"--no-audio".into()), !audio);
             assert!(

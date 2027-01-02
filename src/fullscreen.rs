@@ -11,6 +11,10 @@ pub fn configure(command: &mut Command, fullscreen: bool) {
     command
         .env("SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
         .env("SDL_VIDEO_SYNC_WINDOW_OPERATIONS", "1");
+    prefer_decorated_backend(command);
+}
+
+pub fn prefer_decorated_backend(command: &mut Command) {
     // Wayland deliberately has no API to resize another client's surface.
     // On a mixed desktop, let SDL3 use XWayland for this window only, with
     // native Wayland as fallback. Respect explicit driver choices.
