@@ -35,16 +35,34 @@ public final class VideoActivity extends Activity {
         }
     }
 
+    private static final String OVERLAY_PATH = "Open Settings → Apps → Special app access → Display over other apps. "
+            + "Choose cpyshare Alpha and turn on Allow display over other apps. "
+            + "If the menu differs, search Settings for “draw over other apps” or “appear on top”.";
+    private static final String RESTRICTED_PATH = "If Android blocks the switch and you trust this build, "
+            + "hold the cpyshare Alpha app icon, tap App info → ⋮ → Allow restricted settings, "
+            + "then retry the switch. This option only appears on some devices.";
+
+    private void manualOverlayGuide() {
+        if (isFinishing() || isDestroyed()) return;
+        new AppDialog(this).setTitle("Enable the floating window manually")
+                .setMessage(OVERLAY_PATH + "\n\n" + RESTRICTED_PATH
+                        + "\n\nReturn here and tap Check permission. You can still use standard PiP without this permission.")
+                .setPositiveButton("Check permission", (dialog, which) -> {
+                    if (android.provider.Settings.canDrawOverlays(this)) floatPreview();
+                    else manualOverlayGuide();
+                }).setNegativeButton("Cancel", null).show();
+    }
+
     private void showOverlayGuide(boolean restrictions) {
         AppDialog dialog = new AppDialog(this);
         if (restrictions) {
             dialog.setTitle("Allow restricted settings")
-                    .setMessage("If Android restricts sideloaded apps, open App info → ⋮ → Allow restricted settings. Only do this if you trust this build. Return here for the overlay switch. If the option is missing, try the overlay switch first.")
+                    .setMessage(RESTRICTED_PATH + "\n\nIf the switch is available, tap Skip.")
                     .setPositiveButton("App info", (d, i) -> openSettings(APP_INFO))
                     .setNeutralButton("Skip", (d, i) -> showOverlayGuide(false));
         } else {
             dialog.setTitle("Display over other apps")
-                    .setMessage("Select cpyshare Alpha and enable Display over other apps. Return here to float the video. Native PiP works without this permission.")
+                    .setMessage("Select cpyshare Alpha and enable Display over other apps. Return here to float the video.\n\nIf the shortcut fails, follow these steps.\n" + OVERLAY_PATH)
                     .setPositiveButton("Open settings", (d, i) -> openSettings(OVERLAY));
         }
         dialog.setNegativeButton("Cancel", null).show();
@@ -58,7 +76,7 @@ public final class VideoActivity extends Activity {
             startActivityForResult(new Intent(action, android.net.Uri.parse("package:" + getPackageName())), step);
         } catch (RuntimeException unavailable) {
             requestingOverlay = false;
-            Toast.makeText(this, "Settings unavailable. Try PiP.", Toast.LENGTH_SHORT).show();
+            manualOverlayGuide();
         }
     }
 
@@ -68,8 +86,7 @@ public final class VideoActivity extends Activity {
         requestingOverlay = false;
         if (android.provider.Settings.canDrawOverlays(this)) getWindow().getDecorView().post(this::floatPreview);
         else if (request == APP_INFO) showOverlayGuide(false);
-        else if (android.os.Build.VERSION.SDK_INT >= 33) showOverlayGuide(true);
-        else Toast.makeText(this, "Display over other apps is still off.", Toast.LENGTH_SHORT).show();
+        else manualOverlayGuide();
     }
 
     void restoreViewer() {

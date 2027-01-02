@@ -484,6 +484,14 @@ public class LaunchTest {
             ((View)member(window, "bubble")).performClick();
             assertFalse(window.acceptsTouch());
             assertEquals(0, ((TextView)member(window, "resize")).length());
+            var bottom = (android.view.ViewGroup)((View)member(window, "resize")).getParent();
+            assertEquals(3, bottom.getChildCount());
+            assertSame(member(window, "resize"), bottom.getChildAt(1));
+            bottom.getChildAt(0).performClick();
+            bottom.getChildAt(2).performClick();
+            assertEquals("Back", events.remove());
+            assertEquals("Home", events.remove());
+            assertFalse(window.acceptsTouch());
             surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,5,0,125f,125f,0));
             surface.dispatchTouchEvent(android.view.MotionEvent.obtain(0,6,1,125f,125f,0));
             assertTrue(events.isEmpty());
@@ -513,6 +521,7 @@ public class LaunchTest {
             assertTrue(viewer.floatVideo(a));
             FloatingPreview window = (FloatingPreview)member(viewer, "floating");
             assertNull(((View)member(window, "input")).getParent());
+            assertEquals(1, ((android.view.ViewGroup)((View)member(window, "resize")).getParent()).getChildCount());
             var tools = (android.view.ViewGroup)((android.view.ViewGroup)member(window, "body")).getChildAt(0);
             assertEquals("Minimize to bubble", tools.getChildAt(0).getContentDescription());
             assertEquals("Move window", tools.getChildAt(2).getContentDescription());
@@ -594,6 +603,45 @@ public class LaunchTest {
         assertEquals(64, touch.encode("cancel").length);
         assertEquals(0, touch.encode("cancel").length);
         assertEquals(28, touch.encode("Back").length);
+    }
+
+    @Test public void overlaySettingsReturnWithoutPermissionShowsManualSteps() {
+        Intent target = new Intent(RuntimeEnvironment.getApplication(), VideoActivity.class)
+                .putExtra("tvAddress", "127.0.0.1");
+        try (var controller = Robolectric.buildActivity(VideoActivity.class, target).setup()) {
+            org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
+            controller.get().onActivityResult(74, android.app.Activity.RESULT_CANCELED, null);
+            var guide = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            TextView message = guide.findViewById(android.R.id.message);
+            String text = message.getText().toString();
+            assertTrue(text.contains("Special app access"));
+            assertTrue(text.contains("Allow restricted settings"));
+            assertTrue(text.contains("appear on top"));
+            assertEquals("Check permission", guide.getButton(-1).getText().toString());
+            guide.dismiss();
+        }
+    }
+
+    @Test public void previewTipsRememberAcknowledgmentAndRemainInHelp() {
+        try (var controller = Robolectric.buildActivity(android.app.Activity.class).setup()) {
+            var owner = controller.get();
+            var guide = PreviewGuide.show(owner, "direct", true, false, true, true);
+            TextView body = guide.findViewById(android.R.id.message);
+            assertTrue(body.getText().toString().contains("Hold PiP"));
+            assertTrue(body.getText().toString().contains("resize"));
+            guide.getButton(-1).performClick();
+            ShadowLooper.idleMainLooper();
+            assertNull(PreviewGuide.show(owner, "direct", true, false, true, true));
+            var shared = PreviewGuide.show(owner, "view", true, true, false, false);
+            body = shared.findViewById(android.R.id.message);
+            assertFalse(body.getText().toString().contains("Home"));
+            assertFalse(body.getText().toString().contains("PiP"));
+            shared.dismiss();
+            Help.faq(owner);
+            var faq = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            find(faq.getWindow().getDecorView(), "Preview controls and gestures").performClick();
+            assertNotSame(faq, org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog());
+        }
     }
 
     @Test public void saveLogUsesTextDocumentPicker() {

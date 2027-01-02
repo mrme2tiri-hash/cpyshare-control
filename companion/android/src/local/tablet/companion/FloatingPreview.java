@@ -68,7 +68,11 @@ final class FloatingPreview {
         close.setOnClickListener(v -> preview.dismiss());
         tools.addView(close, slot());
         drag(resize, true);
-        body.addView(resize, -1, dp(48));
+        LinearLayout bottom = new LinearLayout(context);
+        if (!viewOnly) bottom.addView(preview.navigationKey(owner, "Back"), dp(48), dp(48));
+        bottom.addView(resize, slot());
+        if (!viewOnly) bottom.addView(preview.navigationKey(owner, "Home"), dp(48), dp(48));
+        body.addView(bottom, -1, dp(48));
         message = new TextView(context);
         message.setTextColor(Color.WHITE);
         message.setGravity(Gravity.CENTER);

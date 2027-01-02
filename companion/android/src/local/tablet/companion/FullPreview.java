@@ -35,6 +35,8 @@ final class FullPreview extends Dialog {
     private ManualKeys keypad;
     private android.app.AlertDialog warning;
     private boolean background;
+    private android.app.AlertDialog guide;
+    private boolean guidePending;
     private LinearLayout compact;
     private Button toolbarToggle;
 
@@ -45,10 +47,15 @@ final class FullPreview extends Dialog {
         toolbarToggle.setVisibility(compact.getVisibility());
     }
 
-    private Button quietNav(Activity owner, String name) {
+    Button navigationKey(Activity owner, String name) {
         Button b = nav(owner, name, new Palette(owner, true));
-        b.setAlpha(.28f);
         b.setOnClickListener(v -> send(name));
+        return b;
+    }
+
+    private Button quietNav(Activity owner, String name) {
+        Button b = navigationKey(owner, name);
+        b.setAlpha(.28f);
         return b;
     }
 
@@ -209,6 +216,10 @@ final class FullPreview extends Dialog {
 
     void background(boolean value) {
         background = value;
+        if (value && guide != null) {
+            guidePending = true;
+            guide.dismiss();
+        }
         updateToggle();
         if (value) {
             resetHold();
@@ -429,6 +440,7 @@ final class FullPreview extends Dialog {
                                 ((VideoActivity)owner).aspect(x, y);
                                 if (!ready && tv) Toast.makeText(owner,
                                         "Hold OK for controls · Hold Back to exit", Toast.LENGTH_LONG).show();
+                                if (!ready && !tv) guidePending = true;
                                 ready = true;
                                 status.setVisibility(View.GONE);
                                 reveal();
@@ -462,6 +474,7 @@ final class FullPreview extends Dialog {
                     failed.run();
                     return;
                 }
+                guidePending = true;
                 reveal();
                 new Thread(() -> controls(port, pin, token, id), "fullscreen-input").start();
             }
@@ -482,6 +495,7 @@ final class FullPreview extends Dialog {
     @Override public void dismiss() {
         if (!closed) {
             closed = true;
+            if (guide != null) guide.dismiss();
             resetHold();
             bar.removeCallbacks(hide);
             events.clear();
@@ -558,7 +572,15 @@ final class FullPreview extends Dialog {
         bar.setVisibility(View.VISIBLE);
         updateToggle();
         bar.removeCallbacks(hide);
-        if (!tv && channel == null && (dock == null || !dock.expanded())) bar.postDelayed(hide, 3500);
+        if (guidePending && guide == null) {
+            guidePending = false;
+            guide = PreviewGuide.firstUse((Activity)video.getContext(), direct);
+            if (guide != null) guide.setOnDismissListener(dialog -> {
+                guide = null;
+                if (!background && !closed) reveal();
+            });
+        }
+        if (guide == null && !tv && channel == null && (dock == null || !dock.expanded())) bar.postDelayed(hide, 3500);
     }
 
     static void fit(TextureView view, int width, int height) {
