@@ -4,7 +4,13 @@ Extract the Linux x86-64 archive and run `./start-alpha` inside it. The portable
 
 The archive includes upstream scrcpy 5.0.1 and its matching server. You can also build from source with `cargo build --locked` and run `target/debug/cpyshare-control --windows-alpha` with scrcpy 5 and ADB installed.
 
-## Try iDroid first
+## Separate Android desktop
+
+Install the included cpyshare-desktop-alpha.apk on the Android device (Android 10 or later). Open cpyshare Desktop on the tablet to optionally grant Display over other apps before connecting. On Linux choose Desktop → Android desktop. The helper supplies a searchable app grid and recent app shortcuts. Without overlay permission the taskbar stays inside the launcher. Use Back to return from an app. Android may restrict overlays, move an existing task or prevent launching on a secondary display. This does not change your default Home app or enable freeform windowing.
+
+While connection health is visible, Linux checks the window flags on active displays. A warning indicates a visible window marked secure. Some Android versions omit these flags and protected media can be black without a warning. Only the warning is retained.
+
+## Try iDroid
 
 1. On Android, install iDroid and enable **Settings → Desktop on a computer**. Leave iDroid installed and enabled.
 2. Connect the device with USB debugging and accept the authorization prompt. For Wi-Fi, open Wireless debugging. Enter the IP and pair with the six-digit code and temporary pairing port, or scan the pairing QR. Then enter the regular connection port from the Wireless debugging main screen and choose **Connect**.
@@ -16,7 +22,6 @@ Adaptive opens in a regular window at 75% of the monitor dimensions by default. 
 ## Other Android windows
 
 - **Apps** loads launchable apps on demand. Search by name or package. Alpha remembers the display mode locally by Android package across devices and restarts. Portrait and Landscape scale a fixed display to avoid repeated app layout changes. Adaptive resizes the Android display. Compatibility opens the app on the device and mirrors the entire physical screen. An app can reuse its existing task or disallow secondary displays. Save work before closing virtual windows, since Android can destroy their contents.
-- **Desktop** defaults to mirroring the main display. Choose Separate Android display for an independent window starting in Settings. Move the Linux pointer between windows and click to focus. Android does not necessarily route a physical mouse between displays.
 - **Floating** requests a small always-on-top mirror. Some Wayland compositors require you to pin it from the window menu. Drag the separate navigation strip by its handle. It controls the device’s main screen.
 - The save icon exports the last 120 connection checks and window events for the current panel. ADB response time includes shell startup. Device Wi-Fi strength and link speed describe the Android radio even when the mirror uses USB. Some devices withhold those metrics.
 - Closing the Alpha launcher closes its extra windows and relay. The launcher shares the local ADB server and authorizations with other ADB clients. It does not install a service or change stable profiles.

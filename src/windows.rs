@@ -173,7 +173,7 @@ fn wifi_info(text: &str) -> String {
         format!("Device Wi-Fi · {}", fields.join(" · "))
     }
 }
-fn health(target: Target) -> Result<String> {
+fn health(target: Target, displays: Vec<(String, u32)>) -> Result<String> {
     let serial = target.resolve()?;
     let start = Instant::now();
     if !adb(&["-s", &serial, "shell", "echo", "cpyshare"])?
@@ -189,8 +189,21 @@ fn health(target: Target) -> Result<String> {
     } else {
         "Connected"
     };
+    let ids: Vec<_> = displays
+        .into_iter()
+        .filter(|(s, id)| s == &serial && *id != u32::MAX)
+        .collect();
+    let mut warning = String::new();
+    if !ids.is_empty()
+        && let Ok(dump) = adb(&["-s", &serial, "shell", "dumpsys", "window", "windows"])
+        && let Some((_, id)) = ids.iter().find(|(_, id)| protected(&dump, *id))
+    {
+        warning = format!(
+            "\nDisplay {id} · Android protects this window. It may appear black for security reasons."
+        );
+    }
     Ok(format!(
-        "{state} · ADB response {elapsed} ms\n{}",
+        "{state} · ADB response {elapsed} ms\n{}{warning}",
         wifi_info(&wifi)
     ))
 }
@@ -206,8 +219,7 @@ enum Layout {
 #[derive(Clone)]
 enum Mode {
     App(String, App, Layout),
-    MainScreen,
-    Desktop(bool),
+    Desktop,
     IDroid {
         display: String,
         adaptive: bool,
@@ -273,20 +285,16 @@ fn args(serial: &str, mode: &Mode, help: &str) -> Result<Vec<String>> {
             }
             "iDroid"
         }
-        Mode::MainScreen => {
-            args.push("--mouse=sdk".into());
-            "Main screen"
-        }
         Mode::Mirror => {
             args.extend(["--always-on-top".into(), "--window-width=360".into()]);
             "Floating mirror"
         }
-        Mode::App(..) | Mode::Desktop(_) => {
+        Mode::App(..) | Mode::Desktop => {
             if !help.contains("--new-display") || !help.contains("--start-app") {
                 return Err("App windows and virtual displays require scrcpy 3 or newer.".into());
             }
             args.push("--mouse=sdk".into());
-            if matches!(mode, Mode::Desktop(_) | Mode::App(_, _, Layout::Adaptive))
+            if matches!(mode, Mode::Desktop | Mode::App(_, _, Layout::Adaptive))
                 && help.contains("--flex-display")
             {
                 args.push("--flex-display".into());
@@ -313,9 +321,7 @@ fn args(serial: &str, mode: &Mode, help: &str) -> Result<Vec<String>> {
                 }
                 _ => {
                     args.push("--new-display=1280x800/160".into());
-                    if matches!(mode, Mode::Desktop(true)) {
-                        args.push("--start-app=com.android.settings".into())
-                    }
+                    args.push("--start-app=local.cpyshare.desktop".into());
                     "Android desktop"
                 }
             }
@@ -325,7 +331,24 @@ fn args(serial: &str, mode: &Mode, help: &str) -> Result<Vec<String>> {
     Ok(args)
 }
 
+fn protected(dump: &str, id: u32) -> bool {
+    dump.split("Window #").skip(1).any(|block| {
+        let id = format!("mDisplayId={id}");
+        block.split_whitespace().any(|v| v == id)
+            && block.lines().any(|l| {
+                l.split_whitespace()
+                    .any(|v| matches!(v, "isOnScreen=true" | "isVisible=true" | "mShown=true"))
+            })
+            && block
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix("fl="))
+                .any(|flags| flags.split_whitespace().any(|v| v == "SECURE"))
+    })
+}
+
 struct Window {
+    serial: String,
+    display: std::sync::Arc<std::sync::atomic::AtomicU32>,
     target: Target,
     child: Child,
     status: glib::WeakRef<gtk::Label>,
@@ -395,6 +418,22 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
     glib::spawn_future_local(async move {
         let job = gio::spawn_blocking(move || {
             let serial = other.resolve()?;
+            if matches!(mode, Mode::Desktop)
+                && !adb(&[
+                    "-s",
+                    &serial,
+                    "shell",
+                    "pm",
+                    "path",
+                    "local.cpyshare.desktop",
+                ])?
+                .lines()
+                .any(|l| l.starts_with("package:"))
+            {
+                return Err(
+                    "Install cpyshare-desktop-alpha.apk on the selected device first.".into(),
+                );
+            }
             if matches!(mode, Mode::IDroid { .. })
                 && !adb(&["-s", &serial, "shell", "pm", "path", "dev.idroid.panel"])?
                     .lines()
@@ -408,7 +447,7 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
             let fallback = matches!(
                 mode,
                 Mode::App(_, _, Layout::Adaptive)
-                    | Mode::Desktop(_)
+                    | Mode::Desktop
                     | Mode::IDroid { adaptive: true, .. }
             ) && !help.contains("--flex-display");
             Ok((args(&serial, &mode, &help)?, fallback))
@@ -429,16 +468,48 @@ fn start(target: Target, mode: Mode, status: &gtk::Label, button: &gtk::Button) 
                     command.env("SDL_APP_ID", id).env("SDL_APP_NAME", id);
                 }
                 crate::fullscreen::prefer_decorated_backend(&mut command);
+                let serial = args[1].clone();
+                let virtual_screen = args.iter().any(|a| a.starts_with("--new-display="));
+                let display =
+                    std::sync::Arc::new(std::sync::atomic::AtomicU32::new(if virtual_screen {
+                        u32::MAX
+                    } else {
+                        0
+                    }));
+                if virtual_screen {
+                    command.stdout(Stdio::piped());
+                }
                 command
                     .args(args)
                     .env("ADB", crate::adb_path())
                     .stdin(Stdio::null())
                     .spawn()
-                    .map(|child| (child, fallback))
+                    .map(|child| (child, fallback, serial, display))
                     .map_err(|e| e.to_string())
             }) {
-            Ok((child, fallback)) => {
+            Ok((mut child, fallback, serial, display)) => {
+                if let Some(out) = child.stdout.take() {
+                    let slot = display.clone();
+                    std::thread::spawn(move || {
+                        use std::io::BufRead;
+                        for line in std::io::BufReader::new(out)
+                            .split(b'\n')
+                            .map_while(std::result::Result::ok)
+                        {
+                            let text = String::from_utf8_lossy(&line);
+                            if text.contains("New display:")
+                                && let Some((_, tail)) = text.split_once("(id=")
+                                && let Some((n, _)) = tail.split_once(')')
+                                && let Ok(id) = n.parse::<u32>()
+                            {
+                                slot.store(id, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
+                    });
+                }
                 track(Window {
+                    serial,
+                    display,
                     target,
                     child,
                     status,
@@ -510,7 +581,19 @@ fn monitor(target: Target, status: &gtk::Label) -> gtk::Box {
             drop(text);
             if mapped {
                 let other = target.clone();
-                let data = gio::spawn_blocking(move || health(other)).await;
+                let displays = OPEN.with_borrow(|windows| {
+                    windows
+                        .iter()
+                        .filter(|w| w.target == target)
+                        .map(|w| {
+                            (
+                                w.serial.clone(),
+                                w.display.load(std::sync::atomic::Ordering::Relaxed),
+                            )
+                        })
+                        .collect()
+                });
+                let data = gio::spawn_blocking(move || health(other, displays)).await;
                 if let Some(text) = weak.upgrade() {
                     let summary = data
                         .unwrap_or_else(|_| Err("Check failed".into()))
@@ -718,26 +801,12 @@ fn geometry(w: i32, h: i32, fullscreen: bool) -> String {
 
 fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
     let page = column();
-    let kind = gtk::DropDown::from_strings(&[
-        "Main screen · Mirror tablet",
-        "iDroid · Desktop on a computer",
-        "Separate Android display",
-    ]);
+    let kind = gtk::DropDown::from_strings(&["Android desktop", "iDroid · Desktop on a computer"]);
     page.append(&kind);
-    let android = column();
-    let settings = gtk::CheckButton::with_label("Start with Android Settings");
-    let main = label(
-        "Mirrors your device’s main screen. Move the Linux pointer between windows and click to control each screen.",
+    let android = label(
+        "Install cpyshare Desktop on Android first. Open it on the tablet to enable the taskbar over apps. Apps launch on a separate display.",
     );
-    page.append(&main);
-    settings.set_active(true);
-    android.set_visible(false);
-    android.append(&label(
-        "Some devices have no secondary launcher. Start with Settings to avoid a blank screen.",
-    ));
-    android.append(&settings);
     page.append(&android);
-
     let options = column();
     options.append(&label(
         "In iDroid Settings, enable Desktop on a computer. Right Alt releases the mouse. Right Alt + F toggles fullscreen.",
@@ -767,16 +836,13 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
     options.append(&warning);
     options.set_visible(false);
     page.append(&options);
-    let launch = action("Mirror main screen");
+    let launch = action("Open Android desktop");
     let button = launch.clone();
     kind.connect_selected_notify(move |choice| {
         let idroid = choice.selected() == 1;
-        main.set_visible(choice.selected() == 0);
-        android.set_visible(choice.selected() == 2);
+        android.set_visible(!idroid);
         options.set_visible(idroid);
-        button.set_label(if choice.selected() == 0 {
-            "Mirror main screen"
-        } else if idroid {
+        button.set_label(if idroid {
             "Open iDroid desktop"
         } else {
             "Open Android desktop"
@@ -811,11 +877,7 @@ fn desktop(target: Target, status: &gtk::Label) -> gtk::Box {
                 fullscreen: fullscreen.is_active(),
             }
         } else {
-            if kind.selected() == 0 {
-                Mode::MainScreen
-            } else {
-                Mode::Desktop(settings.is_active())
-            }
+            Mode::Desktop
         };
         start(target.clone(), mode, &msg, b)
     });
@@ -1155,7 +1217,7 @@ mod tests {
         let mode = Mode::App("a".into(), app, Layout::Adaptive);
         assert!(args("b", &mode, HELP).is_err());
         assert!(args("a", &mode, "").is_err());
-        for mode in [mode, Mode::Desktop(true), Mode::Mirror] {
+        for mode in [mode, Mode::Desktop, Mode::Mirror] {
             let parts = args("a", &mode, HELP).unwrap();
             assert_eq!(&parts[..2], ["-s", "a"]);
             assert!(parts.contains(&"--no-audio".into()));
@@ -1194,9 +1256,17 @@ mod tests {
         assert_eq!(read_layout(&a), 3);
         assert_eq!(read_layout(&b), 1);
         std::fs::remove_dir_all(dir).unwrap();
-        let flags = args("tablet", &Mode::MainScreen, HELP).unwrap();
-        assert!(flags.contains(&"--mouse=sdk".into()));
-        assert!(!flags.iter().any(|a| a.starts_with("--new-display")));
+        let flags = args("tablet", &Mode::Desktop, HELP).unwrap();
+        assert!(flags.contains(&"--start-app=local.cpyshare.desktop".into()));
+        assert!(flags.iter().any(|a| a.starts_with("--new-display=")));
+    }
+    #[test]
+    fn protected_requires_visible_window_on_selected_display() {
+        let dump = "Window #1 Window{abc}:\n mDisplayId=12 rootTaskId=2\n fl=SECURE HARDWARE_ACCELERATED\n isOnScreen=true";
+        assert!(protected(dump, 12));
+        assert!(!protected(dump, 1));
+        assert!(!protected(&dump.replace("SECURE", "NOT_SECURE"), 12));
+        assert!(!protected(&dump.replace("true", "false"), 12));
     }
     #[test]
     fn idroid_tracks_window_or_falls_back() {
