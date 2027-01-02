@@ -885,6 +885,7 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
         welcome.set_child(Some(&devices.add));
         body.append(&welcome);
         body.append(&crate::screen_view::receiver());
+        body.append(&crate::rustdesk::panel());
         let audio = label("Audio streaming");
         audio.add_css_class("title-3");
         body.append(&audio);
@@ -991,6 +992,7 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
     top.append(&audio_link);
     body.append(&top);
     body.append(&crate::screen_view::receiver());
+    body.append(&crate::rustdesk::panel());
     let session_card = column(8);
     session_card.add_css_class("cp-panel");
     session_card.append(&hero);
@@ -1005,6 +1007,9 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
 
     session_card.append(&hint);
     session_card.append(&live_panel);
+    let windows = gtk::Expander::new(Some("Android windows & connection health"));
+    windows.set_child(Some(&crate::windows::panel(crate::windows::Target::Profile(device.id.clone()))));
+    body.append(&windows);
 
     let (preset, advanced, audio_settings) = presets(&status);
     let list = group();
@@ -1168,6 +1173,7 @@ pub fn show_at(app: &adw::Application, device_tab: Option<&str>) {
         footer.set_visible(!small);
         stop_all.set_visible(!small);
         image.set_visible(!small);
+        windows.set_visible(!small);
         video_row.set_visible(!small);
         preset_row.set_visible(!small);
         if let Some(window) = weak.upgrade() {

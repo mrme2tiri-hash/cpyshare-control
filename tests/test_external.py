@@ -24,6 +24,12 @@ class ExternalTests(unittest.TestCase):
         self.assertFalse(self.inspect("", {11: child, 12: ("adb", ["-s","other"],10,"9")}))
         self.assertFalse(self.inspect("-s chosen", {1: ("cpyshare-control", ["--supervise"], 0, "0")}))
 
+    def test_extra_windows_do_not_replace_the_main_session(self):
+        args = ["-s", "chosen", "--window-title=cpyshare · Floating mirror", "--no-audio"]
+        rows = {10: ("scrcpy", args, 1, "123")}
+        for stopping in (True, False):
+            self.assertFalse(list(streams(rows, {"chosen"}, stopping)))
+
     def test_direct_adb_capture(self):
         for command, expected in (("exec-out screenrecord --output-format=h264 -", True),
                                   ("shell screenrecord /sdcard/video.mp4", False),

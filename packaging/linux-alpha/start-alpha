@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+export PATH="$base/scrcpy-linux-x86_64-v5.0.1:$PATH"
+unset SCRCPY_SERVER_PATH
+exec "$base/cpyshare-control" --windows-alpha

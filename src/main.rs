@@ -34,6 +34,8 @@ mod webcam_outputs;
 mod webcam_setup;
 mod webcams;
 mod wireless_picker;
+mod windows;
+mod rustdesk;
 
 const UNIT: &str = "cpyshare-scrcpy.service";
 
@@ -966,6 +968,8 @@ fn recover(label: &gtk::Label) {
 
 fn stop_all_sessions(label: &gtk::Label) {
     let label = label.clone();
+    rustdesk::stop();
+    windows::stop(None);
     label.set_text("Stopping all device sessions...");
     glib::spawn_future_local(async move {
         let outcome = gio::spawn_blocking(external::stop_all).await;
@@ -1049,6 +1053,26 @@ fn log_window() {
     win.present();
 }
 
+fn save_diagnostics(win: gtk::Window, text: String) {
+    glib::spawn_future_local(async move {
+        let chooser = gtk::FileChooserNative::new(Some("Save diagnostics"), Some(&win),
+            gtk::FileChooserAction::Save, None, None);
+        chooser.set_current_name("cpyshare-linux-log.txt");
+        if chooser.run_future().await != gtk::ResponseType::Accept { return; }
+        let Some(path) = chooser.file().and_then(|f| f.path()) else {return};
+        if let Err(e) = gio::File::for_path(path).replace_contents_future(
+            text.as_bytes().to_vec(), None, false,
+            gio::FileCreateFlags::PRIVATE | gio::FileCreateFlags::REPLACE_DESTINATION,
+        ).await {
+            let error = gtk::MessageDialog::builder().transient_for(&win)
+                .text("Could not save diagnostics").secondary_text(e.1.to_string())
+                .buttons(gtk::ButtonsType::Close).build();
+            error.connect_response(|d, _| d.close());
+            error.present();
+        }
+    });
+}
+
 fn log_box() -> gtk::Expander {
     let tv = gtk::TextView::new();
     tv.set_editable(false);
@@ -1076,6 +1100,15 @@ fn log_box() -> gtk::Expander {
     btns.set_homogeneous(true);
     btns.append(&btn);
     btns.append(&copy_btn);
+    let save = gtk::Button::with_label("Save .txt");
+    let view = tv.clone();
+    save.connect_clicked(move |_| {
+        let Some(win) = view.root().and_then(|r| r.downcast::<gtk::Window>().ok()) else {return};
+        let buffer = view.buffer();
+        let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
+        save_diagnostics(win, text.to_string());
+    });
+    btns.append(&save);
     btns.append(&pop_btn);
     let inner = gtk::Box::new(gtk::Orientation::Vertical, 8);
     inner.append(&btns);
@@ -1840,13 +1873,28 @@ fn main() -> glib::ExitCode {
             .cloned();
         engine::run(device_id);
     }
+    let standalone = args.get(1).is_some_and(|a| a == "--windows-alpha");
     let app = adw::Application::builder()
-        .application_id("local.cpyshare.control")
+        .application_id(if standalone { "local.cpyshare.control.alpha" } else { "local.cpyshare.control" })
         .build();
     app.connect_startup(|_| {
         gtk::Window::set_default_icon_name("local.cpyshare.control");
         dashboard::install_style();
     });
+    app.connect_shutdown(|_| {
+        rustdesk::stop();
+        windows::stop(None);
+    });
+    if standalone {
+        app.connect_activate(|app| {
+            if let Some(win) = app.active_window() {
+                win.present();
+            } else {
+                windows::standalone(app);
+            }
+        });
+        return app.run_with_args(&args[..1]);
+    }
     app.connect_startup(webcam_setup::register);
     // Launcher and login activations reuse the panel. Profile changes rebuild it explicitly.
     app.connect_activate(|app| {

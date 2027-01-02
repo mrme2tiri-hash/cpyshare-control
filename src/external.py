@@ -180,7 +180,7 @@ def streams(rows, targets, stopping=False):
             # Even an unqualified scrcpy normally has a serial-qualified adb shell child.
             if endpoint(rows, pid, args) not in targets:
                 continue
-            if any(a.startswith('--list-') for a in args):
+            if any(a.startswith(('--list-', '--window-title=cpyshare · ')) for a in args):
                 continue
             if any(a.startswith(('--video-source=camera', '--audio-source=mic', '--v4l2-sink')) for a in args):
                 if stopping:

@@ -10,7 +10,7 @@ fn endpoint(text: &str, name: &str, host: &str) -> Option<String> {
     crate::pairing_fields::address(host, &port.to_string()).ok()
 }
 
-fn pair(address: &str, secret: &str) -> std::io::Result<bool> {
+pub(crate) fn pair(address: &str, secret: &str) -> std::io::Result<bool> {
     use std::process::{Command, Stdio};
     // Keep the QR secret out of the process list.
     let mut child = Command::new("/usr/bin/timeout")
@@ -28,6 +28,28 @@ fn pair(address: &str, secret: &str) -> std::io::Result<bool> {
         && String::from_utf8_lossy(&out.stdout)
             .to_lowercase()
             .contains("successfully paired"))
+}
+
+pub(crate) fn image(qr: qrcodegen::QrCode) -> gtk::DrawingArea {
+    let image = gtk::DrawingArea::new();
+    image.set_size_request(280, 280);
+    image.set_draw_func(move |_, cr, w, h| {
+        let n = qr.size();
+        let scale = w.min(h)/(n+8);
+        cr.set_source_rgb(1.,1.,1.);
+        let _ = cr.paint();
+        cr.translate(((w-scale*n)/2) as f64, ((h-scale*n)/2) as f64);
+        cr.set_source_rgb(0.04,0.10,0.18);
+        for y in 0..n {
+            for x in 0..n {
+                if qr.get_module(x,y) {
+                    cr.rectangle((x*scale) as f64,(y*scale) as f64,scale as f64,scale as f64);
+                }
+            }
+        }
+        let _ = cr.fill();
+    });
+    image
 }
 
 pub fn button(ip: &gtk::Entry, result: &gtk::Label) -> gtk::Button {
@@ -60,24 +82,7 @@ pub fn button(ip: &gtk::Entry, result: &gtk::Label) -> gtk::Button {
                 .build();
             dialog.add_button("Cancel", gtk::ResponseType::Cancel);
             dialog.connect_response(|d,_| d.hide());
-            let image = gtk::DrawingArea::new();
-            image.set_size_request(280, 280);
-            image.set_draw_func(move |_, cr, w, h| {
-                let n = qr.size();
-                let scale = w.min(h)/(n+8);
-                cr.set_source_rgb(1.,1.,1.);
-                let _ = cr.paint();
-                cr.translate(((w-scale*n)/2) as f64, ((h-scale*n)/2) as f64);
-                cr.set_source_rgb(0.04,0.10,0.18);
-                for y in 0..n {
-                    for x in 0..n {
-                        if qr.get_module(x,y) {
-                            cr.rectangle((x*scale) as f64,(y*scale) as f64,scale as f64,scale as f64);
-                        }
-                    }
-                }
-                let _ = cr.fill();
-            });
+            let image = image(qr);
             dialog.content_area().append(&image);
             dialog.present();
             let until = Instant::now()+Duration::from_secs(120);
